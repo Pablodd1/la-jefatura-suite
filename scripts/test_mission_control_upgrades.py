@@ -720,6 +720,29 @@ def test_r7_camera_cv_counts_repeats_and_behavior():
     return "YOLO11/OpenCV CV engine: counts (people/cars/objects), cross-camera repeat Re-ID, behavior alerts & CEO deep report verified"
 
 
+def test_r8_imap_strict_readonly_and_body_peek():
+    """Mandatory invariant: reading/syncing email must NEVER mark messages as Read (\Seen) in Gmail/IMAP."""
+    srv_dir = os.path.join(REPO_ROOT, "server")
+    checked = 0
+    for fn in sorted(os.listdir(srv_dir)):
+        if not fn.endswith(".py"):
+            continue
+        p = os.path.join(srv_dir, fn)
+        src = open(p, encoding="utf-8", errors="ignore").read()
+        if "imaplib" not in src:
+            continue
+        checked += 1
+        for m in re.finditer(r"\bM\.select\(([^)]*)\)", src):
+            args_str = m.group(1)
+            assert "readonly=True" in args_str, f"{fn}: M.select({args_str}) missing mandatory readonly=True!"
+        assert "(RFC822)" not in src, f"{fn}: forbidden '(RFC822)' IMAP fetch found (marks emails as Read)! Use '(BODY.PEEK[])'."
+        assert not re.search(r"BODY\[(?!\.PEEK)", src), f"{fn}: non-PEEK BODY[...] fetch found!"
+        assert not re.search(r"\.store\([^)]*Seen", src, re.I), f"{fn}: forbidden IMAP \\Seen flag mutation found!"
+        assert "gmail.modify" not in src, f"{fn}: forbidden gmail.modify OAuth scope found (use gmail.readonly + gmail.send)!"
+    assert checked >= 1, "Expected at least 1 IMAP connector module to audit"
+    return f"Verified strict IMAP readonly=True + BODY.PEEK[] (zero \\Seen mutation) across {checked} mail module(s)"
+
+
 def main():
     live_db = os.path.join(REPO_ROOT, "data", "mc.db")
     live_onb = os.path.join(REPO_ROOT, "data", "onboarding_state.json")
@@ -740,6 +763,7 @@ def main():
         ("R5 Repo Portability & Live DB Safety", test_r5_repo_portability_and_live_safety),
         ("R6 WhatsApp/Telegram Voice & Call Monitoring", test_r6_whatsapp_telegram_voice_and_call_monitoring),
         ("R7 Open-Source Camera CV, Repeat Re-ID & Behavior", test_r7_camera_cv_counts_repeats_and_behavior),
+        ("R8 Strict Gmail/IMAP Unread Preservation", test_r8_imap_strict_readonly_and_body_peek),
     ]
     failed = 0
     for name, fn in tests:

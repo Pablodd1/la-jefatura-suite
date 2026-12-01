@@ -595,12 +595,12 @@ def _try_twilio_outbound_call(to_phone: str, objective: str, contact_name: str, 
         f"<Response>"
         f"<Gather input='speech' language='es-CO' speechTimeout='auto' action='{cb_esc}' method='POST'>"
         f"<Say voice='Polly.Mia-Neural' language='es-MX'>"
-        f"Hola {safe_contact}, te habla el asistente ejecutivo de {safe_exec}. "
-        f"Te llamo respecto a: {safe_obj}. ¿Cuál es tu actualización o respuesta para reportarle de inmediato al CEO?"
+        f"Hola {safe_contact}, te habla El Jefecito, asistente de inteligencia artificial de {safe_exec}. "
+        f"{safe_obj} Por favor dime tu respuesta para confirmarle de inmediato."
         f"</Say>"
         f"</Gather>"
         f"<Say voice='Polly.Mia-Neural' language='es-MX'>"
-        f"Si deseas dejar tu respuesta detallada grabada para el CEO, por favor habla después del tono."
+        f"Por favor deja tu respuesta después del tono."
         f"</Say>"
         f"<Record maxLength='90' transcribe='true' action='{cb_esc}' recordingStatusCallback='{cb_esc}' transcriptionCallback='{cb_esc}' />"
         f"</Response>"
@@ -1008,6 +1008,23 @@ def sync_telnyx_live_call_result(
 
     full_transcript_str = "\n".join(turns_txt_lines) if turns_txt_lines else ""
     recipient_str = " | ".join(recipient_lines) if recipient_lines else full_transcript_str
+    # Fallback: if recording is completed and Telnyx conversation text wasn't populated, transcribe the MP3 via Gemini!
+    if rec_url and rec_completed and not recipient_str.strip():
+        try:
+            dl_req = urllib.request.Request(rec_url, headers={"User-Agent": "LaJefatura-Recorder/1.0"})
+            with urllib.request.urlopen(dl_req, timeout=20) as r_mp3:
+                mp3_bytes = r_mp3.read()
+            if mp3_bytes and len(mp3_bytes) > 512:
+                try:
+                    import meta_whatsapp
+                except ImportError:
+                    from server import meta_whatsapp
+                mime_guess = "audio/wav" if ".wav" in rec_url.lower() else "audio/mpeg"
+                tr_res = meta_whatsapp.transcribe_audio_bytes(mp3_bytes, mime_type=mime_guess, lang="es")
+                if tr_res.get("ok") and tr_res.get("transcript"):
+                    recipient_str = str(tr_res["transcript"]).strip()
+        except Exception:
+            pass
     res = ingest_outbound_call_feedback(
         payload={
             "CallSid": call_sid,
@@ -1051,6 +1068,7 @@ def initiate_ai_phone_call(
     script_prompt: str = "",
     voice: str = "ara",
     auto_execute: bool = True,
+    executive_label: str = "",
     db_path: Path = DB_PATH,
 ) -> Dict[str, Any]:
     """
@@ -1066,16 +1084,19 @@ def initiate_ai_phone_call(
     c_comp = resolved["company"]
     voice_clean = (voice or "ara").strip().lower()
     obj = (objective or script_prompt or "Seguimiento ejecutivo delegado por el CEO").strip()
+    exec_lbl = executive_label.strip() or (
+        "Jasmel Acosta en El Jefecito" if "7866575441" in c_phone else "Juan David García en La Jefatura"
+    )
     script = (
         script_prompt
-        or f"[Grok Voice 3.0 · Voz: {voice_clean.upper()}] Saludar a {c_name} en nombre del CEO Juan David García, consultar sobre '{obj}', capturar respuesta exacta y compromisos."
+        or f"[Grok Voice 3.0 · Voz: {voice_clean.upper()}] Saludar a {c_name} de parte de {exec_lbl}, consultar sobre '{obj}', capturar respuesta exacta y compromisos."
     )
 
     grok_res = _try_grok_voice_bridge_call(c_phone, obj, c_name, voice=voice_clean) if auto_execute else {"live_dispatched": False}
     twilio_res = (
         grok_res
         if grok_res.get("live_dispatched")
-        else (_try_twilio_outbound_call(c_phone, obj, c_name) if auto_execute else {"live_dispatched": False})
+        else (_try_twilio_outbound_call(c_phone, obj, c_name, executive_label=exec_lbl) if auto_execute else {"live_dispatched": False})
     )
     live_dispatched = bool(twilio_res.get("live_dispatched"))
     now = _now_iso()

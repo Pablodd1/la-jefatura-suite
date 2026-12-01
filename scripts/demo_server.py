@@ -22,6 +22,9 @@ Run:  python scripts/demo_server.py [port]     (default 8931)
 import base64
 import json
 import os
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
 import sys
 import tempfile
 import time
@@ -321,6 +324,8 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             ref = (self.headers.get("Referer") or "").strip().lower()
             orig = (self.headers.get("Origin") or "").strip().lower()
             if host and ((ref and f"://{host}" in ref) or (orig and orig.endswith(f"://{host}"))):
+                return True
+            if "://la-jefatura-portal.vercel.app" in ref or orig == "https://la-jefatura-portal.vercel.app":
                 return True
             self._send(401, {"error": "unauthorized: X-MC-Token required for remote access"})
             return False

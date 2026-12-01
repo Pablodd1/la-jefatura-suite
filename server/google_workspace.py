@@ -22,6 +22,7 @@ import os
 import re
 import smtplib
 import ssl
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -32,9 +33,20 @@ import knowledge_store
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 SECRET_FILE = os.path.join(ROOT, "data", "google_juan.secret.json")
+EXTRA_ACCOUNTS_FILE = os.path.join(ROOT, "data", "email_accounts.secret.json")
+
+_SYNC_LOOP_LOCK = threading.Lock()
+_SYNC_LOOP_STARTED = False
+
+PROVIDER_DEFAULTS = {
+    "gmail": {"imap_host": "imap.gmail.com", "imap_port": 993, "smtp_host": "smtp.gmail.com", "smtp_port": 465},
+    "hotmail": {"imap_host": "outlook.office365.com", "imap_port": 993, "smtp_host": "smtp.office365.com", "smtp_port": 587},
+    "hostinger": {"imap_host": "imap.hostinger.com", "imap_port": 993, "smtp_host": "smtp.hostinger.com", "smtp_port": 465},
+}
 
 SCOPES = [
-    "https://www.googleapis.com/auth/gmail.modify",
+    "https://www.googleapis.com/auth/gmail.readonly",
+    "https://www.googleapis.com/auth/gmail.send",
     "https://www.googleapis.com/auth/calendar",
     "https://www.googleapis.com/auth/calendar.events",
 ]
@@ -143,11 +155,49 @@ def _decode_mime_words(s: str) -> str:
     return "".join(out)
 
 
-def sync_gmail_and_calendar(limit: int = 8) -> dict:
+def classify_email_gatekeeper(sender: str, subject: str, body: str = "") -> str:
+    """Spark/Cora-style Gatekeeper classifier: separates VIP/human emails from automated noise."""
+    s_low = (sender or "").lower()
+    sub_low = (subject or "").lower()
+    b_low = (body or "").lower()[:400]
+    receipt_subject = ("receipt", "invoice", "factura", "statement", "otp", "verification code", "código", "payment")
+    receipt_sender = ("billing@", "receipt", "invoices@")
+    if any(tok in sub_low for tok in receipt_subject) or any(tok in s_low for tok in receipt_sender):
+        return "automated_receipt"
+    noise_sender = (
+        "noreply", "no-reply", "donotreply", "do-not-reply", "notifications@",
+        "newsletter", "marketing@", "promo@", "updates@", "mailer-daemon",
+        "automated", "digest@", "alert@",
+    )
+    noise_body = ("unsubscribe", "dar de baja", "view in browser", "ver en navegador")
+    if any(tok in s_low for tok in noise_sender) or any(tok in b_low for tok in noise_body):
+        return "newsletter_digest"
+    return "vip_human"
+
+
+def _infer_email_company(sender: str, subject: str, body: str = "") -> str:
+    blob = f"{sender} {subject} {body}".lower()
+    if any(k in blob for k in ("unitec", "wpc", "miami design", "showroom")):
+        return "unitec"
+    if any(k in blob for k in ("espacios", "muelle", "contenedor", "aduana", "pick-in", "pickin")):
+        return "espacios"
+    if any(k in blob for k in ("buildingapp", "building innovation", "render", "arquitect")):
+        return "building"
+    if any(k in blob for k in ("mbmb", "medicaid", "billing", "clinic")):
+        return "mbmb"
+    if any(k in blob for k in ("cedexx", "telemed")):
+        return "cedexx"
+    if any(k in blob for k in ("personal", "family", "doctor", "dentist", "flight", "hotel", "bank", "gym")):
+        return "personal"
+    return "general"
+
+
+def sync_gmail_and_calendar(limit: int = 12) -> dict:
     """
-    Connects to Juan's Gmail (via IMAP SSL 993) and Google Calendar (via iCal / CalDAV):
-      - Fetches recent unread/inbox messages, creates AI drafts in `comms_brain` + summaries in `knowledge_store`.
-      - Fetches Google Calendar `.ics` events and stores them in `knowledge_store` (`events` table).
+    Connects to Gmail (via IMAP SSL 993 using stable UIDs) and Google Calendar (via iCal):
+      - Classifies incoming mail via Spark/Cora Gatekeeper (auto-drafts human mail, quarantines newsletters).
+      - Ingests recent Sent Mail (`out_owner`) so comms_brain learns the CEO's real writing voice.
+      - Parses ALL VEVENT blocks in `.ics` within a -7d..+60d window (instead of stale first 15).
     """
     cfg = load_config()
     addr = cfg.get("gmail_address", "").strip()
@@ -156,6 +206,8 @@ def sync_gmail_and_calendar(limit: int = 8) -> dict:
 
     synced_emails = 0
     synced_drafts = 0
+    quarantined_noise = 0
+    synced_sent_voice = 0
     synced_events = 0
     errors = []
 
@@ -163,12 +215,13 @@ def sync_gmail_and_calendar(limit: int = 8) -> dict:
         try:
             M = imaplib.IMAP4_SSL("imap.gmail.com", 993)
             M.login(addr, app_pw)
-            M.select("INBOX")
-            typ, data = M.search(None, "ALL")
-            ids = (data[0].split() if data and data[0] else [])[-limit:]
-            for num in reversed(ids):
-                typ, msg_data = M.fetch(num, "(RFC822)")
-                if not msg_data or not msg_data[0]:
+            # CRITICAL: readonly=True (IMAP EXAMINE) + BODY.PEEK[] so reading in El Jefecito NEVER marks Gmail emails as Read (\Seen)
+            M.select("INBOX", readonly=True)
+            typ, data = M.uid("search", None, "ALL")
+            uids = (data[0].split() if data and data[0] else [])[-limit:]
+            for uid in reversed(uids):
+                typ, msg_data = M.uid("fetch", uid, "(BODY.PEEK[])")
+                if not msg_data or not msg_data[0] or not isinstance(msg_data[0], tuple):
                     continue
                 msg = email.message_from_bytes(msg_data[0][1])
                 subj = _decode_mime_words(msg.get("Subject", "(Sin asunto)"))
@@ -186,32 +239,98 @@ def sync_gmail_and_calendar(limit: int = 8) -> dict:
                     if payload:
                         body_txt = payload.decode(msg.get_content_charset() or "utf-8", errors="replace")
                 snippet = re.sub(r"\s+", " ", (body_txt or subj)).strip()[:280]
-                tid = f"gmail-juan-{num.decode()}"
-                ing = comms_brain.ingest("gmail", "in", sender[:80], f"Asunto: {subj} | {snippet}", msg_id=tid, thread_id=tid, auto_flag=True)
+                triage = classify_email_gatekeeper(sender, subj, body_txt)
+                co_tag = _infer_email_company(sender, subj, snippet)
+                tid = f"gmail-uid-{uid.decode()}"
+                is_human = triage == "vip_human"
+                ing = comms_brain.ingest("gmail", "in", sender[:80], f"Asunto: {subj} | {snippet}", msg_id=tid, thread_id=tid, auto_flag=is_human)
                 if not ing.get("duplicate"):
                     synced_emails += 1
-                    dr = comms_brain.create_draft(tid, channel="gmail", tenant="default")
-                    if dr.get("ok"):
-                        synced_drafts += 1
-                    knowledge_store.add_email_summary(snippet[:200], sender=sender[:80], subject=subj[:120], source="juan_gmail_live", company="building")
+                    if is_human:
+                        dr = comms_brain.create_draft(tid, channel="gmail", tenant="default")
+                        if dr.get("ok"):
+                            synced_drafts += 1
+                    else:
+                        quarantined_noise += 1
+                    knowledge_store.add_email_summary(
+                        f"[{triage.upper()}] {snippet[:180]}",
+                        sender=sender[:80],
+                        subject=subj[:120],
+                        source="juan_gmail_live",
+                        company=co_tag,
+                    )
+
+            # Ingest up to 6 recent Sent messages to train CEO's real voice profile
+            for sent_box in ('"[Gmail]/Sent Mail"', '"[Gmail]/Enviados"', "Sent"):
+                try:
+                    st_sel, _ = M.select(sent_box, readonly=True)
+                    if st_sel == "OK":
+                        _, sdata = M.uid("search", None, "ALL")
+                        suids = (sdata[0].split() if sdata and sdata[0] else [])[-6:]
+                        for suid in reversed(suids):
+                            _, smsg_data = M.uid("fetch", suid, "(BODY.PEEK[])")
+                            if not smsg_data or not smsg_data[0] or not isinstance(smsg_data[0], tuple):
+                                continue
+                            smsg = email.message_from_bytes(smsg_data[0][1])
+                            to_hdr = _decode_mime_words(smsg.get("To", ""))
+                            sbody = ""
+                            if smsg.is_multipart():
+                                for part in smsg.walk():
+                                    if part.get_content_type() == "text/plain":
+                                        p = part.get_payload(decode=True)
+                                        if p:
+                                            sbody = p.decode(part.get_content_charset() or "utf-8", errors="replace")
+                                            break
+                            else:
+                                p = smsg.get_payload(decode=True)
+                                if p:
+                                    sbody = p.decode(smsg.get_content_charset() or "utf-8", errors="replace")
+                            if sbody.strip():
+                                res_s = comms_brain.ingest(
+                                    "gmail", "out_owner", to_hdr[:80], sbody.strip()[:600],
+                                    msg_id=f"gmail-sent-uid-{suid.decode()}", auto_flag=False,
+                                )
+                                if not res_s.get("duplicate"):
+                                    synced_sent_voice += 1
+                        break
+                except Exception:
+                    continue
             M.logout()
         except Exception as e:
             errors.append(f"Gmail IMAP: {e}")
 
     if ical_url:
         try:
-            req = urllib.request.Request(ical_url, headers={"User-Agent": "LaJefatura-CalendarSync/1.0"})
-            with urllib.request.urlopen(req, timeout=12) as r:
+            from datetime import datetime, timedelta
+            req = urllib.request.Request(ical_url, headers={"User-Agent": "LaJefatura-CalendarSync/2.0"})
+            with urllib.request.urlopen(req, timeout=15) as r:
                 ics_text = r.read().decode("utf-8", errors="replace")
-            for block in ics_text.split("BEGIN:VEVENT")[1:15]:
+            today = datetime.now().date()
+            win_start = (today - timedelta(days=7)).strftime("%Y-%m-%d")
+            win_end = (today + timedelta(days=60)).strftime("%Y-%m-%d")
+            existing_keys = {
+                (str(e.get("date") or ""), str(e.get("time") or ""), str(e.get("title") or "").lower())
+                for e in (knowledge_store.list_events() or [])
+            }
+            for block in ics_text.split("BEGIN:VEVENT")[1:]:
                 s_m = re.search(r"SUMMARY[^:]*:(.+)", block)
                 dt_m = re.search(r"DTSTART[^:]*:(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2}))?", block)
-                if s_m and dt_m:
-                    title = s_m.group(1).strip()
-                    d_str = f"{dt_m.group(1)}-{dt_m.group(2)}-{dt_m.group(3)}"
-                    t_str = f"{dt_m.group(4) or '09'}:{dt_m.group(5) or '00'}"
-                    knowledge_store.add_event(title, d_str, t_str, 30, "building", "Google Calendar Juan (Live ICS)", "google_calendar_juan")
-                    synced_events += 1
+                if not (s_m and dt_m):
+                    continue
+                title = s_m.group(1).strip()
+                d_str = f"{dt_m.group(1)}-{dt_m.group(2)}-{dt_m.group(3)}"
+                if not (win_start <= d_str <= win_end):
+                    continue
+                t_str = f"{dt_m.group(4) or '09'}:{dt_m.group(5) or '00'}"
+                key = (d_str, t_str, title.lower())
+                if key in existing_keys:
+                    continue
+                existing_keys.add(key)
+                co_tag = _infer_email_company("", title, "")
+                knowledge_store.add_event(title, d_str, t_str, 30, co_tag, "Google Calendar (Live ICS)", "google_calendar_live")
+                synced_events += 1
+                if synced_events >= 40:
+                    break
         except Exception as e:
             errors.append(f"Google Calendar ICS: {e}")
 
@@ -229,10 +348,45 @@ def sync_gmail_and_calendar(limit: int = 8) -> dict:
         "gmail_address": addr or "PENDIENTE_JUAN",
         "synced_emails": synced_emails,
         "synced_drafts": synced_drafts,
+        "quarantined_noise": quarantined_noise,
+        "synced_sent_voice": synced_sent_voice,
         "synced_calendar_events": synced_events,
         "errors": errors,
         "status": cfg["last_sync_status"],
     }
+
+
+def send_provider_smtp(provider: str, to_addr: str, subject: str, body: str) -> str | None:
+    """Send an email via Hotmail/Outlook (STARTTLS 587) or Hostinger (SSL 465)."""
+    prov = _norm_provider(provider)
+    if prov == "gmail":
+        return send_gmail_smtp(to_addr, subject, body)
+    accounts = _load_extra_accounts()
+    cfg = accounts.get(prov) or {}
+    addr = (cfg.get("email_address") or "").strip()
+    pw = (cfg.get("password") or "").strip()
+    if not (addr and pw):
+        return None
+    defaults = PROVIDER_DEFAULTS.get(prov, PROVIDER_DEFAULTS["hostinger"])
+    smtp_host = cfg.get("smtp_host") or defaults["smtp_host"]
+    smtp_port = int(cfg.get("smtp_port") or defaults["smtp_port"])
+    m = re.search(r"([a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+)", to_addr or "")
+    rcpt = m.group(1) if m else to_addr
+    msg = MIMEText(body, "plain", "utf-8")
+    msg["Subject"] = subject
+    msg["From"] = addr
+    msg["To"] = rcpt
+    ctx = ssl.create_default_context()
+    if smtp_port == 587:
+        with smtplib.SMTP(smtp_host, smtp_port, timeout=20) as s:
+            s.starttls(context=ctx)
+            s.login(addr, pw)
+            s.sendmail(addr, [rcpt], msg.as_string())
+    else:
+        with smtplib.SMTP_SSL(smtp_host, smtp_port, context=ctx, timeout=20) as s:
+            s.login(addr, pw)
+            s.sendmail(addr, [rcpt], msg.as_string())
+    return f"{prov}-smtp-{int(time.time() * 1000)}"
 
 
 def send_gmail_smtp(to_addr: str, subject: str, body: str) -> str | None:
@@ -255,11 +409,247 @@ def send_gmail_smtp(to_addr: str, subject: str, body: str) -> str | None:
     return f"gmail-smtp-{int(time.time() * 1000)}"
 
 
+def _fmt_ts(ts) -> str:
+    if not ts:
+        return "Nunca"
+    try:
+        return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(float(ts)))
+    except Exception:
+        return "Nunca"
+
+
+def _load_extra_accounts() -> dict:
+    base = {
+        "hotmail": {"email_address": "", "password": "", "imap_host": "outlook.office365.com", "imap_port": 993, "smtp_host": "smtp.office365.com", "smtp_port": 587, "connected": False, "last_sync_ts": 0, "last_sync_status": "not_configured"},
+        "hostinger": {"email_address": "", "password": "", "imap_host": "imap.hostinger.com", "imap_port": 993, "smtp_host": "smtp.hostinger.com", "smtp_port": 465, "connected": False, "last_sync_ts": 0, "last_sync_status": "not_configured"},
+    }
+    if os.path.isfile(EXTRA_ACCOUNTS_FILE):
+        try:
+            saved = json.load(open(EXTRA_ACCOUNTS_FILE, encoding="utf-8"))
+            for p, d in saved.items():
+                if p in base and isinstance(d, dict):
+                    base[p].update(d)
+        except Exception:
+            pass
+    return base
+
+
+def _save_extra_accounts(accounts: dict):
+    os.makedirs(os.path.dirname(EXTRA_ACCOUNTS_FILE), exist_ok=True)
+    with open(EXTRA_ACCOUNTS_FILE, "w", encoding="utf-8") as f:
+        json.dump(accounts, f, indent=2, ensure_ascii=False)
+
+
+def _norm_provider(p: str) -> str:
+    low = (p or "gmail").strip().lower()
+    if low in ("outlook", "live", "hotmail", "microsoft", "office365"):
+        return "hotmail"
+    if low in ("hostinger", "titan"):
+        return "hostinger"
+    return "gmail"
+
+
+def _sync_imap_mailbox(provider: str, addr: str, pw: str, imap_host: str, imap_port: int = 993, limit: int = 8) -> dict:
+    synced_emails = 0
+    synced_drafts = 0
+    quarantined_noise = 0
+    errors = []
+    try:
+        M = imaplib.IMAP4_SSL(imap_host, int(imap_port or 993))
+        M.login(addr, pw)
+        # CRITICAL: readonly=True (IMAP EXAMINE) + BODY.PEEK[] so external mail inbox unread status is NEVER altered
+        M.select("INBOX", readonly=True)
+        typ, data = M.uid("search", None, "ALL")
+        uids = (data[0].split() if data and data[0] else [])[-limit:]
+        for uid in reversed(uids):
+            typ, msg_data = M.uid("fetch", uid, "(BODY.PEEK[])")
+            if not msg_data or not msg_data[0] or not isinstance(msg_data[0], tuple):
+                continue
+            msg = email.message_from_bytes(msg_data[0][1])
+            subj = _decode_mime_words(msg.get("Subject", "(Sin asunto)"))
+            sender = _decode_mime_words(msg.get("From", ""))
+            body_txt = ""
+            if msg.is_multipart():
+                for part in msg.walk():
+                    if part.get_content_type() == "text/plain" and "attachment" not in str(part.get("Content-Disposition")):
+                        payload = part.get_payload(decode=True)
+                        if payload:
+                            body_txt = payload.decode(part.get_content_charset() or "utf-8", errors="replace")
+                            break
+            else:
+                payload = msg.get_payload(decode=True)
+                if payload:
+                    body_txt = payload.decode(msg.get_content_charset() or "utf-8", errors="replace")
+            snippet = re.sub(r"\s+", " ", (body_txt or subj)).strip()[:280]
+            triage = classify_email_gatekeeper(sender, subj, body_txt)
+            co_tag = _infer_email_company(sender, subj, snippet)
+            prefix = "gmail-juan-uid" if provider == "gmail" else f"{provider}-uid"
+            tid = f"{prefix}-{uid.decode()}"
+            is_human = triage == "vip_human"
+            ing = comms_brain.ingest(provider, "in", sender[:80], f"Asunto: {subj} | {snippet}", msg_id=tid, thread_id=tid, auto_flag=is_human)
+            if not ing.get("duplicate"):
+                synced_emails += 1
+                if is_human:
+                    dr = comms_brain.create_draft(tid, channel=provider, tenant="default")
+                    if dr.get("ok"):
+                        synced_drafts += 1
+                else:
+                    quarantined_noise += 1
+                src_tag = "juan_gmail_live" if provider == "gmail" else f"{provider}_live"
+                knowledge_store.add_email_summary(f"[{triage.upper()}] {snippet[:180]}", sender=sender[:80], subject=subj[:120], source=src_tag, company=co_tag)
+        M.logout()
+    except Exception as e:
+        errors.append(f"{provider.title()} IMAP ({imap_host}): {e}")
+    return {"synced_emails": synced_emails, "synced_drafts": synced_drafts, "quarantined_noise": quarantined_noise, "errors": errors}
+
+
+def sync_extra_email_providers(limit: int = 8) -> dict:
+    accounts = _load_extra_accounts()
+    out = {}
+    changed = False
+    for prov, cfg in accounts.items():
+        addr = (cfg.get("email_address") or "").strip()
+        pw = (cfg.get("password") or "").strip()
+        if not (addr and pw):
+            out[prov] = {"connected": False, "status": "not_configured"}
+            continue
+        defaults = PROVIDER_DEFAULTS.get(prov, PROVIDER_DEFAULTS["hostinger"])
+        res = _sync_imap_mailbox(
+            prov,
+            addr,
+            pw,
+            cfg.get("imap_host") or defaults["imap_host"],
+            int(cfg.get("imap_port") or defaults["imap_port"]),
+            limit=limit,
+        )
+        cfg["last_sync_ts"] = time.time()
+        cfg["connected"] = len(res["errors"]) == 0
+        cfg["last_sync_status"] = "ok" if cfg["connected"] else ("error: " + "; ".join(res["errors"]))
+        changed = True
+        out[prov] = {
+            "connected": cfg["connected"],
+            "email_address": addr,
+            "synced_emails": res["synced_emails"],
+            "errors": res["errors"],
+            "status": cfg["last_sync_status"],
+            "last_sync_ts": cfg["last_sync_ts"],
+            "last_sync_human": _fmt_ts(cfg["last_sync_ts"]),
+        }
+    if changed:
+        _save_extra_accounts(accounts)
+    return out
+
+
+def save_provider_account(provider: str, email_address: str = "", password: str = "", imap_host: str = "", smtp_host: str = "", calendar_ical_url: str = "") -> dict:
+    prov = _norm_provider(provider)
+    addr = (email_address or "").strip()
+    pw = (password or "").strip()
+    if prov == "gmail":
+        patch = {}
+        if addr:
+            patch["gmail_address"] = addr
+        if pw:
+            patch["app_password"] = pw
+        if calendar_ical_url is not None and str(calendar_ical_url).strip():
+            patch["calendar_ical_url"] = str(calendar_ical_url).strip()
+        save_config(patch)
+        sync_res = sync_gmail_and_calendar(limit=10)
+        return {"ok": sync_res.get("ok", True), "provider": "gmail", "sync": sync_res, "providers": list_email_providers_status()}
+
+    accounts = _load_extra_accounts()
+    defaults = PROVIDER_DEFAULTS[prov]
+    cur = accounts.get(prov, {})
+    if addr:
+        cur["email_address"] = addr
+    if pw:
+        cur["password"] = pw
+    cur["imap_host"] = (imap_host or "").strip() or cur.get("imap_host") or defaults["imap_host"]
+    cur["smtp_host"] = (smtp_host or "").strip() or cur.get("smtp_host") or defaults["smtp_host"]
+    cur["imap_port"] = int(cur.get("imap_port") or defaults["imap_port"])
+    cur["smtp_port"] = int(cur.get("smtp_port") or defaults["smtp_port"])
+    accounts[prov] = cur
+    _save_extra_accounts(accounts)
+    sync_all = sync_extra_email_providers(limit=10)
+    res_p = sync_all.get(prov, {})
+    return {"ok": bool(res_p.get("connected")), "provider": prov, "sync": res_p, "providers": list_email_providers_status()}
+
+
+def list_email_providers_status() -> dict:
+    g_cfg = load_config()
+    has_g_app = bool(g_cfg.get("gmail_address") and g_cfg.get("app_password"))
+    has_g_oauth = bool(g_cfg.get("client_id") and g_cfg.get("refresh_token"))
+    has_ical = bool(g_cfg.get("calendar_ical_url"))
+    extra = _load_extra_accounts()
+    hm = extra.get("hotmail", {})
+    hs = extra.get("hostinger", {})
+    return {
+        "ok": True,
+        "realtime_loop_active": _SYNC_LOOP_STARTED,
+        "calendar_connected": has_ical or has_g_oauth,
+        "calendar_method": "ical_feed" if has_ical else ("oauth2" if has_g_oauth else "pending_ical_url"),
+        "last_sync_ts": g_cfg.get("last_sync_ts") or 0,
+        "last_sync_human": _fmt_ts(g_cfg.get("last_sync_ts") or 0),
+        "providers": {
+            "gmail": {
+                "connected": has_g_app or has_g_oauth,
+                "email_address": g_cfg.get("gmail_address") or "PENDIENTE",
+                "method": "app_password_imap_smtp" if has_g_app else ("oauth2" if has_g_oauth else "not_configured"),
+                "imap_host": "imap.gmail.com",
+                "has_password": bool(g_cfg.get("app_password")),
+                "last_sync_ts": g_cfg.get("last_sync_ts") or 0,
+                "last_sync_human": _fmt_ts(g_cfg.get("last_sync_ts") or 0),
+                "last_sync_status": g_cfg.get("last_sync_status") or "waiting_credentials",
+            },
+            "hotmail": {
+                "connected": bool(hm.get("connected") or (hm.get("email_address") and hm.get("password"))),
+                "email_address": hm.get("email_address") or "",
+                "imap_host": hm.get("imap_host") or "outlook.office365.com",
+                "has_password": bool(hm.get("password")),
+                "last_sync_ts": hm.get("last_sync_ts") or 0,
+                "last_sync_human": _fmt_ts(hm.get("last_sync_ts") or 0),
+                "last_sync_status": hm.get("last_sync_status") or "not_configured",
+            },
+            "hostinger": {
+                "connected": bool(hs.get("connected") or (hs.get("email_address") and hs.get("password"))),
+                "email_address": hs.get("email_address") or "",
+                "imap_host": hs.get("imap_host") or "imap.hostinger.com",
+                "has_password": bool(hs.get("password")),
+                "last_sync_ts": hs.get("last_sync_ts") or 0,
+                "last_sync_human": _fmt_ts(hs.get("last_sync_ts") or 0),
+                "last_sync_status": hs.get("last_sync_status") or "not_configured",
+            },
+        },
+    }
+
+
+def start_realtime_sync_loop(interval_sec: int = 180):
+    global _SYNC_LOOP_STARTED
+    with _SYNC_LOOP_LOCK:
+        if _SYNC_LOOP_STARTED:
+            return
+        _SYNC_LOOP_STARTED = True
+
+    def _loop():
+        time.sleep(5)
+        while True:
+            try:
+                cfg = load_config()
+                if (cfg.get("gmail_address") and cfg.get("app_password")) or cfg.get("calendar_ical_url"):
+                    sync_gmail_and_calendar(limit=12)
+                sync_extra_email_providers(limit=8)
+            except Exception as e:
+                print(f"[google-realtime-sync] warning: {e}", flush=True)
+            time.sleep(interval_sec)
+
+    threading.Thread(target=_loop, daemon=True, name="google-realtime-sync").start()
+
+
 def get_status() -> dict:
     cfg = load_config()
     has_app_pw = bool(cfg.get("gmail_address") and cfg.get("app_password"))
     has_oauth = bool(cfg.get("client_id") and cfg.get("refresh_token"))
     has_ical = bool(cfg.get("calendar_ical_url"))
+    prov_summary = list_email_providers_status()
     return {
         "ok": True,
         "account_owner": cfg.get("account_owner", "Juan (CEO)"),
@@ -268,5 +658,8 @@ def get_status() -> dict:
         "calendar_connected": has_ical or has_oauth,
         "method": "app_password_imap_smtp" if has_app_pw else ("oauth2" if has_oauth else "pending_juan_credentials"),
         "last_sync_ts": cfg.get("last_sync_ts") or 0,
+        "last_sync_human": _fmt_ts(cfg.get("last_sync_ts") or 0),
         "last_sync_status": cfg.get("last_sync_status") or "waiting_credentials",
+        "realtime_loop_active": _SYNC_LOOP_STARTED,
+        "providers": prov_summary["providers"],
     }

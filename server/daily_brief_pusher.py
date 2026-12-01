@@ -67,12 +67,21 @@ def _db():
 
 
 def build_brief(slot: str = "morning", force_live: bool = False) -> dict:
-    """Builds the deterministic twice-daily executive report from all connected live sources."""
-    slot = "evening" if slot in ("evening", "pm", "18:00", "cierre") else "morning"
+    """Builds the deterministic twice-daily executive report from all connected live sources.
+    - slot='morning' (Part 1 / Summary of the Day)
+    - slot='evening' / 'second_part' (Part 2 / Second Part of the Day — always up-to-date live data as of current clock time)
+    """
+    is_second_part = str(slot or "").lower().strip() in (
+        "evening", "second_part", "part2", "part_2", "pm", "afternoon", "18:00", "cierre", "segunda"
+    )
+    slot = "evening" if is_second_part else "morning"
+    if is_second_part:
+        force_live = True
     day = time.strftime("%Y-%m-%d", time.localtime())
-    now_str = time.strftime("%Y-%m-%d %H:%M", time.localtime())
+    now_str = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
+    now_clock = time.strftime("%I:%M %p", time.localtime()).lstrip("0")
 
-    # 1. Pull live summaries (fast cached or refreshed)
+    # 1. Pull live summaries (fast cached for Part 1, or live-refreshed up to current minute for Part 2)
     bapp = buildingapp_ingest.summary(force_live=force_live)
     uni = unitec_ingest.summary(force_live=force_live)
     cam_full = cameras.status(os.path.join(ROOT, "data", "samples", "cameras.json"), force=False)
@@ -82,6 +91,16 @@ def build_brief(slot: str = "morning", force_live: bool = False) -> dict:
     wa = meta_whatsapp.get_status()
     inbox = comms_brain.list_inbox_with_drafts()
     kv = knowledge_store.export_all()
+
+    inbound_calls_total = 0
+    inbound_calls_pending = 0
+    try:
+        import voice_calls_engine
+        calls_info = voice_calls_engine.list_voice_calls(company="all")
+        inbound_calls_total = int(calls_info.get("inbound_count") or 0)
+        inbound_calls_pending = int(calls_info.get("pending_decisions") or 0)
+    except Exception:
+        pass
 
     b_members = ((bapp.get("five_key_numbers") or {}).get("members") or {})
     b_ai = ((bapp.get("five_key_numbers") or {}).get("ai_usage") or {})
@@ -102,50 +121,101 @@ def build_brief(slot: str = "morning", force_live: bool = False) -> dict:
     open_tasks = [t for t in (kv.get("tasks") or []) if t.get("status") != "done"]
     nex_kpis = nex.get("kpis") or {}
 
-    slot_label = "REPORTE MATUTINO (08:00 AM)" if slot == "morning" else "REPORTE DE CIERRE VESPERTINO (06:00 PM)"
-    slot_label_en = "MORNING EXECUTIVE BRIEF (08:00 AM)" if slot == "morning" else "EVENING CLOSING BRIEF (06:00 PM)"
+    slot_label = (
+        "RESUMEN DEL DÍA · 1RA PARTE (APERTURA)"
+        if slot == "morning"
+        else f"RESUMEN DEL DÍA · 2DA PARTE (DATOS AL MINUTO · {now_clock})"
+    )
+    slot_label_en = (
+        "SUMMARY OF THE DAY · PART 1 (OPENING)"
+        if slot == "morning"
+        else f"SUMMARY OF THE DAY · SECOND PART (LIVE DATA AS OF {now_clock})"
+    )
     title_es = f"📊 {slot_label} — La Jefatura Portal ({day})"
     title_en = f"📊 {slot_label_en} — La Jefatura Portal ({day})"
 
+    cv_rep = {}
+    try:
+        import camera_cv_engine
+        cv_rep = camera_cv_engine.build_ceo_deep_report(lang="es") or {}
+    except Exception:
+        cv_rep = {}
+    cv_cnt = cv_rep.get("counts") or {}
+    cv_alerts = len(cv_rep.get("behavior_alerts") or [])
+
+    # 3-Part Decision-First CEO Format (Conclusion -> Ready Decisions -> Optional Detail)
+    conclusion_es = (
+        f"🎯 *CONCLUSIÓN EJECUTIVA:* {cam_live}/{cam_total} cámaras en vivo ({cam_off} Wi-Fi IDEO offline · "
+        f"CV hoy: {cv_cnt.get('unique_people', 0)} pers / {cv_cnt.get('repeat_people_entities', 0)} rep · "
+        f"{cv_cnt.get('unique_vehicles', 0)} carros / {cv_cnt.get('repeat_vehicle_entities', 0)} rep · {cv_alerts} alertas). "
+        f"UNITEC: {u_phones} teléfonos ({u_today} conv. hoy) · BuildingApp: {b_ai.get('generations_total', 621)} renders IA · "
+        f"Pendientes CEO: {inbound_calls_pending} llamadas, {len(pending_drafts)} borradores y {len(open_tasks)} tareas abiertas."
+    )
+    decisions_es = (
+        "⚡ *DECISIONES LISTAS (1 clic o por voz — registran seguimiento automático):*\n"
+        f"• 📞 *Llamar* ({inbound_calls_pending} pendientes) · 💬 *Texto/WA* · ✉️ *Aprobar {len(pending_drafts)} Correos* · 📌 *Seguimientos ({len(open_tasks)} tareas)*\n"
+        "• Abrir Panel CEO: https://lajefatura.pocketscribe.online/demo.html?nosplash=1"
+    )
+    detail_lines_es = [
+        f"1️⃣ *BuildingApp AI:* {b_members.get('total', 21)} miembros (+{b_members.get('new_today', 0)} hoy) · {b_ai.get('generations_total', 621)} renders ({b_ai.get('generations_today', 0)} hoy · 100% éxito) · API ${b_cost.get('cost_total_usd', 38.79):.2f} USD.",
+        f"2️⃣ *UNITEC USA:* {u_kpis.get('total_raw_with_tests', 4665)} sesiones · {u_kpis.get('real_interactions', 193)} conv. reales ({u_today} hoy) · {u_phones} teléfonos · {u_esc}% alertas TG.",
+        f"3️⃣ *Llamadas IA 24/7:* {inbound_calls_total} entrantes transcritas ({inbound_calls_pending} por decidir).",
+        f"4️⃣ *Cámaras ({cam_live}/{cam_total}) + YOLO11 CV:* 11.04 TB disco · {cam_off} IDEO offline · Fotogramas CV hoy: {cv_cnt.get('frames_analyzed', 0)}.",
+        f"5️⃣ *Bandeja & Tareas:* {len(pending_drafts)} borradores listos · {len(open_tasks)} tareas monitoreadas.",
+    ]
+
     summary_lines = [
-        f"*{title_es}*",
-        f"Corte en vivo: {now_str} · 5 ecosistemas conectados en tiempo real (Cero Datos Mock).",
+        f"*{title_es}* ({now_clock})",
         "",
-        f"1️⃣ *BuildingApp AI (buildingapp.us):* {b_members.get('total', 21)} miembros registrados (+{b_members.get('new_today', 0)} hoy · {b_members.get('new_7d', 2)} en 7d). {b_ai.get('generations_today', 0)} generaciones IA hoy ({b_ai.get('generations_total', 621)} totales · {b_ai.get('success_rate_pct', 100)}% éxito). Gasto API acumulado: ${b_cost.get('cost_total_usd', 38.79):.2f} USD.",
-        f"2️⃣ *Recepcionista IA (UNITEC USA / chatbot-bi-front-desk):* {u_kpis.get('total_raw_with_tests', 4665)} sesiones totales, {u_kpis.get('real_interactions', 193)} conversaciones reales ({u_today} hoy), {u_phones} teléfonos capturados y {u_esc}% de alertas entregadas por Telegram.",
-        f"3️⃣ *Cámaras Hik-Connect ({cam_devs} Equipos / {cam_total} Canales):* {cam_live}/{cam_total} cámaras transmitiendo en vivo (NVR USA 8/8, Planta Pick-In 16/16, Espacios Importados 29/29 · 11.04 TB disco). Error activo: {cam_off} cámaras Wi-Fi en Salón/Oficina IDEO OFFLINE desde 2026-10-26 22:59:32.",
-        f"4️⃣ *Bandeja IA & Meta WhatsApp Oficial:* App Ceojefejuan ({wa.get('phone_number_id', '1388834954318845')}) activa con {wa.get('monitored_active', 5)} grupos/chats monitoreados y {len(pending_drafts)} borradores listos para aprobar.",
-        f"5️⃣ *Tareas, Personal & Conexiones Faltantes:* {len(open_tasks)} tareas operativas abiertas en mc.db, {u_phones + b_members.get('total', 21)} contactos reales (25 leads UNITEC + 21 cuentas BuildingApp). Conexiones faltantes reportadas: ERP de facturación ($0 conectado), RESEND/TWILIO en Vercel de UNITEC (2 fallos) y permisos Viewer en GA4.",
+        conclusion_es,
+        "",
+        decisions_es,
+        "",
+        "🔍 *DETALLE POR EMPRESA (Solo si deseas profundizar):*",
+        *detail_lines_es,
     ]
     summary_text_es = "\n".join(summary_lines)
 
+    conclusion_en = (
+        f"🎯 *EXECUTIVE CONCLUSION:* {cam_live}/{cam_total} cameras live ({cam_off} IDEO Wi-Fi offline · "
+        f"CV today: {cv_cnt.get('unique_people', 0)} people / {cv_cnt.get('repeat_people_entities', 0)} repeat · "
+        f"{cv_cnt.get('unique_vehicles', 0)} vehicles / {cv_cnt.get('repeat_vehicle_entities', 0)} repeat). "
+        f"UNITEC: {u_phones} phone leads ({u_today} today) · BuildingApp: {b_ai.get('generations_total', 621)} AI renders · "
+        f"Pending CEO action: {inbound_calls_pending} calls, {len(pending_drafts)} drafts, {len(open_tasks)} open tasks."
+    )
     summary_lines_en = [
-        f"*{title_en}*",
-        f"Live cutoff: {now_str} · 5 live ecosystems connected (Zero Mock Data).",
+        f"*{title_en}* ({now_clock})",
         "",
-        f"1️⃣ *BuildingApp AI (buildingapp.us):* {b_members.get('total', 21)} registered members (+{b_members.get('new_today', 0)} today · {b_members.get('new_7d', 2)} in 7d). {b_ai.get('generations_today', 0)} AI generations today ({b_ai.get('generations_total', 621)} all-time · {b_ai.get('success_rate_pct', 100)}% success). Total API spend: ${b_cost.get('cost_total_usd', 38.79):.2f} USD.",
-        f"2️⃣ *AI Front-Desk Receptionist (UNITEC USA):* {u_kpis.get('total_raw_with_tests', 4665)} total sessions, {u_kpis.get('real_interactions', 193)} real conversations ({u_today} today), {u_phones} phone leads captured, and {u_esc}% Telegram alert delivery.",
-        f"3️⃣ *Hik-Connect Cameras ({cam_devs} Recorders / {cam_total} Channels):* {cam_live}/{cam_total} cameras streaming live (USA NVR 8/8, Pick-In Plant 16/16, Espacios Importados 29/29 · 11.04 TB HDD). Active error: {cam_off} Wi-Fi cameras at Salon/Oficina IDEO OFFLINE since 2026-10-26 22:59:32.",
-        f"4️⃣ *AI Comms Inbox & Official Meta WhatsApp:* App Ceojefejuan ({wa.get('phone_number_id', '1388834954318845')}) active with {wa.get('monitored_active', 5)} monitored groups/chats and {len(pending_drafts)} pre-drafted replies ready.",
-        f"5️⃣ *Tasks, Staff & Missing Connections:* {len(open_tasks)} open operational tasks in mc.db, {u_phones + b_members.get('total', 21)} real contacts (25 UNITEC leads + 21 BuildingApp accounts). Missing connections monitored: Billing ERP ($0 connected), RESEND/TWILIO on UNITEC Vercel (2 failures), and GA4 Viewer permissions.",
+        conclusion_en,
+        "",
+        "⚡ *READY DECISIONS (1-click or voice — auto-registers follow-up):* Call · Text/WA · Approve Drafts · Track Tasks",
+        "https://lajefatura.pocketscribe.online/demo.html?nosplash=1",
     ]
     summary_text_en = "\n".join(summary_lines_en)
 
+    if slot == "morning":
+        intro_es = f"Resumen del día de La Jefatura ({day}, corte {now_clock}). "
+        intro_en = f"La Jefatura Summary of the Day ({day}, as of {now_clock}). "
+    else:
+        intro_es = f"Resumen de la segunda parte del día de La Jefatura, con datos actualizados en tiempo real hasta este preciso minuto, {now_clock} del {day}. "
+        intro_en = f"La Jefatura Summary of the Day, Second Part, with live data updated right up to this exact minute, {now_clock} on {day}. "
+
     voice_script_es = (
-        f"Resumen ejecutivo en tiempo real de La Jefatura, corte { 'de las ocho de la mañana' if slot == 'morning' else 'de cierre de las seis de la tarde' } del {day}. "
-        f"Primero, en BuildingApp punto U S tenemos {b_members.get('total', 21)} usuarios registrados, "
-        f"{b_ai.get('generations_total', 621)} renders de inteligencia artificial en total al cien por ciento de éxito, con un gasto acumulado de {b_cost.get('cost_total_usd', 38.79):.2f} dólares. "
-        f"Segundo, en el recepcionista de Unitec USA van {u_kpis.get('total_raw_with_tests', 4665)} sesiones, {u_kpis.get('real_interactions', 193)} conversaciones reales, {u_phones} teléfonos capturados y cien más uno pasados a asesor humano. "
-        f"Tercero, en las cámaras Hik-Connect están activos {cam_live} de {cam_total} canales en vivo; persiste el error de las dos cámaras Wi-Fi desconectadas en Salón y Oficina IDEO. "
-        f"Cuarto, tienes {len(open_tasks)} tareas abiertas en mc punto db, y se monitorean las conexiones faltantes de facturación ERP, Resend, Twilio y Google Analytics cuatro."
+        intro_es
+        + f"Primero, en BuildingApp punto U S tenemos {b_members.get('total', 21)} usuarios registrados (+{b_members.get('new_today', 0)} hoy) y "
+        f"{b_ai.get('generations_total', 621)} renders de inteligencia artificial ({b_ai.get('generations_today', 0)} generados hoy) al cien por ciento de éxito. "
+        f"Segundo, en Unitec USA van {u_kpis.get('total_raw_with_tests', 4665)} sesiones, {u_kpis.get('real_interactions', 193)} conversaciones reales ({u_today} hoy) y {u_phones} teléfonos capturados. "
+        f"Tercero, en telefonía tienes {inbound_calls_total} llamadas entrantes transcritas por IA y {inbound_calls_pending} esperando tu decisión para pasarlas a tu celular o agendarlas. "
+        f"Cuarto, en cámaras Hik-Connect operan {cam_live} de {cam_total} canales en vivo, con {len(pending_drafts)} borradores listos para aprobar y {len(open_tasks)} tareas abiertas."
     )
 
     voice_script_en = (
-        f"La Jefatura Live Executive Briefing, {'eight A M morning' if slot == 'morning' else 'six P M closing'} cutoff for {day}. "
-        f"First, on BuildingApp dot U S we have {b_members.get('total', 21)} registered members and {b_ai.get('generations_total', 621)} AI renders at one hundred percent success, with a total API spend of {b_cost.get('cost_total_usd', 38.79):.2f} dollars. "
-        f"Second, on the Unitec USA AI receptionist there are {u_kpis.get('total_raw_with_tests', 4665)} sessions, {u_kpis.get('real_interactions', 193)} real conversations, and {u_phones} phone numbers captured. "
-        f"Third, on Hik-Connect cameras, {cam_live} of {cam_total} channels are live; the two Wi-Fi cameras at Salon and Oficina IDEO remain offline. "
-        f"Fourth, you have {len(open_tasks)} open tasks in mc dot db, and missing connections for ERP billing, Resend, Twilio, and GA4 are actively monitored."
+        intro_en
+        + f"First, on BuildingApp dot U S we have {b_members.get('total', 21)} registered members (+{b_members.get('new_today', 0)} today) and "
+        f"{b_ai.get('generations_total', 621)} AI renders ({b_ai.get('generations_today', 0)} generated today) at one hundred percent success. "
+        f"Second, on Unitec USA there are {u_kpis.get('total_raw_with_tests', 4665)} sessions, {u_kpis.get('real_interactions', 193)} real conversations ({u_today} today), and {u_phones} phone leads captured. "
+        f"Third, on telephony you have {inbound_calls_total} inbound calls transcribed by AI with {inbound_calls_pending} awaiting your approval to pass to your phone or schedule. "
+        f"Fourth, on Hik-Connect cameras, {cam_live} of {cam_total} channels are live, with {len(pending_drafts)} drafts ready for approval and {len(open_tasks)} open tasks."
     )
 
     metrics = {
@@ -260,11 +330,27 @@ def dispatch_brief(slot: str = "morning", to_whatsapp: str = "", to_email: str =
         cfg = daily_company_reports.load_recipients_config()
         target_emails = [to_email] if (to_email and "@" in to_email) else (cfg.get("emails") or [])
         if target_emails:
+            parts_es = brief["summary_text_es"].split("🔍 *DETALLE POR EMPRESA (Solo si deseas profundizar):*")
+            top_block = parts_es[0].strip()
+            det_block = parts_es[1].strip() if len(parts_es) > 1 else ""
             html_brief = (
-                "<div style='font-family:Inter,Segoe UI,sans-serif;background:#0f141c;color:#f5f2eb;padding:24px;border-radius:14px;border:1px solid #cdb68c'>"
-                f"<div style='font-size:11px;color:#cdb68c;font-weight:800'>LA JEFATURA · REPORTE 2X/DÍA ({brief['slot_label']})</div>"
-                f"<pre style='white-space:pre-wrap;font-family:Inter,sans-serif;color:#f5f2eb;font-size:13px;line-height:1.55'>{brief['summary_text_es']}</pre>"
+                "<div style='font-family:Inter,Segoe UI,sans-serif;background:#faf7f0;color:#1c1917;padding:24px;border-radius:14px;border:1px solid #d6d0c4;max-width:680px'>"
+                f"<div style='font-size:11px;color:#b45309;font-weight:800;letter-spacing:.04em'>BUILDING AI · REPORTE EJECUTIVO DECISION-FIRST ({brief['slot_label']})</div>"
+                f"<pre style='white-space:pre-wrap;font-family:Inter,Segoe UI,sans-serif;color:#1c1917;font-size:14px;line-height:1.55;margin:12px 0'>{top_block}</pre>"
+                "<div style='display:flex;gap:8px;flex-wrap:wrap;margin:14px 0'>"
+                "<a href='https://lajefatura.pocketscribe.online/demo.html?nosplash=1#calls' style='background:#b45309;color:#fff;text-decoration:none;padding:8px 14px;border-radius:8px;font-size:12px;font-weight:700'>📞 Llamar / Decidir</a>"
+                "<a href='https://lajefatura.pocketscribe.online/demo.html?nosplash=1#texts' style='background:#15803d;color:#fff;text-decoration:none;padding:8px 14px;border-radius:8px;font-size:12px;font-weight:700'>💬 Texto / WhatsApp</a>"
+                "<a href='https://lajefatura.pocketscribe.online/demo.html?nosplash=1#comms' style='background:#1d4ed8;color:#fff;text-decoration:none;padding:8px 14px;border-radius:8px;font-size:12px;font-weight:700'>✉️ Aprobar Correos</a>"
+                "<a href='https://lajefatura.pocketscribe.online/demo.html?nosplash=1#tasks' style='background:#44403c;color:#fff;text-decoration:none;padding:8px 14px;border-radius:8px;font-size:12px;font-weight:700'>📌 Ver Seguimientos</a>"
                 "</div>"
+                + (
+                    "<details style='margin-top:12px;border-top:1px solid #e5e0d5;padding-top:10px'>"
+                    "<summary style='cursor:pointer;font-weight:700;font-size:12.5px;color:#44403c'>🔍 Ver Detalle Completo por Empresa (Opcional)</summary>"
+                    f"<pre style='white-space:pre-wrap;font-family:Inter,Segoe UI,sans-serif;color:#44403c;font-size:12.5px;line-height:1.5;margin-top:8px'>{det_block}</pre>"
+                    "</details>"
+                    if det_block else ""
+                )
+                + "</div>"
             )
             em_res = daily_company_reports._send_html_email_smtp_or_resend(
                 to_emails=target_emails,
