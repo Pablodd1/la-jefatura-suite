@@ -225,7 +225,7 @@ def _seed_if_empty():
     s = nexus_ingest.summary()
     if s["kpis"]["leads_activos"] == 0:
         nexus_ingest.load_sample(os.path.join(SAMPLES, "nexus_crm.json"))
-    comms_brain.ensure_demo_inbox_seeded()
+    # Production live mode: NEVER seed demo/mock emails into comms_brain
     behavior_brain.ensure_seeded()
     knowledge_store.ensure_demo_knowledge_seeded()
     unitec_ingest.summary()
@@ -496,25 +496,25 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, buildingapp_ingest.summary(force_live=force))
         elif path == "/api/cameras/report":
             day = (qs.get("date") or [None])[0]
-            mode = (qs.get("mode") or qs.get("example") or [None])[0]
-            demo_q = (qs.get("demo") or ["1"])[0] != "0"
+            mode = (qs.get("mode") or qs.get("example") or ["live"])[0]
+            demo_q = (qs.get("demo") or ["0"])[0] == "1"
             self._send(200, camera_report.get_report(day, mode=mode, include_demo=demo_q))
         elif path == "/api/cameras/vigilant":
             day = (qs.get("date") or [None])[0]
-            demo_q = (qs.get("demo") or ["1"])[0] != "0"
+            demo_q = (qs.get("demo") or ["0"])[0] == "1"
             self._send(200, camera_report.build_vigilant_mode_telemetry(day, include_demo=demo_q))
         elif path in ("/api/cameras/jev/decide", "/api/cameras/jev"):
             day = (qs.get("date") or [None])[0]
-            demo_q = (qs.get("demo") or ["1"])[0] != "0"
+            demo_q = (qs.get("demo") or ["0"])[0] == "1"
             vig = camera_report.build_vigilant_mode_telemetry(day, include_demo=demo_q)
             self._send(200, vig.get("jev_ai") or {"ok": False})
         elif path in ("/api/cameras/sam3", "/api/cameras/sam3/logs"):
             day = (qs.get("date") or [None])[0]
-            demo_q = (qs.get("demo") or ["1"])[0] != "0"
+            demo_q = (qs.get("demo") or ["0"])[0] == "1"
             self._send(200, sam3_tracker_engine.get_sam3_telemetry_and_logs(day, include_demo=demo_q))
         elif path == "/api/cameras/people_breaks":
             day = (qs.get("date") or [None])[0]
-            demo_q = (qs.get("demo") or ["1"])[0] != "0"
+            demo_q = (qs.get("demo") or ["0"])[0] == "1"
             self._send(200, sam3_tracker_engine.get_people_breaks_report(day, include_demo=demo_q))
         elif path == "/api/cameras/cv_status":
             import camera_cv_engine

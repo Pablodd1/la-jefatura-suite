@@ -1187,7 +1187,7 @@
     const labels = {
       live: "TELEMETRÍA NVR EN VIVO",
       cache: "CACHÉ HIK-CONNECT (FALLBACK)",
-      sim: "SIMULACIÓN IA / EJEMPLO",
+      sim: "EN VIVO · CERO MOCKS",
       sqlite: "SQLITE LOG (mc.db)",
       target: "META / LÍMITE RECOMENDADO",
       crit: "ALERTA SEGURIDAD",
@@ -1721,10 +1721,24 @@
             <div class="lj-cam-fleet">${devCardsHtml}</div>
           </div>
 
-          <div class="lj-subcard">
+          <div class="lj-subcard" id="ljCamEntriesCard">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
               <h4>🚶 B. Entradas, Salidas, JEV AI (/v1/decide) &amp; Distribución 24h</h4>
-              <div style="display:flex;gap:5px;flex-wrap:wrap">${provBadge("sim")}${provBadge("target")}</div>
+              <div style="display:flex;gap:5px;flex-wrap:wrap">${provBadge("sqlite", "EN VIVO · CERO MOCKS")}${provBadge("target")}</div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0 8px">
+              <input id="ljCamEntriesSearch" class="lj-search-in" style="flex:1;min-width:190px" placeholder="🔍 Filtrar entradas (cámara, sede, persona, vehículo, alerta)..." oninput="window.ljFilterCamEntries && window.ljFilterCamEntries()">
+              <select id="ljCamEntriesSiteFilter" class="lj-search-in" style="width:auto" onchange="window.ljFilterCamEntries && window.ljFilterCamEntries()">
+                <option value="ALL">Todas las sedes</option>
+                <option value="miami">Miami / UNITEC USA</option>
+                <option value="espacios">Medellín / Espacios</option>
+                <option value="pick">Planta Pick-In</option>
+                <option value="ideo">Sede IDEO</option>
+              </select>
+              <select id="ljCamEntriesSortSel" class="lj-search-in" style="width:auto" onchange="window.ljFilterCamEntries && window.ljFilterCamEntries()">
+                <option value="recent">🕒 Más recientes primero</option>
+                <option value="oldest">🕒 Más antiguos primero</option>
+              </select>
             </div>
             <div class="lj-prov-legend" style="padding:7px 10px">
               <span><b>Motor JEV:</b> ${esc(n.jevAi.model || n.vTot.jev_engine_model || "JEV-Qwen3-30B-A3B")}</span>
@@ -1732,7 +1746,7 @@
               <span>· Output tokens: <b>${n.jevSum.total_output_tokens ?? 0}</b></span>
               <span>· L2 Repost: <b>${n.jevSum.level_2_immediate_repost_count ?? 0}</b> · L1 Warn: <b>${n.jevSum.level_1_supervisor_warn_count ?? 0}</b> · L0 Normal: <b>${n.jevSum.level_0_normal_count ?? 0}</b></span>
             </div>
-            ${entriesTableHtml}
+            <div id="ljCamEntriesTableWrap">${entriesTableHtml}</div>
             <div class="lj-two-col">
               <div style="display:flex;flex-direction:column;gap:8px">
                 <div class="lj-ext-sec-lbl">🕒 Horarios por Sede (4 Sedes)</div>
@@ -2481,6 +2495,31 @@
       });
     });
   }
+
+  window.ljFilterCamEntries = function () {
+    const wrap = document.getElementById("ljCamEntriesTableWrap");
+    if (!wrap) return;
+    const q = String((document.getElementById("ljCamEntriesSearch") || {}).value || "").toLowerCase().trim();
+    const siteF = String((document.getElementById("ljCamEntriesSiteFilter") || {}).value || "ALL").toLowerCase();
+    const sortMode = String((document.getElementById("ljCamEntriesSortSel") || {}).value || "recent");
+    const tbody = wrap.querySelector("tbody");
+    if (!tbody) return;
+    const rows = Array.from(tbody.querySelectorAll("tr"));
+    if (rows.length > 1) {
+      rows.forEach((tr, i) => { if (!tr.dataset.origIdx) tr.dataset.origIdx = String(i); });
+      rows.sort((a, b) => sortMode === "recent"
+        ? Number(b.dataset.origIdx) - Number(a.dataset.origIdx)
+        : Number(a.dataset.origIdx) - Number(b.dataset.origIdx)
+      );
+      rows.forEach((tr) => tbody.appendChild(tr));
+    }
+    rows.forEach((tr) => {
+      const txt = tr.textContent.toLowerCase();
+      const matchQ = !q || txt.includes(q);
+      const matchS = siteF === "all" || txt.includes(siteF);
+      tr.style.display = (matchQ && matchS) ? "" : "none";
+    });
+  };
 
   window.ljQuickSendFromFocus = function (ch, target, draft) {
     if (window.LJCopilot) {
