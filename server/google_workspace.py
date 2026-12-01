@@ -7,7 +7,7 @@ Supports BOTH connection methods so onboarding takes under 2 minutes:
      - Sends approved email drafts directly from Juan's Gmail via `smtp.gmail.com:465`
      - Syncs Google Calendar via private iCal URL (`secret address in iCal format`) + CalDAV (`apidata.googleusercontent.com`)
   2) Method B (Google Cloud OAuth 2.0):
-     - Uses `client_id` + `client_secret` + `refresh_token` (`gmail.modify` + `calendar.events`)
+     - Uses `client_id` + `client_secret` + `refresh_token` (`gmail.readonly` + `gmail.send` + `calendar.events`)
      - Exposes `/api/google/auth_url` and `/api/google/oauth2callback` for 1-click browser consent.
 
 All credentials are stored strictly in git-ignored `data/google_juan.secret.json`.
