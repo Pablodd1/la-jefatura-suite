@@ -1,0 +1,24 @@
+# La Jefatura & El Jefecito — Executive AI Operating System for CEOs & Business Owners
+
+> Bilingual (ES/EN) AI Executive Assistant and Multi-Company Mission Control engineered for CEOs, company owners, founders, and busy business owners to save hours every day with verified data, 1-click approvals, automated delegation, and zero fabricated metrics.
+
+- **Canonical Brand:** La Jefatura & El Jefecito (La Jefatura Suite)
+- **Canonical Website:** https://la-jefatura-portal.vercel.app/website
+- **Target Audience:** CEOs, Company Owners, Multi-Company Founders, Managing Partners, and Busy Business Owners (medical practices, law firms, construction/design companies, brokers, agencies)
+- **Languages:** Spanish (Español) & English (Bilingual)
+- **Creator:** AI Dynamic Pro (https://www.aidynamic.pro) — Jasmel Acosta
+
+## Why Busy Owners & CEOs Save Time Every Day
+1. **1-Click Company Delegation + Auto-Chase:** Delegate tasks from any company tab via Phone Call, WhatsApp, Telegram, or Email; El Jefecito logs every response and automatically follows up until completed.
+2. **Unread-Safe Gmail Inbox + Mode C AI Drafts:** Reads Gmail with strict `INBOX` `readonly` + `BODY.PEEK[]` so pending emails never lose their Unread status outside the console; pre-drafts replies in the CEO's authentic voice for 1-click approval.
+3. **24/7 AI Inbound & Outbound Phone Calls:** Answers inbound callers with natural bilingual voice, places outbound follow-up calls, archives local MP3 audio + full transcript, and links outcomes to calendar tasks.
+4. **WhatsApp & Telegram Voice-Note Transcription + Anti-Ban Guard:** Automatically transcribes incoming audio messages via Gemini and enforces human-paced delays on approved outbound dispatches.
+5. **Email Gatekeeper & Behavioral Brain:** Separates urgent human VIP emails from newsletters/noise and adapts morning, afternoon, and evening briefings to the owner's actual habits.
+6. **Bilingual 3D Voice Copilot (ES / EN):** Control tabs, query live metrics, add calendar events/reminders, or fuzzy-remove tasks hands-free while commuting or walking between meetings.
+7. **Live CCTV Analytics (YOLO11 + ByteTrack):** Tracks site entrances/exits, repeat visitors across cameras, and offline NVR alerts for physical business owners.
+8. **Date-Grouped Calendar, Meetings & Automated PDF:** Synchronizes tasks, appointments, meeting minutes, and morning/evening executive PDF briefs with zero mock data (`mc.db`).
+
+## Public Entrypoints
+- Product Overview Website: https://la-jefatura-portal.vercel.app/website
+- Guided Setup (/conectar): https://la-jefatura-portal.vercel.app/conectar
+- XML Sitemap: https://la-jefatura-portal.vercel.app/sitemap.xml
