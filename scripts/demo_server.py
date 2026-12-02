@@ -449,6 +449,20 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
         elif path.rstrip("/") in ("/instagram", "/ig", "/reels", "/carousel", "/social"):
             html = open(os.path.join(ROOT, "mock", "instagram.html"), "rb").read()
             self._send(200, html, "text/html; charset=utf-8")
+        elif path.startswith("/css/"):
+            rel = os.path.basename(path)
+            fpath = os.path.join(ROOT, "mock", "css", rel)
+            if os.path.isfile(fpath) and rel.endswith(".css"):
+                self._send(200, open(fpath, "rb").read(), "text/css; charset=utf-8")
+            else:
+                self._send(404, {"error": "css not found"})
+        elif path.startswith("/js/"):
+            rel = os.path.basename(path)
+            fpath = os.path.join(ROOT, "mock", "js", rel)
+            if os.path.isfile(fpath) and rel.endswith(".js"):
+                self._send(200, open(fpath, "rb").read(), "application/javascript; charset=utf-8")
+            else:
+                self._send(404, {"error": "js not found"})
         elif path.startswith("/assets/"):
             rel = os.path.basename(path)
             fpath = os.path.join(ROOT, "assets", rel)

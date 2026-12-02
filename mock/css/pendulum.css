@@ -1,0 +1,222 @@
+section.pd {
+  padding: 0 !important;
+}
+
+.pd {
+  --pd-font: "Archivo", "Inter", system-ui, sans-serif;
+  position: relative;
+  display: block;
+  height: 100svh;
+  min-height: 560px;
+  overflow: hidden;
+  isolation: isolate;
+  background: var(--pd-bg, #0a1628);
+  color: var(--pd-paper, #ffffff);
+  border-bottom: 1.5px solid rgba(255, 255, 255, 0.2);
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: pan-y;
+}
+
+.pd.pd-dragging,
+.pd.pd-dragging .pd-hit,
+.pd.pd-dragging .pd-grab {
+  cursor: grabbing !important;
+}
+
+.pd-top-scrim {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 112px;
+  z-index: 3;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(10, 22, 40, 0.72) 0%, rgba(10, 22, 40, 0.24) 60%, rgba(10, 22, 40, 0) 100%);
+}
+
+.pd-glow {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: radial-gradient(120% 80%, rgba(0, 212, 255, 0.14), rgba(255, 255, 255, 0) 55%, rgba(0, 0, 0, 0.25) 100%);
+}
+
+.pd-glow::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  opacity: 0.06;
+  mix-blend-mode: multiply;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+.pd-wipe {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  display: none;
+  background: var(--pd-bg2, #1a4a7a);
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.09) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.09) 1px, transparent 1px);
+  background-size: 80px 80px;
+}
+
+.pd-wipe-on .pd-wipe {
+  display: block;
+}
+
+.pd-lines {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+}
+
+.pd-line {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 10vh 8% 16vh;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  font-family: var(--pd-font);
+  font-weight: 900;
+  font-synthesis: none;
+  font-size: calc(clamp(38px, 7.4vw, 128px) * var(--pd-shrink, 1));
+  line-height: 0.92;
+  letter-spacing: var(--pd-track, -0.035em);
+  will-change: clip-path;
+}
+
+.pd-upper .pd-line {
+  text-transform: uppercase;
+}
+
+.pd-line > span {
+  display: block;
+  max-width: 11ch;
+  overflow-wrap: break-word;
+}
+
+.pd-q {
+  color: var(--pd-ink);
+}
+
+.pd-a {
+  color: var(--pd-paper);
+}
+
+.pd:not(.pd-on) .pd-a {
+  visibility: hidden;
+}
+
+.pd-wipe-on .pd-q {
+  color: var(--pd-qink, var(--pd-paper));
+}
+
+.pd-hit {
+  position: absolute;
+  inset: 16% 8% 32%;
+  z-index: 3;
+  cursor: pointer;
+}
+
+.pd-cord {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.pd-cord line {
+  stroke: var(--pd-cord, #23d9b0);
+  stroke-width: 2.5px;
+  stroke-linecap: round;
+}
+
+.pd-cord circle {
+  fill: var(--pd-cord, #23d9b0);
+}
+
+.pd-gl {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.pd-grab {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 6;
+  width: 1px;
+  height: 1px;
+  border-radius: 30%;
+  cursor: grab;
+  touch-action: none;
+}
+
+.pd-grab:active {
+  cursor: grabbing;
+}
+
+.pd-shadow {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 2;
+  width: 1px;
+  height: 1px;
+  border-radius: 30%;
+  background: rgba(2, 8, 22, 0.55);
+  filter: blur(22px);
+  pointer-events: none;
+  will-change: transform;
+}
+
+.pd-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.pd-still .pd-q {
+  display: none;
+}
+
+.pd-still .pd-a {
+  visibility: visible;
+}
+
+.pd-foot {
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 7;
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 0 20px clamp(20px, 4vh, 38px);
+  text-align: center;
+}
+
+@media (max-width: 700px) {
+  .pd-line {
+    font-size: calc(clamp(32px, 9.8vw, 58px) * var(--pd-shrink, 1));
+    padding: 12vh 9% 24vh;
+  }
+
+  .pd-foot {
+    padding-bottom: 22px;
+  }
+}
