@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="es" data-theme="limestone">
+<html lang="es" data-theme="obsidian">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -109,21 +109,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@700;800;900&family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/css/pendulum.css?v=2">
 <script>
-(function () {
-  var ALL = ['limestone', 'swiss', 'obsidian', 'cobalt', 'geist'];
-  var LIGHT = { limestone: 1, swiss: 1 };
-  try {
-    var saved = localStorage.getItem('ljTheme5');
-    var theme = ALL.indexOf(saved) >= 0 ? saved : 'limestone';
-    if (ALL.indexOf(saved) < 0) {
-      localStorage.setItem('ljTheme5', theme);
-      localStorage.setItem('lj_theme_light', LIGHT[theme] ? '1' : '0');
-    }
-    document.documentElement.setAttribute('data-theme', theme);
-  } catch (e) {
-    document.documentElement.setAttribute('data-theme', 'limestone');
-  }
-})();
+try { document.documentElement.setAttribute('data-theme', 'obsidian'); } catch (e) {}
 </script>
 <style>
   /* ── 5 Curated Executive Themes (Synced with Console via localStorage.ljTheme5) ── */
@@ -931,7 +917,7 @@
     font-weight: 800;
     padding: 3px 9px;
     border-radius: 999px;
-    background: rgba(21, 128, 61, 0.13);
+    background: rgba(16, 185, 129, 0.16);
     color: var(--ok);
     white-space: nowrap;
   }
@@ -952,6 +938,110 @@
   }
   .faq-card h3 { font-size: 15px; font-weight: 800; color: var(--txt); margin-bottom: 8px; }
   .faq-card p { font-size: 13.5px; color: var(--txt2); line-height: 1.55; }
+
+  /* ── Live 3D Talking Assistant Ball (Obsidian & Gold) ── */
+  .orb-stage {
+    background: radial-gradient(circle at 50% 35%, rgba(212, 175, 55, 0.14), rgba(19, 20, 25, 0.96) 62%, #09090B 100%);
+    border: 1.5px solid var(--border);
+    border-radius: 26px;
+    padding: 38px 28px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+    display: grid;
+    grid-template-columns: 300px 1fr;
+    gap: 32px;
+    align-items: center;
+  }
+  @media (max-width: 900px) {
+    .orb-stage { grid-template-columns: 1fr; justify-items: center; text-align: center; padding: 28px 18px; }
+  }
+  .orb-wrap {
+    width: 280px;
+    height: 280px;
+    border-radius: 999px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    cursor: pointer;
+    box-shadow: 0 0 60px rgba(212, 175, 55, 0.16), inset 0 0 36px rgba(212, 175, 55, 0.08);
+    border: 1px solid rgba(212, 175, 55, 0.25);
+    transition: transform 0.2s ease, box-shadow 0.2s ease;
+    overflow: hidden;
+    background: #09090B;
+  }
+  .orb-wrap:hover {
+    transform: scale(1.02);
+    box-shadow: 0 0 72px rgba(212, 175, 55, 0.28);
+  }
+  .orb-wrap canvas {
+    width: 280px;
+    height: 280px;
+    display: block;
+    border-radius: 999px;
+  }
+  .orb-state-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 12px;
+    border-radius: 999px;
+    background: rgba(212, 175, 55, 0.12);
+    border: 1px solid rgba(212, 175, 55, 0.40);
+    color: var(--acc);
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    margin-bottom: 12px;
+  }
+  .orb-reply-box {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 16px 18px;
+    color: var(--txt);
+    font-size: 14.5px;
+    line-height: 1.6;
+    min-height: 76px;
+    margin: 14px 0 16px;
+  }
+  .orb-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 16px;
+  }
+  @media (max-width: 900px) { .orb-chips { justify-content: center; } }
+  .orb-chip {
+    padding: 7px 12px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface2);
+    color: var(--txt2);
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: border-color 0.15s ease, color 0.15s ease;
+  }
+  .orb-chip:hover { border-color: var(--acc); color: var(--acc); }
+  .orb-bar {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .orb-input {
+    flex: 1;
+    min-width: 220px;
+    padding: 11px 16px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--txt);
+    font-size: 13.5px;
+    outline: none;
+  }
+  .orb-input:focus { border-color: var(--acc); }
 
   /* ── Clean Footer ── */
   footer {
@@ -991,17 +1081,11 @@
         <li><a href="#capabilities" data-i18n="nav_caps">Capacidades</a></li>
         <li><a href="#editions" data-i18n="nav_ed">Ediciones</a></li>
         <li><a href="#faq" data-i18n="nav_faq">FAQ</a></li>
+        <li><a href="#live-assistant" data-i18n="nav_orb">Asistente 3D</a></li>
         <li><a href="#onboarding" data-i18n="nav_onb">Conectar</a></li>
       </ul>
 
       <div class="nav-controls">
-        <select id="siteThemePick" class="theme-select" aria-label="Theme switcher" onchange="applyTheme(this.value)">
-          <option value="limestone">3 · Architectural Limestone</option>
-          <option value="swiss">1 · Swiss Porcelain</option>
-          <option value="obsidian">2 · Obsidian Gold</option>
-          <option value="cobalt">4 · Midnight Cobalt Glass</option>
-          <option value="geist">5 · Geist Studio B&amp;W</option>
-        </select>
         <button type="button" class="btn-ghost" id="siteLangBtn" onclick="toggleSiteLang()">ES / EN</button>
         <a href="/demo.html?nosplash=1" class="btn-primary" data-i18n="nav_cta">Consola →</a>
       </div>
@@ -1051,12 +1135,12 @@
         <div class="hero-ctas">
           <a href="/demo.html?nosplash=1" class="btn-primary btn-lg" data-i18n="hero_cta1">Abrir Consola en Vivo →</a>
           <a href="/demo.html" class="btn-ghost btn-lg" data-i18n="hero_cta2">Probar Voz 3D Splash</a>
-          <a href="#themes" class="btn-ghost btn-lg" data-i18n="hero_cta3">Ver 5 Temas ↓</a>
+          <a href="#live-assistant" class="btn-ghost btn-lg" data-i18n="hero_cta3">Hablar con Asistente 3D ↓</a>
         </div>
         <div class="hero-meta-row">
           <span class="hero-meta-item"><span class="status-dot" style="background:var(--ok)"></span><span data-i18n="meta_1">Cero datos inventados (SQLite mc.db)</span></span>
           <span class="hero-meta-item"><span class="status-dot" style="background:var(--acc)"></span><span data-i18n="meta_2">Voz 3D + Copilot + Llamadas + WhatsApp</span></span>
-          <span class="hero-meta-item"><span class="status-dot" style="background:var(--warn)"></span><span data-i18n="meta_3">5 temas sincronizados</span></span>
+          <span class="hero-meta-item"><span class="status-dot" style="background:var(--warn)"></span><span data-i18n="meta_3">Delegación 1-Clic + Auto-Seguimiento</span></span>
         </div>
       </div>
 
@@ -1456,21 +1540,6 @@
     </div>
   </section>
 
-  <!-- ── Interactive 5-Theme Showcase Studio ── -->
-  <section id="themes">
-    <div class="container">
-      <div class="sec-head">
-        <div class="eyebrow mono" data-i18n="thm_eyebrow">SISTEMA DE DISEÑO · SINCRONIZADO CON LA CONSOLA</div>
-        <h2 class="sec-title" data-i18n-html="thm_title">Elige entre <span class="hl">5 temas ejecutivos</span> en vivo.</h2>
-        <p class="sec-lead" data-i18n="thm_lead">Cada tema define superficies, contraste tipográfico y semáforos reales de urgencia. El tema que actives aquí se guarda automáticamente para tu Consola.</p>
-      </div>
-
-      <div class="themes-grid" id="themesGrid">
-        <!-- Rendered by JS from THEMES_SPEC so swatches & active badge stay 100% synced -->
-      </div>
-    </div>
-  </section>
-
   <!-- ── Architecture Guardrails ── -->
   <section id="trust">
     <div class="container">
@@ -1626,6 +1695,42 @@
     </div>
   </section>
 
+  <!-- ── Live 3D Talking Assistant Ball (Obsidian Gold Interactive Showcase) ── -->
+  <section id="live-assistant">
+    <div class="container">
+      <div class="sec-head">
+        <div class="eyebrow mono" data-i18n="orb_eyebrow">ASISTENTE VIVO · TOCA LA ESFERA Y HABLA</div>
+        <h2 class="sec-title" data-i18n-html="orb_title">Tu asistente ejecutivo <span class="hl">vivo en 3D</span>: pregúntale lo que quieras.</h2>
+        <p class="sec-lead" data-i18n="orb_lead">Toca la esfera Obsidian &amp; Gold o usa tu micrófono para escuchar en vivo cómo El Jefecito explica sus funciones, protege tu Gmail No Leído y ahorra horas cada día.</p>
+      </div>
+
+      <div class="orb-stage">
+        <div class="orb-wrap" id="siteOrbWrap" onclick="window.__siteOrbTap && window.__siteOrbTap()" title="Toca la esfera para escuchar o interrumpir">
+          <canvas id="siteOrbCanvas" width="560" height="560"></canvas>
+        </div>
+
+        <div>
+          <div class="orb-state-pill mono" id="siteOrbState">◉ ASISTENTE LISTO · TOCA LA ESFERA O PREGUNTA</div>
+          <div class="orb-reply-box" id="siteOrbReply" data-i18n="orb_welcome">Hola Jefe. Soy El Jefecito: puedo explicarte en voz viva cómo ahorro horas a CEOs y dueños ocupados, cómo leo tu Gmail sin quitar «No Leído», o cómo delego al equipo con seguimiento automático.</div>
+
+          <div class="orb-chips" id="siteOrbChips">
+            <button type="button" class="orb-chip" onclick="window.__siteOrbAsk(this.dataset.q)" data-q="tiempo" data-i18n="oc_1">⏱️ ¿Cómo me ahorra horas?</button>
+            <button type="button" class="orb-chip" onclick="window.__siteOrbAsk(this.dataset.q)" data-q="gmail" data-i18n="oc_2">🔒 ¿Cómo protege mi Gmail?</button>
+            <button type="button" class="orb-chip" onclick="window.__siteOrbAsk(this.dataset.q)" data-q="delegar" data-i18n="oc_3">🎯 ¿Cómo delega al equipo?</button>
+            <button type="button" class="orb-chip" onclick="window.__siteOrbAsk(this.dataset.q)" data-q="llamadas" data-i18n="oc_4">📞 ¿Contesta llamadas y audios?</button>
+          </div>
+
+          <div class="orb-bar">
+            <input type="text" class="orb-input" id="siteOrbInput" autocomplete="off" placeholder="Escribe o habla: ¿cómo delega?, ¿lee notas de voz?, ¿funciona en inglés?…" onkeydown="if(event.key==='Enter'){event.preventDefault();window.__siteOrbAskInput();}">
+            <button type="button" class="btn-primary" onclick="window.__siteOrbAskInput()" data-i18n="orb_ask_btn">🔊 Preguntar</button>
+            <button type="button" class="btn-ghost" id="siteOrbMicBtn" onclick="window.__siteOrbToggleMic()" data-i18n="orb_mic_btn">🎙️ Micrófono</button>
+            <button type="button" class="btn-ghost" onclick="window.__siteOrbStop()" data-i18n="orb_stop_btn">⏹️ Silenciar</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <!-- ── Clean Minimal Footer ── -->
   <footer>
     <div class="container footer-inner">
@@ -1644,55 +1749,12 @@
 (function () {
   "use strict";
 
-  var THEMES = [
-    {
-      key: "limestone", num: 3, light: true,
-      name_es: "Architectural Limestone", name_en: "Architectural Limestone",
-      use_es: "Editorial cálido sin fatiga visual · Predeterminado",
-      use_en: "Warm glare-free editorial · Default",
-      bg: "#F4F1EA", surface: "#FFFEFB", border: "#D8D1C4", txt: "#1C1917", muted: "#57534E",
-      acc: "#B45309", onacc: "#FFFFFF", ok: "#15803D", warn: "#C2410C", crit: "#B91C1C"
-    },
-    {
-      key: "swiss", num: 1, light: true,
-      name_es: "Swiss Porcelain", name_en: "Swiss Porcelain",
-      use_es: "Día brillante · SaaS financiero limpio",
-      use_en: "Bright daylight · Crisp SaaS contrast",
-      bg: "#F5F6F8", surface: "#FFFFFF", border: "#CBD5E1", txt: "#0F172A", muted: "#475569",
-      acc: "#0284C7", onacc: "#FFFFFF", ok: "#059669", warn: "#D97706", crit: "#DC2626"
-    },
-    {
-      key: "obsidian", num: 2, light: false,
-      name_es: "Obsidian Gold", name_en: "Obsidian Gold",
-      use_es: "Sala de juntas nocturna · Negro y oro",
-      use_en: "Executive dark boardroom · Gold accent",
-      bg: "#09090B", surface: "#131419", border: "#423716", txt: "#FAFAFA", muted: "#A1A1AA",
-      acc: "#D4AF37", onacc: "#09090B", ok: "#10B981", warn: "#F59E0B", crit: "#EF4444"
-    },
-    {
-      key: "cobalt", num: 4, light: false,
-      name_es: "Midnight Cobalt Glass", name_en: "Midnight Cobalt Glass",
-      use_es: "Centro de operaciones nocturno · Cian",
-      use_en: "Night ops control · Electric cyan",
-      bg: "#060B18", surface: "#11192D", border: "#1E3A5F", txt: "#F8FAFC", muted: "#94A3B8",
-      acc: "#38BDF8", onacc: "#060B18", ok: "#34D399", warn: "#FBBF24", crit: "#F87171"
-    },
-    {
-      key: "geist", num: 5, light: false,
-      name_es: "Geist Studio B&W", name_en: "Geist Studio B&W",
-      use_es: "Minimalismo monocromático puro · Blanco y negro",
-      use_en: "Pure high-contrast monochrome ink",
-      bg: "#000000", surface: "#0D0D0F", border: "#27272A", txt: "#FFFFFF", muted: "#888888",
-      acc: "#FFFFFF", onacc: "#000000", ok: "#22C55E", warn: "#F97316", crit: "#EF4444"
-    }
-  ];
-
   var I18N = {
     es: {
       nav_loop: "Ciclo",
       nav_caps: "Capacidades",
       nav_prev: "Arquitectura",
-      nav_themes: "5 Temas",
+      nav_orb: "Asistente 3D",
       nav_onb: "Conectar",
       nav_cta: "Consola →",
       hero_eyebrow: "ASISTENTE EJECUTIVO IA · PARA CEOS Y DUEÑOS DE NEGOCIO OCUPADOS",
@@ -1700,10 +1762,10 @@
       hero_sub: "Diseñado para CEOs, propietarios y fundadores ocupados: La Jefatura & El Jefecito redacta respuestas en tu voz, lee Gmail sin quitar No Leído, contesta llamadas, delega al equipo con seguimiento automático y nunca inventa métricas.",
       hero_cta1: "Abrir Consola en Vivo →",
       hero_cta2: "Probar Voz 3D Splash",
-      hero_cta3: "Ver 5 Temas ↓",
+      hero_cta3: "Hablar con Asistente 3D ↓",
       meta_1: "Cero datos inventados (SQLite mc.db)",
       meta_2: "Voz 3D + Copilot + Llamadas + WhatsApp",
-      meta_3: "5 temas sincronizados",
+      meta_3: "Delegación 1-Clic + Auto-Seguimiento",
       arch_t1: "Resultados Diarios",
       arch_t2: "Live Copilot",
       arch_t3: "Voz 3D Splash",
@@ -1774,9 +1836,17 @@
       ct_voice: "Voz del CEO",
       ct_minutes: "Actas + Compromisos",
       ct_clean: "Cero Ruido",
-      thm_eyebrow: "SISTEMA DE DISEÑO · SINCRONIZADO CON LA CONSOLA",
-      thm_title: 'Elige entre <span class="hl">5 temas ejecutivos</span> en vivo.',
-      thm_lead: "Cada tema define superficies, contraste tipográfico y semáforos reales de urgencia. El tema que actives aquí se guarda automáticamente para tu Consola.",
+      orb_eyebrow: "ASISTENTE VIVO · TOCA LA ESFERA Y HABLA",
+      orb_title: 'Tu asistente ejecutivo <span class="hl">vivo en 3D</span>: pregúntale lo que quieras.',
+      orb_lead: "Toca la esfera Obsidian & Gold o usa tu micrófono para escuchar en vivo cómo El Jefecito explica sus funciones, protege tu Gmail No Leído y ahorra horas cada día.",
+      orb_welcome: "Hola Jefe. Soy El Jefecito: puedo explicarte en voz viva cómo ahorro horas a CEOs y dueños ocupados, cómo leo tu Gmail sin quitar «No Leído», o cómo delego al equipo con seguimiento automático.",
+      oc_1: "⏱️ ¿Cómo me ahorra horas?",
+      oc_2: "🔒 ¿Cómo protege mi Gmail?",
+      oc_3: "🎯 ¿Cómo delega al equipo?",
+      oc_4: "📞 ¿Contesta llamadas y audios?",
+      orb_ask_btn: "🔊 Preguntar",
+      orb_mic_btn: "🎙️ Micrófono",
+      orb_stop_btn: "⏹️ Silenciar",
       tr_eyebrow: "SEGURIDAD OPERATIVA",
       tr_title: 'Diseñado para ser <span class="hl">confiable</span> en la vida real.',
       t1_t: "Cero Alucinaciones (mc.db)",
@@ -1910,7 +1980,7 @@
       nav_loop: "Loop",
       nav_caps: "Capabilities",
       nav_prev: "Architecture",
-      nav_themes: "5 Themes",
+      nav_orb: "3D Assistant",
       nav_onb: "Connect",
       nav_cta: "Open Console →",
       hero_eyebrow: "AI EXECUTIVE ASSISTANT · FOR CEOS, OWNERS & BUSY BUSINESS OWNERS",
@@ -1918,10 +1988,10 @@
       hero_sub: "Built for CEOs, owners, and busy founders: La Jefatura & El Jefecito drafts replies in your voice, reads Gmail without removing Unread status, answers calls 24/7, delegates with auto follow-up, and never guesses numbers.",
       hero_cta1: "Launch Live Console →",
       hero_cta2: "Try 3D Voice Splash",
-      hero_cta3: "Explore 5 Themes ↓",
+      hero_cta3: "Talk to 3D Ball ↓",
       meta_1: "Zero hallucinated numbers (SQLite mc.db)",
       meta_2: "3D Voice + Copilot + Calls + WhatsApp",
-      meta_3: "5 Console-Synced Themes",
+      meta_3: "1-Click Delegation + Auto-Chase",
       arch_t1: "Daily Results",
       arch_t2: "Live Copilot",
       arch_t3: "3D Voice Splash",
@@ -1992,9 +2062,17 @@
       ct_voice: "CEO Voice Match",
       ct_minutes: "Minutes + Actions",
       ct_clean: "Zero Clutter",
-      thm_eyebrow: "DESIGN SYSTEM · CONSOLE SYNCED",
-      thm_title: 'Choose from <span class="hl">5 executive themes</span> live.',
-      thm_lead: "Each palette tunes surface depth, contrast, and semantic OK / WARN / CRIT urgency colors. Your choice syncs automatically to the live Console.",
+      orb_eyebrow: "LIVE TALKING ASSISTANT · TAP THE 3D ORB",
+      orb_title: 'Meet your <span class="hl">live 3D executive orb</span>: ask anything by voice or text.',
+      orb_lead: "Tap the Obsidian & Gold sphere or press Mic to hear El Jefecito explain live how it saves busy owners hours daily, keeps Gmail messages Unread, and automates team follow-ups.",
+      orb_welcome: "Ready, Boss. I am El Jefecito—tap the 3D sphere or ask me out loud how I save CEOs and business owners hours every day, protect Gmail Unread flags, answer calls, and chase delegated tasks.",
+      oc_1: "⏱️ How does it save hours?",
+      oc_2: "🔒 How is Gmail kept Unread?",
+      oc_3: "🎯 How does delegation work?",
+      oc_4: "📞 Can it answer calls & audio?",
+      orb_ask_btn: "🔊 Ask & Hear",
+      orb_mic_btn: "🎙️ Mic",
+      orb_stop_btn: "⏹️ Mute",
       tr_eyebrow: "OPERATIONAL GUARDRAILS",
       tr_title: 'Engineered to stay <span class="hl">trustworthy</span> in daily execution.',
       t1_t: "Zero Hallucinations (mc.db)",
@@ -2134,68 +2212,6 @@
     else if (savedLang === "en" || savedLang === "es") curLang = savedLang;
   } catch (e) {}
 
-  function renderThemeCards() {
-    var grid = document.getElementById("themesGrid");
-    if (!grid) return;
-    var active = document.documentElement.getAttribute("data-theme") || "limestone";
-    var isEn = curLang === "en";
-    grid.innerHTML = THEMES.map(function (t) {
-      var isAct = t.key === active;
-      var btnTxt = isAct ? (isEn ? "✓ Active Theme" : "✓ Tema Activo") : (isEn ? "Apply Live" : "Aplicar en Vivo");
-      var swHtml = [
-        [isEn ? "Canvas" : "Fondo", t.bg],
-        [isEn ? "Surface" : "Tarjeta", t.surface],
-        [isEn ? "Accent" : "Acento", t.acc],
-        ["OK / Warn / Crit", t.ok]
-      ].map(function (pair, i) {
-        var dots = i === 3
-          ? `<span style="display:inline-flex;gap:3px"><span class="t-dot" style="background:${t.ok}"></span><span class="t-dot" style="background:${t.warn}"></span><span class="t-dot" style="background:${t.crit}"></span></span>`
-          : `<span class="t-dot" style="background:${pair[1]}"></span>`;
-        return `<div class="t-sw-row"><span class="t-sw-left">${dots}<span>${pair[0]}</span></span><span class="mono">${pair[1]}</span></div>`;
-      }).join("");
-
-      return `
-        <article class="t-card ${isAct ? "is-active" : ""}" data-tkey="${t.key}">
-          <div>
-            <div class="t-mini" style="background:${t.bg};border:1px solid ${t.border}">
-              <div style="display:flex;justify-content:space-between;align-items:center">
-                <span class="mono" style="font-size:10px;font-weight:700;color:${t.muted}">#${t.num}</span>
-                <span style="padding:2px 7px;border-radius:999px;background:${t.acc};color:${t.onacc};font-size:9.5px;font-weight:800">${isAct ? (isEn ? "ACTIVE" : "ACTIVO") : (t.light ? "LIGHT" : "DARK")}</span>
-              </div>
-              <div class="t-mini-panel" style="background:${t.surface};border:1px solid ${t.border}">
-                <div style="font-size:12px;font-weight:800;color:${t.txt}">${isEn ? t.name_en : t.name_es}</div>
-                <div style="font-size:10.5px;color:${t.muted}">${isEn ? "Verified Status · Ready" : "Estado Verificado · Listo"}</div>
-                <div style="display:flex;gap:4px">
-                  <span style="padding:2px 6px;border-radius:5px;background:${t.ok}24;color:${t.ok};font-size:9px;font-weight:800">OK</span>
-                  <span style="padding:2px 6px;border-radius:5px;background:${t.warn}24;color:${t.warn};font-size:9px;font-weight:800">WARN</span>
-                  <span style="padding:2px 6px;border-radius:5px;background:${t.crit}24;color:${t.crit};font-size:9px;font-weight:800">CRIT</span>
-                </div>
-              </div>
-            </div>
-            <div style="margin-top:10px">
-              <div style="font-size:14px;font-weight:800;color:var(--txt)">${isEn ? t.name_en : t.name_es}</div>
-              <div style="font-size:11.5px;color:var(--muted);margin-top:2px">${isEn ? t.use_en : t.use_es}</div>
-            </div>
-          </div>
-          <div class="t-swatches">${swHtml}</div>
-          <button type="button" class="t-apply-btn" onclick="applyTheme('${t.key}')">${btnTxt}</button>
-        </article>
-      `;
-    }).join("");
-  }
-
-  window.applyTheme = function (name) {
-    var found = THEMES.filter(function (t) { return t.key === name; })[0] || THEMES[0];
-    document.documentElement.setAttribute("data-theme", found.key);
-    try {
-      localStorage.setItem("ljTheme5", found.key);
-      localStorage.setItem("lj_theme_light", found.light ? "1" : "0");
-    } catch (e) {}
-    var sel = document.getElementById("siteThemePick");
-    if (sel) sel.value = found.key;
-    renderThemeCards();
-  };
-
   window.switchArchTab = function (key, btnEl) {
     document.querySelectorAll(".arch-tab").forEach(function (b) {
       b.classList.toggle("active", b === btnEl || b.getAttribute("data-arch") === key);
@@ -2225,17 +2241,318 @@
     if (pdf1) pdf1.href = "/api/daily.pdf?lang=" + curLang;
     if (pdf2) pdf2.href = "/api/daily.pdf?lang=" + curLang;
     if (window.__updatePendulumLang) window.__updatePendulumLang(curLang);
-    renderThemeCards();
+    if (window.__updateSiteOrbLang) window.__updateSiteOrbLang(curLang);
   };
 
   window.toggleSiteLang = function () {
     window.setSiteLang(curLang === "es" ? "en" : "es");
   };
 
-  // Boot UI state cleanly
-  var initialTheme = document.documentElement.getAttribute("data-theme") || "limestone";
-  window.applyTheme(initialTheme);
+  // Boot UI state cleanly locked to Obsidian Gold
+  document.documentElement.setAttribute("data-theme", "obsidian");
   window.setSiteLang(curLang);
+})();
+</script>
+<script>
+(function () {
+  "use strict";
+  var canvas = document.getElementById("siteOrbCanvas");
+  var stEl = document.getElementById("siteOrbState");
+  var repEl = document.getElementById("siteOrbReply");
+  var inEl = document.getElementById("siteOrbInput");
+  var micBtn = document.getElementById("siteOrbMicBtn");
+  if (!canvas) return;
+
+  var ORB = {
+    mode: "idle", // 'idle' | 'speaking' | 'listening'
+    bass: 0,
+    mid: 0,
+    treble: 0,
+    energy: 0,
+    audioCtx: null,
+    analyser: null,
+    freqData: null,
+    curAudio: null,
+    recog: null
+  };
+
+  function getLang() {
+    return document.documentElement.lang === "en" ? "en" : "es";
+  }
+
+  function setOrbState(mode, txt) {
+    ORB.mode = mode;
+    if (!stEl) return;
+    if (txt) { stEl.textContent = txt; return; }
+    var en = getLang() === "en";
+    if (mode === "speaking") stEl.textContent = en ? "🔊 SPEAKING LIVE · TAP ORB TO INTERRUPT" : "🔊 HABLANDO EN VIVO · TOCA LA ESFERA PARA INTERRUMPIR";
+    else if (mode === "listening") stEl.textContent = en ? "🎙️ LISTENING NOW · SPEAK YOUR QUESTION" : "🎙️ ESCUCHANDO AHORA · HAZ TU PREGUNTA";
+    else stEl.textContent = en ? "◉ ASSISTANT READY · TAP ORB OR ASK" : "◉ ASISTENTE LISTO · TOCA LA ESFERA O PREGUNTA";
+  }
+
+  function updateAudioEnvelope(now) {
+    var tb = 0, tm = 0, tt = 0, te = 0;
+    if (ORB.analyser && ORB.freqData && ORB.mode === "speaking") {
+      ORB.analyser.getByteFrequencyData(ORB.freqData);
+      var n = ORB.freqData.length;
+      var bEnd = Math.max(4, Math.floor(n * 0.12));
+      var mEnd = Math.max(8, Math.floor(n * 0.45));
+      var b = 0, m = 0, tr = 0, i;
+      for (i = 0; i < bEnd; i++) b += ORB.freqData[i];
+      for (i = bEnd; i < mEnd; i++) m += ORB.freqData[i];
+      for (i = mEnd; i < n; i++) tr += ORB.freqData[i];
+      tb = (b / bEnd) / 255;
+      tm = (m / (mEnd - bEnd)) / 255;
+      tt = (tr / Math.max(1, n - mEnd)) / 255;
+      te = Math.min(1, tb * 0.5 + tm * 0.4 + tt * 0.25);
+    } else if (ORB.mode === "speaking") {
+      var t = now * 0.008;
+      tb = 0.36 + 0.28 * Math.abs(Math.sin(t * 1.3) * Math.cos(t * 0.7));
+      tm = 0.28 + 0.24 * Math.abs(Math.sin(t * 2.1));
+      tt = 0.18 + 0.16 * Math.abs(Math.cos(t * 3.4));
+      te = 0.62;
+    } else if (ORB.mode === "listening") {
+      var lt = now * 0.003;
+      tb = 0.14 + 0.08 * Math.sin(lt);
+      tm = 0.10 + 0.05 * Math.cos(lt * 1.4);
+      te = 0.26;
+    }
+    ORB.bass += (tb - ORB.bass) * 0.18;
+    ORB.mid += (tm - ORB.mid) * 0.18;
+    ORB.treble += (tt - ORB.treble) * 0.18;
+    ORB.energy += (te - ORB.energy) * 0.18;
+  }
+
+  function initOrbWebGL() {
+    var dpr = Math.min(window.devicePixelRatio || 2, 2.5);
+    canvas.width = Math.round(280 * dpr);
+    canvas.height = Math.round(280 * dpr);
+    var gl = canvas.getContext("webgl", { antialias: true, alpha: false, premultipliedAlpha: false });
+    if (!gl) { initOrb2DFallback(); return; }
+
+    var vsSrc = "attribute vec2 a_pos; varying vec2 v_uv; void main(){ v_uv=a_pos*0.5+0.5; gl_Position=vec4(a_pos,0.0,1.0); }";
+    var fsSrc = [
+      "precision highp float;",
+      "varying vec2 v_uv;",
+      "uniform float u_time, u_bass, u_mid, u_treble, u_energy, u_mode;",
+      "float acousticField(vec3 p, float t){",
+      "  float listen = (u_mode > 1.5) ? 1.0 : 0.0;",
+      "  float a1 = 0.015 + 0.060 * u_bass + 0.020 * listen;",
+      "  float a2 = 0.009 + 0.040 * u_mid + 0.014 * listen;",
+      "  float a3 = 0.005 + 0.024 * u_treble;",
+      "  float w1 = sin(p.x*3.1 + t*1.55)*cos(p.y*2.9 - t*1.25)*sin(p.z*3.2 + t*1.10);",
+      "  float w2 = sin(p.y*5.4 - t*2.30 + p.x*2.1)*cos(p.z*5.1 + t*1.95);",
+      "  float w3 = cos((p.x+p.z)*8.2 + t*3.40)*sin(p.y*7.6 - t*2.80);",
+      "  float ring = sin(p.y*12.0 - t*4.2)*exp(-abs(p.y)*4.0)*(0.014*u_energy + 0.008*listen);",
+      "  return w1*a1 + w2*a2 + w3*a3 + ring;",
+      "}",
+      "float mapSculpture(vec3 p){",
+      "  float hover = sin(u_time*1.35)*0.018;",
+      "  vec3 q = p - vec3(0.0, 0.03 + hover, 0.0);",
+      "  float ang = u_time*0.30; float ca=cos(ang), sa=sin(ang);",
+      "  q.xz = mat2(ca,-sa,sa,ca)*q.xz;",
+      "  float r = 0.51 + 0.020*u_bass;",
+      "  return length(q) - (r + acousticField(normalize(q+1e-4), u_time));",
+      "}",
+      "vec3 calcNormal(vec3 p){",
+      "  vec2 e = vec2(0.002, 0.0);",
+      "  return normalize(vec3(mapSculpture(p+e.xyy)-mapSculpture(p-e.xyy), mapSculpture(p+e.yxy)-mapSculpture(p-e.yxy), mapSculpture(p+e.yyx)-mapSculpture(p-e.yyx)));",
+      "}",
+      "void main(){",
+      "  vec2 uv = (v_uv - 0.5) * 2.0;",
+      "  vec3 bg = vec3(0.035, 0.035, 0.043);",
+      "  vec3 ro = vec3(0.0, 0.04, 2.12); vec3 rd = normalize(vec3(uv*0.58, -1.0));",
+      "  float t = 0.0; float hit = 0.0;",
+      "  for(int i=0;i<60;i++){ vec3 p=ro+rd*t; float d=mapSculpture(p); if(d<0.0014){hit=1.0;break;} if(t>3.4)break; t+=d*0.84; }",
+      "  vec3 col = bg;",
+      "  float halo = exp(-dot(uv,uv)*2.6) * (0.14 + 0.20*u_energy);",
+      "  col += vec3(0.83, 0.69, 0.22) * halo;",
+      "  if(hit > 0.5){",
+      "    vec3 pos = ro + rd*t; vec3 n = calcNormal(pos); vec3 v = normalize(ro - pos);",
+      "    float ndv = clamp(dot(n, v), 0.0, 1.0); float fres = 0.08 + 0.92*pow(1.0 - ndv, 3.6);",
+      "    vec3 kDir = normalize(vec3(-0.55, 0.78, 0.42)); vec3 rDir = normalize(vec3(0.72, -0.20, 0.45));",
+      "    float dKey = max(dot(n, kDir), 0.0); float dRim = max(dot(n, rDir), 0.0);",
+      "    vec3 albedo = mix(vec3(0.055, 0.055, 0.068), vec3(0.14, 0.11, 0.05), clamp(u_energy*0.85, 0.0, 1.0));",
+      "    vec3 gold = vec3(0.92, 0.75, 0.28);",
+      "    float spec = pow(max(dot(n, normalize(kDir+v)), 0.0), 72.0);",
+      "    vec3 surf = albedo*(0.32 + 0.95*dKey) + gold*(0.55*fres + 0.35*dRim*u_energy) + vec3(1.0, 0.92, 0.68)*spec*0.9;",
+      "    col = mix(bg, surf, smoothstep(0.0, 0.07, ndv));",
+      "  }",
+      "  gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);",
+      "}"
+    ].join("\n");
+
+    function comp(type, src) {
+      var s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+      return gl.getShaderParameter(s, gl.COMPILE_STATUS) ? s : null;
+    }
+    var vs = comp(gl.VERTEX_SHADER, vsSrc), fs = comp(gl.FRAGMENT_SHADER, fsSrc);
+    if (!vs || !fs) { initOrb2DFallback(); return; }
+    var prog = gl.createProgram(); gl.attachShader(prog, vs); gl.attachShader(prog, fs); gl.linkProgram(prog); gl.useProgram(prog);
+    var buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, -1,1, 1,-1, 1,1]), gl.STATIC_DRAW);
+    var aPos = gl.getAttribLocation(prog, "a_pos"); gl.enableVertexAttribArray(aPos); gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+    var uT = gl.getUniformLocation(prog, "u_time"), uB = gl.getUniformLocation(prog, "u_bass"),
+        uM = gl.getUniformLocation(prog, "u_mid"), uTr = gl.getUniformLocation(prog, "u_treble"),
+        uE = gl.getUniformLocation(prog, "u_energy"), uMo = gl.getUniformLocation(prog, "u_mode");
+    var t0 = performance.now();
+    function frame(now) {
+      updateAudioEnvelope(now);
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.uniform1f(uT, (now - t0) * 0.001);
+      gl.uniform1f(uB, ORB.bass); gl.uniform1f(uM, ORB.mid);
+      gl.uniform1f(uTr, ORB.treble); gl.uniform1f(uE, ORB.energy);
+      gl.uniform1f(uMo, ORB.mode === "speaking" ? 1.0 : (ORB.mode === "listening" ? 2.0 : 0.0));
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  }
+
+  function initOrb2DFallback() {
+    var ctx = canvas.getContext("2d");
+    var t0 = performance.now();
+    function loop(now) {
+      updateAudioEnvelope(now);
+      if (ctx) {
+        var w = canvas.width, h = canvas.height, cx = w * 0.5, cy = h * 0.5;
+        ctx.fillStyle = "#09090B"; ctx.fillRect(0, 0, w, h);
+        var r = w * (0.28 + 0.04 * ORB.bass);
+        var g = ctx.createRadialGradient(cx - r * 0.3, cy - r * 0.3, r * 0.08, cx, cy, r);
+        g.addColorStop(0, "#FDE68A"); g.addColorStop(0.35, "#D4AF37"); g.addColorStop(0.85, "#18181B"); g.addColorStop(1, "#09090B");
+        ctx.beginPath(); ctx.arc(cx, cy + Math.sin((now - t0) * 0.002) * 4, r, 0, Math.PI * 2); ctx.fillStyle = g; ctx.fill();
+      }
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+  }
+
+  function stopOrbSpeech() {
+    try { if (ORB.curAudio) { ORB.curAudio.pause(); ORB.curAudio.currentTime = 0; ORB.curAudio = null; } } catch (e) {}
+    try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (e) {}
+    setOrbState("idle");
+  }
+
+  async function speakOrb(text) {
+    stopOrbSpeech();
+    if (repEl) repEl.textContent = text;
+    var lang = getLang();
+    setOrbState("speaking");
+    try {
+      var res = await fetch("/api/tts?lang=" + encodeURIComponent(lang) + "&text=" + encodeURIComponent(text));
+      if (res.ok) {
+        var blob = await res.blob();
+        var url = URL.createObjectURL(blob);
+        var audio = new Audio(url);
+        audio.crossOrigin = "anonymous";
+        ORB.curAudio = audio;
+        try {
+          var AC = window.AudioContext || window.webkitAudioContext;
+          if (AC) {
+            if (!ORB.audioCtx) ORB.audioCtx = new AC();
+            if (ORB.audioCtx.state === "suspended") await ORB.audioCtx.resume();
+            var src = ORB.audioCtx.createMediaElementSource(audio);
+            var an = ORB.audioCtx.createAnalyser();
+            an.fftSize = 128;
+            src.connect(an); an.connect(ORB.audioCtx.destination);
+            ORB.analyser = an;
+            ORB.freqData = new Uint8Array(an.frequencyBinCount);
+          }
+        } catch (_) {}
+        audio.onended = function () { ORB.curAudio = null; URL.revokeObjectURL(url); setOrbState("idle"); };
+        audio.onerror = function () { fallbackBrowserTTS(text, lang); };
+        await audio.play();
+        return;
+      }
+    } catch (_) {}
+    fallbackBrowserTTS(text, lang);
+  }
+
+  function fallbackBrowserTTS(text, lang) {
+    if (!window.speechSynthesis) { setTimeout(function () { setOrbState("idle"); }, 2400); return; }
+    var u = new SpeechSynthesisUtterance(text);
+    u.lang = lang === "en" ? "en-US" : "es-US";
+    u.rate = 1.04;
+    u.onend = function () { setOrbState("idle"); };
+    u.onerror = function () { setOrbState("idle"); };
+    window.speechSynthesis.speak(u);
+  }
+
+  function buildOrbReply(qRaw) {
+    var q = (qRaw || "").toLowerCase();
+    var en = getLang() === "en";
+    if (q.indexOf("gmail") >= 0 || q.indexOf("correo") >= 0 || q.indexOf("mail") >= 0 || q.indexOf("leido") >= 0 || q.indexOf("leído") >= 0 || q.indexOf("unread") >= 0) {
+      return en
+        ? "Every email stays Unread in Gmail. I connect with strict INBOX readonly selection and BODY PEEK, then pre-draft replies in your own writing voice for one-click approval."
+        : "Tus correos jamás se marcan como leídos en Gmail. Entro en modo estricto de solo lectura con BODY PEEK y dejo borradores en tu propia voz listos para aprobar en un clic.";
+    }
+    if (q.indexOf("deleg") >= 0 || q.indexOf("equipo") >= 0 || q.indexOf("staff") >= 0 || q.indexOf("team") >= 0 || q.indexOf("chase") >= 0) {
+      return en
+        ? "Inside each company view you pick Call, WhatsApp, Telegram, or Email and assign the exact owner. I record every reply and automatically follow up until the task is done."
+        : "Desde la parte final de cada empresa eliges Llamada, WhatsApp, Telegram o Correo y asignas al responsable. Registro cada respuesta y reenvío seguimiento automático hasta que quede cerrado.";
+    }
+    if (q.indexOf("llam") >= 0 || q.indexOf("call") >= 0 || q.indexOf("audio") >= 0 || q.indexOf("voz") >= 0 || q.indexOf("voice") >= 0 || q.indexOf("nota") >= 0) {
+      return en
+        ? "I answer inbound calls 24/7, place goal-driven outbound AI calls with local MP3 recordings and full transcripts, and automatically transcribe WhatsApp and Telegram voice notes."
+        : "Atiendo llamadas entrantes las 24 horas, realizo llamadas salientes con grabación MP3 y transcripción, y convierto automáticamente notas de voz de WhatsApp y Telegram en texto accionable.";
+    }
+    if (q.indexOf("cam") >= 0 || q.indexOf("hik") >= 0 || q.indexOf("video") >= 0 || q.indexOf("cctv") >= 0 || q.indexOf("pdf") >= 0 || q.indexOf("crm") >= 0) {
+      return en
+        ? "For multi-site CEOs, I monitor Hik-Connect cameras with YOLO11 entry/exit tracking, sync Nexus and Firestore leads, and deliver clean executive PDF reports morning and evening."
+        : "Para CEOs con sedes físicas, vigilo cámaras Hik-Connect con conteo YOLO11, sincronizo CRM y leads en vivo, y genero tu Periódico Ejecutivo PDF cada mañana y tarde.";
+    }
+    return en
+      ? "I save busy owners hours every day by unifying Gmail, WhatsApp, Telegram, AI calls, CRM, cameras, and Google Calendar in one Obsidian Gold cockpit—learning your voice and never guessing numbers."
+      : "Ahorro horas reales a CEOs y dueños ocupados unificando Gmail seguro, WhatsApp Anti-Baneo, Telegram, llamadas IA, CRM, cámaras y Google Calendar en una sola torre de mando, aprendiendo tu voz sin inventar datos.";
+  }
+
+  window.__siteOrbAsk = function (q) { speakOrb(buildOrbReply(q)); };
+  window.__siteOrbAskInput = function () {
+    var v = (inEl && inEl.value || "").trim();
+    if (!v) { window.__siteOrbTap(); return; }
+    inEl.value = "";
+    speakOrb(buildOrbReply(v));
+  };
+  window.__siteOrbStop = stopOrbSpeech;
+  window.__siteOrbTap = function () {
+    if (ORB.mode === "speaking") { stopOrbSpeech(); return; }
+    var en = getLang() === "en";
+    speakOrb(en
+      ? "Hello Boss, I am El Jefecito live. Ask me anything about unread-safe Gmail, 1-click company delegation, AI phone calls, or saving hours every day."
+      : "Hola Jefe, soy El Jefecito en vivo. Pregúntame cómo protejo tus correos No Leídos en Gmail, cómo delego por empresa en un clic, o cómo atiendo llamadas y notas de voz.");
+  };
+  window.__siteOrbToggleMic = function () {
+    stopOrbSpeech();
+    var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) {
+      speakOrb(getLang() === "en" ? "Microphone speech recognition is not supported in this browser, please type your question below." : "Tu navegador no soporta dictado directo; escribe tu pregunta abajo y te respondo con voz.");
+      return;
+    }
+    if (ORB.recog) { try { ORB.recog.stop(); } catch (e) {} ORB.recog = null; setOrbState("idle"); return; }
+    var r = new SR();
+    ORB.recog = r;
+    r.lang = getLang() === "en" ? "en-US" : "es-CO";
+    r.interimResults = false;
+    setOrbState("listening");
+    r.onresult = function (ev) {
+      var transcript = (ev.results && ev.results[0] && ev.results[0][0] && ev.results[0][0].transcript) || "";
+      ORB.recog = null;
+      if (transcript) {
+        if (inEl) inEl.value = transcript;
+        speakOrb(buildOrbReply(transcript));
+      } else { setOrbState("idle"); }
+    };
+    r.onerror = function () { ORB.recog = null; setOrbState("idle"); };
+    r.onend = function () { ORB.recog = null; if (ORB.mode === "listening") setOrbState("idle"); };
+    try { r.start(); } catch (_) { setOrbState("idle"); }
+  };
+  window.__updateSiteOrbLang = function (l) {
+    if (inEl) inEl.placeholder = l === "en" ? "Type or speak: how does delegation work?, unread Gmail?, voice notes?…" : "Escribe o habla: ¿cómo delega?, ¿lee notas de voz?, ¿funciona en inglés?…";
+    if (ORB.mode === "idle") setOrbState("idle");
+  };
+
+  initOrbWebGL();
+  window.__updateSiteOrbLang(getLang());
 })();
 </script>
 <script type="module">
