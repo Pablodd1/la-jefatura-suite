@@ -34,6 +34,7 @@ import mc_auth  # noqa: E402  (token lives in env / git-ignored data/mc_token.se
 # Service Account file path (kept strictly outside repo on host disk)
 DEFAULT_SA_PATHS = [
     os.environ.get("FIREBASE_SA_PATH", ""),
+    os.path.join(ROOT, "data", "chatbot-bi-front-desk-sa.json"),
     r"C:\Users\jasme\Downloads\chatbot-bi-front-desk-firebase-adminsdk-fbsvc-b00a6404a8.json",
     "/mnt/c/Users/jasme/Downloads/chatbot-bi-front-desk-firebase-adminsdk-fbsvc-b00a6404a8.json",
     "/root/.openclaw/workspace/google_credentials/chatbot-bi-front-desk-sa.json",

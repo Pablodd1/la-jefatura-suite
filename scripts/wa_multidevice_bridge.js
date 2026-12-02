@@ -1,13 +1,15 @@
 /**
- * La Jefatura Suite — Self-Hosted WhatsApp Multi-Device Bridge for +1 (786) 657-5441
+ * La Jefatura Suite — Self-Hosted WhatsApp Multi-Device Bridge (@whiskeysockets/baileys)
+ * 100% Independent of Meta Cloud API — Standard Linked Device (QR or 8-Char Pairing Code).
  *
- * Why this exists alongside Meta Cloud API:
- *   - Meta's "Add a new number" (#2388103) rejects any phone number that is currently active
- *     on a smartphone's WhatsApp app (and deleting the WhatsApp account from the phone would
- *     wipe Juan's mobile app and all his existing WhatsApp Group chats).
- *   - This self-hosted Multi-Device Bridge connects as a standard "Linked Device" (identical to
- *     WhatsApp Web on a desktop computer) via an 8-character Pairing Code or QR Code for
- *     +1 (786) 657-5441, forwarding only selected chats/groups to POST http://127.0.0.1:8931/api/whatsapp/webhook.
+ * Features:
+ *   - Connects via `useMultiFileAuthState` in persistent `data/wa_multidevice_auth/`.
+ *   - Automatically clears stale auth folder if WhatsApp emits `DisconnectReason.loggedOut`
+ *     so subsequent pairing requests generate a fresh code/QR cleanly.
+ *   - Forwards incoming text AND voice-note audio (`audioMessage` -> base64) to
+ *     `POST http://127.0.0.1:${MC_PORT}/api/whatsapp/webhook`.
+ *   - Flushes `data/wa_outbound_queue.jsonl` with Anti-Ban Human Pacing
+ *     (typing presence 2.2-4.5s + 18s min cooldown + max 12 msgs/hr).
  */
 
 const fs = require('fs');
@@ -19,22 +21,47 @@ const {
   default: makeWASocket,
   useMultiFileAuthState,
   DisconnectReason,
-  fetchLatestBaileysVersion
+  fetchLatestBaileysVersion,
+  downloadMediaMessage
 } = require('@whiskeysockets/baileys');
 
 const ROOT = path.resolve(__dirname, '..');
 const AUTH_DIR = path.join(ROOT, 'data', 'wa_multidevice_auth');
 const STATE_FILE = path.join(ROOT, 'data', 'wa_multidevice_state.json');
-const TARGET_PHONE = (process.env.JUAN_WA_PHONE || '17866575441').replace(/\D/g, '');
-const MC_PORT = parseInt(process.env.MC_PORT || '8931', 10);
+const CFG_FILE = path.join(ROOT, 'data', 'wa_bridge_config.json');
+const LOCK_FILE = path.join(ROOT, 'data', 'wa_bridge.pid');
+const MC_PORT = parseInt(process.env.MC_PORT || process.env.PORT || '8931', 10);
+
+function resolveTargetPhone() {
+  if (process.env.JUAN_WA_PHONE) return process.env.JUAN_WA_PHONE.replace(/\D/g, '');
+  try {
+    if (fs.existsSync(CFG_FILE)) {
+      const c = JSON.parse(fs.readFileSync(CFG_FILE, 'utf8'));
+      if (c.target_phone) return String(c.target_phone).replace(/\D/g, '');
+    }
+  } catch (_) {}
+  return '17866575441';
+}
+
+// Single-instance guard so multiple pairing clicks don't fight over the same socket
+try {
+  if (fs.existsSync(LOCK_FILE)) {
+    const oldPid = parseInt(fs.readFileSync(LOCK_FILE, 'utf8').trim(), 10);
+    if (oldPid && oldPid !== process.pid) {
+      try { process.kill(oldPid, 'SIGTERM'); } catch (_) {}
+    }
+  }
+  fs.mkdirSync(path.dirname(LOCK_FILE), { recursive: true });
+  fs.writeFileSync(LOCK_FILE, String(process.pid), 'utf8');
+} catch (_) {}
 
 fs.mkdirSync(AUTH_DIR, { recursive: true });
 
 let bridgeState = {
   ok: true,
-  mode: 'WhatsApp Multi-Device Linked Companion + Meta Cloud API',
-  target_phone: '+1 (786) 657-5441',
-  target_phone_digits: TARGET_PHONE,
+  mode: 'WhatsApp Multi-Device Companion (@whiskeysockets/baileys)',
+  target_phone: `+${resolveTargetPhone()}`,
+  target_phone_digits: resolveTargetPhone(),
   connection: 'connecting',
   pairing_code: null,
   qr_data_url: null,
@@ -47,7 +74,7 @@ function saveState(patch = {}) {
   bridgeState = { ...bridgeState, ...patch, updated_at: new Date().toISOString() };
   try {
     fs.writeFileSync(STATE_FILE, JSON.stringify(bridgeState, null, 2), 'utf8');
-  } catch (e) {}
+  } catch (_) {}
 }
 
 function forwardToMissionControl(payload) {
@@ -68,14 +95,17 @@ function forwardToMissionControl(payload) {
 }
 
 let pairingRequested = false;
+let outboxTimer = null;
 
 async function startBridge() {
+  const targetPhone = resolveTargetPhone();
+  fs.mkdirSync(AUTH_DIR, { recursive: true });
   const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
   let version = [2, 3000, 1015901307];
   try {
     const v = await fetchLatestBaileysVersion();
     if (v && v.version) version = v.version;
-  } catch (e) {}
+  } catch (_) {}
 
   const sock = makeWASocket({
     version,
@@ -92,16 +122,21 @@ async function startBridge() {
     if (qr) {
       try {
         const qrUrl = await QRCode.toDataURL(qr, { margin: 1, width: 280 });
-        saveState({ connection: 'awaiting_scan_or_code', qr_data_url: qrUrl });
-      } catch (e) {}
+        saveState({
+          target_phone: `+${targetPhone}`,
+          target_phone_digits: targetPhone,
+          connection: 'awaiting_scan_or_code',
+          qr_data_url: qrUrl
+        });
+      } catch (_) {}
 
-      if (!sock.authState.creds.registered && !pairingRequested && TARGET_PHONE) {
+      if (!sock.authState.creds.registered && !pairingRequested && targetPhone) {
         pairingRequested = true;
         setTimeout(async () => {
           try {
-            const code = await sock.requestPairingCode(TARGET_PHONE);
+            const code = await sock.requestPairingCode(targetPhone);
             const formatted = code && code.length === 8 ? `${code.slice(0, 4)}-${code.slice(4)}` : code;
-            console.log(`PAIRING_CODE_FOR_${TARGET_PHONE}: ${formatted}`);
+            console.log(`PAIRING_CODE_FOR_${targetPhone}: ${formatted}`);
             saveState({ pairing_code: formatted, connection: 'awaiting_pairing_code' });
           } catch (err) {
             console.error('Pairing code error:', err.message);
@@ -116,7 +151,13 @@ async function startBridge() {
         connection: 'connected',
         pairing_code: null,
         qr_data_url: null,
-        connected_user: sock.user || { id: TARGET_PHONE }
+        connected_user: sock.user || { id: targetPhone },
+        anti_ban: {
+          mode: 'strict_watchlist_human_pacing',
+          min_cooldown_ms: 18000,
+          max_per_hour: 12,
+          sent_last_hour: 0
+        }
       });
       console.log('CONNECTED_TO_WHATSAPP:', JSON.stringify(sock.user));
       try {
@@ -126,17 +167,67 @@ async function startBridge() {
           name: g.subject,
           participants_count: (g.participants || []).length
         }));
-        saveState({ groups_discovered: groupList.slice(0, 50) });
-      } catch (e) {}
+        saveState({ groups_discovered: groupList.slice(0, 60) });
+      } catch (_) {}
+
+      if (outboxTimer) clearInterval(outboxTimer);
+      const OUTBOX_FILE = path.join(ROOT, 'data', 'wa_outbound_queue.jsonl');
+      let lastSentAt = 0;
+      const sentTimestamps = [];
+      let flushing = false;
+      outboxTimer = setInterval(async () => {
+        if (flushing || !fs.existsSync(OUTBOX_FILE)) return;
+        flushing = true;
+        try {
+          const raw = fs.readFileSync(OUTBOX_FILE, 'utf8').trim();
+          if (!raw) { flushing = false; return; }
+          const lines = raw.split('\n').filter(Boolean);
+          const item = JSON.parse(lines[0]);
+          const now = Date.now();
+          while (sentTimestamps.length && now - sentTimestamps[0] > 3600000) sentTimestamps.shift();
+          if (now - lastSentAt < 18000 || sentTimestamps.length >= 12) {
+            flushing = false;
+            return;
+          }
+          const rest = lines.slice(1).join('\n');
+          fs.writeFileSync(OUTBOX_FILE, rest ? rest + '\n' : '', 'utf8');
+          if (item && item.chat_id && item.text) {
+            try { await sock.presenceSubscribe(item.chat_id); } catch (_) {}
+            try { await sock.sendPresenceUpdate('composing', item.chat_id); } catch (_) {}
+            const jitterMs = 2200 + Math.floor(Math.random() * 2300);
+            await new Promise(r => setTimeout(r, jitterMs));
+            await sock.sendMessage(item.chat_id, { text: item.text });
+            try { await sock.sendPresenceUpdate('paused', item.chat_id); } catch (_) {}
+            lastSentAt = Date.now();
+            sentTimestamps.push(lastSentAt);
+            saveState({
+              anti_ban: {
+                mode: 'strict_watchlist_human_pacing',
+                min_cooldown_ms: 18000,
+                max_per_hour: 12,
+                sent_last_hour: sentTimestamps.length,
+                last_sent_at: new Date(lastSentAt).toISOString()
+              }
+            });
+          }
+        } catch (err) {
+          console.error('Anti-ban outbox error:', err.message);
+        }
+        flushing = false;
+      }, 2500);
     }
 
     if (connection === 'close') {
+      if (outboxTimer) { clearInterval(outboxTimer); outboxTimer = null; }
       const code = lastDisconnect?.error?.output?.statusCode;
-      const shouldReconnect = code !== DisconnectReason.loggedOut;
-      saveState({ connection: shouldReconnect ? 'reconnecting' : 'logged_out' });
-      if (shouldReconnect) {
+      const isLoggedOut = code === DisconnectReason.loggedOut;
+      if (isLoggedOut) {
+        try { fs.rmSync(AUTH_DIR, { recursive: true, force: true }); } catch (_) {}
+        saveState({ connection: 'logged_out', connected_user: null, pairing_code: null, qr_data_url: null });
+      } else {
+        saveState({ connection: 'reconnecting' });
         pairingRequested = false;
-        setTimeout(startBridge, 4000);
+        setTimeout(startBridge, 4500);
       }
     }
   });
@@ -147,19 +238,40 @@ async function startBridge() {
       if (!m.message || m.key.fromMe) continue;
       const chatId = m.key.remoteJid || '';
       const isGroup = chatId.endsWith('@g.us');
+      const sender = m.pushName || m.key.participant || chatId;
+      const senderLabel = isGroup ? `${sender} (${chatId})` : `${sender} (${chatId.replace('@s.whatsapp.net', '')})`;
+
+      const audioMsg = m.message.audioMessage || m.message.ephemeralMessage?.message?.audioMessage;
+      if (audioMsg) {
+        try {
+          const buf = await downloadMediaMessage(m, 'buffer', {}, { logger: pino({ level: 'silent' }), reuploadRequest: sock.updateMediaMessage });
+          if (buf && buf.length) {
+            forwardToMissionControl({
+              chat_id: chatId,
+              sender: senderLabel,
+              audio_base64: Buffer.from(buf).toString('base64'),
+              mime_type: audioMsg.mimetype || 'audio/ogg',
+              kind: isGroup ? 'group' : 'direct',
+              company: 'all'
+            });
+            continue;
+          }
+        } catch (_) {}
+      }
+
       const text =
         m.message.conversation ||
         m.message.extendedTextMessage?.text ||
         m.message.imageMessage?.caption ||
+        m.message.documentMessage?.caption ||
         '';
       if (!text.trim()) continue;
-      const sender = m.pushName || m.key.participant || chatId;
       forwardToMissionControl({
         chat_id: chatId,
-        sender: isGroup ? `${sender} (${chatId})` : `${sender} (${chatId.replace('@s.whatsapp.net', '')})`,
+        sender: senderLabel,
         text: text.trim(),
         kind: isGroup ? 'group' : 'direct',
-        company: 'building'
+        company: 'all'
       });
     }
   });

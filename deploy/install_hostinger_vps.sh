@@ -18,9 +18,13 @@ DOMAIN="${1:-}"
 APP_DIR="/opt/la-jefatura-suite"
 REPO_URL="https://github.com/Pablodd1/la-jefatura-suite.git"
 
-echo "==> [1/5] Installing system packages (Python 3, ffmpeg, git, Caddy)..."
+echo "==> [1/5] Installing system packages (Python 3, Node.js 20, ffmpeg, git, Caddy)..."
 apt-get update -y
-apt-get install -y python3 python3-venv python3-pip ffmpeg git curl debian-keyring debian-archive-keyring apt-transport-https
+apt-get install -y python3 python3-venv python3-pip ffmpeg git curl gnupg debian-keyring debian-archive-keyring apt-transport-https
+if ! command -v node >/dev/null 2>&1; then
+  curl -fsSL https://deb.nodesource.com/setup_20.x | bash -
+  apt-get install -y nodejs
+fi
 
 if ! command -v caddy >/dev/null 2>&1; then
   curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
@@ -38,10 +42,11 @@ fi
 
 mkdir -p "${APP_DIR}/data" "${APP_DIR}/data/camera_reports"
 
-echo "==> [3/5] Creating Python virtual environment and installing requirements..."
+echo "==> [3/5] Creating Python virtual environment and installing Python + Node.js dependencies..."
 python3 -m venv "${APP_DIR}/.venv"
 "${APP_DIR}/.venv/bin/pip" install --upgrade pip
-"${APP_DIR}/.venv/bin/pip" install -r "${APP_DIR}/requirements.txt"
+"${APP_DIR}/.venv/bin/pip" install -r "${APP_DIR}/requirements.txt" opencv-python-headless
+npm --prefix "${APP_DIR}" install --omit=dev --no-audit --no-fund
 
 if [ ! -f "${APP_DIR}/.env" ]; then
   cp "${APP_DIR}/.env.example" "${APP_DIR}/.env"
@@ -60,7 +65,7 @@ Type=simple
 WorkingDirectory=${APP_DIR}
 EnvironmentFile=${APP_DIR}/.env
 Environment=PYTHONIOENCODING=utf-8
-ExecStart=${APP_DIR}/.venv/bin/python ${APP_DIR}/scripts/demo_server.py 8931
+ExecStart=${APP_DIR}/.venv/bin/python ${APP_DIR}/scripts/start_cloud.py
 Restart=always
 RestartSec=3
 

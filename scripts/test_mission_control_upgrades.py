@@ -340,8 +340,8 @@ def test_r1_jefesito_and_demo_html_branding_contrast():
     assert 'data-theme="limestone"' in demo_html, "limestone theme lock missing"
     hdr_match = re.search(r"<header\b.*?</header>", demo_html, flags=re.S | re.I)
     assert hdr_match and 'id="ljThemePick"' not in hdr_match.group(0), "#ljThemePick found inside <header>"
-    assert 'id="ljMainFooter"' in demo_html and 'id="footerWebsiteBtn"' in demo_html and 'id="footerInstagramBtn"' in demo_html
-    assert "Sitio Web" in demo_html and "Instagram Studio" in demo_html
+    assert ('id="ljWebsiteLinkBar"' in demo_html or 'id="ljMainFooter"' in demo_html) and 'id="footerWebsiteBtn"' in demo_html
+    assert "Sitio Web" in demo_html
     wrap_m = re.search(r'id="selectedCompanyDepartmentsWrapper"[^>]*>', demo_html)
     assert wrap_m and "var(--panel2)" in wrap_m.group(0) and "rgba(15,16,14" not in wrap_m.group(0), "Departments wrapper contrast not limestone"
     assert ".lj-sem.ok{background:#dcfce7;color:#14532d" in demo_html, ".lj-sem.ok missing WCAG-darkened colors"

@@ -79,7 +79,7 @@ import llm_observability  # noqa: E402
 import csuite_intelligence  # noqa: E402
 import twenty_crm_sync  # noqa: E402
 
-PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8931
+PORT = int(sys.argv[1]) if len(sys.argv) > 1 else int(os.environ.get("PORT", "8931"))
 SAMPLES = os.path.join(ROOT, "data", "samples")
 ONBOARDING_FILE = os.path.join(ROOT, "data", "onboarding_state.json")
 
@@ -326,6 +326,8 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             if host and ((ref and f"://{host}" in ref) or (orig and orig.endswith(f"://{host}"))):
                 return True
             if "://la-jefatura-portal.vercel.app" in ref or orig == "https://la-jefatura-portal.vercel.app":
+                return True
+            if ".up.railway.app" in host and (not ref or "://la-jefatura-portal.vercel.app" in ref or ".up.railway.app" in ref):
                 return True
             self._send(401, {"error": "unauthorized: X-MC-Token required for remote access"})
             return False
