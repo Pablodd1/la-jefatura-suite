@@ -20,6 +20,7 @@ RUN pip install --no-cache-dir -r requirements.txt opencv-python-headless
 
 COPY . .
 
+RUN mkdir -p /app/seed_samples && cp -r /app/data/samples/. /app/seed_samples/ 2>/dev/null || true
 RUN mkdir -p /app/data /app/data/camera_reports /app/data/call_recordings /app/data/tts_cache
 
 ENV PORT=8931

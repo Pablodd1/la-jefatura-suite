@@ -21,10 +21,20 @@ PORT = str(os.environ.get("PORT", "8931")).strip() or "8931"
 
 
 def materialize_secrets_bundle():
+    import shutil
     os.makedirs(DATA_DIR, exist_ok=True)
+    os.makedirs(os.path.join(DATA_DIR, "samples"), exist_ok=True)
     os.makedirs(os.path.join(DATA_DIR, "camera_reports"), exist_ok=True)
     os.makedirs(os.path.join(DATA_DIR, "call_recordings"), exist_ok=True)
     os.makedirs(os.path.join(DATA_DIR, "tts_cache"), exist_ok=True)
+
+    seed_dir = os.path.join(ROOT, "seed_samples")
+    if os.path.isdir(seed_dir):
+        for fn in os.listdir(seed_dir):
+            src = os.path.join(seed_dir, fn)
+            dst = os.path.join(DATA_DIR, "samples", fn)
+            if os.path.isfile(src) and not os.path.isfile(dst):
+                shutil.copy2(src, dst)
 
     b64 = os.environ.get("LAJEFATURA_SECRETS_BUNDLE_B64", "").strip()
     if not b64:
