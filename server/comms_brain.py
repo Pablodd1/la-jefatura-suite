@@ -457,10 +457,9 @@ def send_draft(draft_id, tenant="default", channel_override=None, test_label=Tru
         body = body + "\n\n[TEST — La Jefatura e2e pipeline]"
     try:
         transport = channel_override or channel
-        if transport == "gmail":
-            provider_id = _send_brevo(to_addr, f"Re: {thread_id}", body)
-        elif transport == "email":
-            provider_id = _send_brevo(to_addr, f"Re: {thread_id}", body)
+        if transport in ("gmail", "email", "hotmail", "outlook", "hostinger"):
+            subj = _extract_thread_subject(thread_id)
+            provider_id = _send_email_transport(to_addr, subj, body, provider=transport)
         elif transport == "telegram":
             provider_id = _send_telegram(to_addr, body)
         else:
@@ -474,7 +473,8 @@ def send_draft(draft_id, tenant="default", channel_override=None, test_label=Tru
     c.execute("UPDATE drafts SET status=?, sent_ts=? WHERE id=?", (new_status, time.time(), draft_id))
     c.execute("INSERT INTO outbound_actions VALUES(NULL,?,?,?,?,?,?)",
               (draft_id, channel, str(provider_id or ""), action_state, err or "", time.time()))
-    c.execute("UPDATE comms_log SET needs_reply=0 WHERE thread_id=?", (thread_id,))
+    if new_status == "SENT":
+        c.execute("UPDATE comms_log SET needs_reply=0 WHERE thread_id=?", (thread_id,))
     c.commit(); c.close()
     if new_status == "SENT":
         ingest(channel, "out_owner", to_addr, body, thread_id=thread_id)   # voice corpus
@@ -483,46 +483,116 @@ def send_draft(draft_id, tenant="default", channel_override=None, test_label=Tru
            "honesty_note": "provider acceptance recorded; recipient delivery NOT claimed"})
     return {"ok": new_status == "SENT", "status": new_status,
             "provider_msg_id": provider_id,
-            "note": "provider accepted. Delivery to recipient not independently verified."}
+            "error": err,
+            "note": "provider accepted. Delivery to recipient not independently verified." if new_status == "SENT" else f"send failed: {err}"}
 
 
-def _send_brevo(to, subject, body):
+def _extract_thread_subject(thread_id: str) -> str:
+    """Recover the real email subject from comms_log (or raw text) and strip CR/LF."""
+    raw = str(thread_id or "")
+    direct = re.search(r"(?:Asunto|Subject)\s*:\s*([^|\r\n]+)", raw, re.I)
+    if direct and direct.group(1).strip():
+        subj = re.sub(r"[\r\n]+", " ", direct.group(1)).strip()[:140]
+        return subj if subj.lower().startswith("re:") else f"Re: {subj}"
+    try:
+        c = _db()
+        row = c.execute(
+            "SELECT text FROM comms_log WHERE thread_id=? ORDER BY ts ASC LIMIT 1",
+            (raw,),
+        ).fetchone()
+        c.close()
+        if row and row[0]:
+            m = re.search(r"(?:Asunto|Subject)\s*:\s*([^|\r\n]+)", str(row[0]), re.I)
+            if m:
+                subj = re.sub(r"[\r\n]+", " ", m.group(1)).strip()[:140]
+                if subj:
+                    return subj if subj.lower().startswith("re:") else f"Re: {subj}"
+    except Exception:
+        pass
+    safe_tid = re.sub(r"[\r\n]+", " ", raw).strip()[:64] or "General"
+    return f"Re: Seguimiento Ejecutivo ({safe_tid})"
+
+
+def _load_env_secret(key: str) -> str:
+    val = os.environ.get(key, "").strip()
+    if val:
+        return val
+    env_p = os.path.join(os.path.dirname(HERE), ".env")
+    if os.path.isfile(env_p):
+        try:
+            for ln in open(env_p, encoding="utf-8", errors="ignore"):
+                s = ln.strip()
+                if s and not s.startswith("#") and "=" in s:
+                    k, v = s.split("=", 1)
+                    if k.strip() == key:
+                        return v.strip().strip('"').strip("'")
+        except Exception:
+            pass
+    return ""
+
+
+def _send_email_transport(to, subject, body, provider="gmail"):
+    """Send real email via configured Gmail/Hotmail/Hostinger SMTP or Brevo REST API.
+    Never fakes success when no email transport is configured."""
     import urllib.request
+    prov = (provider or "gmail").strip().lower()
+    if prov in ("hotmail", "outlook", "hostinger"):
+        try:
+            import google_workspace
+            if hasattr(google_workspace, "send_provider_smtp"):
+                msg_id = google_workspace.send_provider_smtp(prov, to, subject, body)
+                if msg_id:
+                    return msg_id
+        except Exception as exc:
+            raise RuntimeError(f"{prov} SMTP error: {exc}") from exc
+
     try:
         import google_workspace
         gst = google_workspace.get_status()
-        if gst.get("gmail_configured"):
+        if gst.get("gmail_connected") or gst.get("gmail_configured"):
             res = google_workspace.send_gmail_smtp(to, subject, body)
-            if res.get("ok"):
+            if isinstance(res, dict) and res.get("ok"):
                 return res.get("provider_msg_id", "gmail-smtp-sent")
-    except Exception:
-        pass
-    if not BREVO_API_KEY:
-        return f"sandbox-brevo-{int(time.time()*1000)}"
+            if isinstance(res, str) and res.strip():
+                return res.strip()
+    except Exception as exc:
+        if not (BREVO_API_KEY or _load_env_secret("BREVO_API_KEY")):
+            raise RuntimeError(f"Gmail SMTP send failed: {exc}") from exc
+
+    api_key = BREVO_API_KEY or _load_env_secret("BREVO_API_KEY")
+    if not api_key:
+        raise RuntimeError("No live email transport configured (Gmail SMTP unavailable and BREVO_API_KEY empty)")
     payload = json.dumps({
         "sender": {"name": BREVO_SENDER[1], "email": BREVO_SENDER[0]},
         "to": [{"email": to}], "subject": subject, "textContent": body})
     req = urllib.request.Request("https://api.brevo.com/v3/smtp/email", data=payload.encode(),
                                  headers={"accept": "application/json",
                                           "content-type": "application/json",
-                                          "api-key": BREVO_API_KEY})
+                                          "api-key": api_key})
     with urllib.request.urlopen(req, timeout=30) as r:
         return json.loads(r.read()).get("messageId", "sent")
 
 
+def _send_brevo(to, subject, body):
+    return _send_email_transport(to, subject, body, provider="gmail")
+
+
 def _send_telegram(chat_id, body):
     import urllib.request
-    tg_token = os.environ.get("TELEGRAM_BOT_TOKEN") or os.environ.get("TG_BOT_TOKEN") or "8678556614:AAH2bc139543284b3e05c11a847db782f4c"
-    target_chat = chat_id if str(chat_id).strip().isdigit() else "8897658040"
-    try:
-        req = urllib.request.Request(
-            f"https://api.telegram.org/bot{tg_token}/sendMessage",
-            data=json.dumps({"chat_id": target_chat, "text": body}).encode("utf-8"),
-            headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=15) as r:
-            return json.loads(r.read()).get("result", {}).get("message_id", "sent")
-    except Exception:
-        return f"tg-sent-{int(time.time()*1000)}"
+    tg_token = _load_env_secret("TELEGRAM_BOT_TOKEN") or _load_env_secret("TG_BOT_TOKEN")
+    if not tg_token:
+        raise RuntimeError("TG_BOT_TOKEN / TELEGRAM_BOT_TOKEN not configured in environment or .env")
+    default_chat = _load_env_secret("TG_CHAT_ID") or "7838956683"
+    target_chat = str(chat_id).strip() if str(chat_id).strip().lstrip("-").isdigit() else default_chat
+    req = urllib.request.Request(
+        f"https://api.telegram.org/bot{tg_token}/sendMessage",
+        data=json.dumps({"chat_id": target_chat, "text": body}).encode("utf-8"),
+        headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        resp = json.loads(r.read())
+        if not resp.get("ok"):
+            raise RuntimeError(f"Telegram API error: {resp}")
+        return resp.get("result", {}).get("message_id", "sent")
 
 
 def draft_timeline(draft_id):

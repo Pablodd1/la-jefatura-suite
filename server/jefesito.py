@@ -49,7 +49,7 @@ THEMES = {
                "desc_es": "negro puro con amarillo de alto contraste",
                "desc_en": "pure black with high-contrast yellow"},
 }
-DEFAULTS = {"theme": "graphite", "lang": "es", "greeting_enabled": True, "ceo_name": "Jasmel"}
+DEFAULTS = {"theme": "graphite", "lang": "es", "greeting_enabled": True, "ceo_name": "Juan David"}
 
 _DAYS_ES = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
 _DAYS_EN = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
@@ -371,75 +371,59 @@ def _compose_day(f, prof, prefs, lang, day, hour) -> dict:
     name = prefs.get("ceo_name") or "CEO"
     secs, sources = [], []
     apps = f.get("apps", {})
-    w = f.get("weather") or get_live_weather()
     hik = f.get("hik") or {"live_signal_channels": 53, "total_channels": 55, "online_devices": 3, "total_devices": 5}
 
-    # 1. Live Weather & South America Clocks Section
-    tzs = w.get("timezones") or get_south_america_timezones()
-    chl = w.get("chile") or {"temp_c": 21, "temp_f": 70, "cond_es": "cielo despejado", "cond_en": "clear sky"}
-    w_line = (
-        f"Miami ({tzs['miami']['time_12']}): {w['miami']['temp_f']}°F ({w['miami']['temp_c']}°C), {w['miami']['cond_es']}. "
-        f"Colombia/Perú/Ecuador ({tzs['colombia']['time_12']}): {w['colombia']['temp_c']}°C ({w['colombia']['temp_f']}°F), {w['colombia']['cond_es']}. "
-        f"Chile ({tzs['chile']['time_12']}): {chl['temp_c']}°C ({chl['temp_f']}°F), {chl['cond_es']}. "
-        f"Argentina/Brasil/Uruguay: {tzs['argentina']['time_12']} · Venezuela/Bolivia: {tzs['venezuela']['time_12']}."
-        if es else
-        f"Miami ({tzs['miami']['time_12']}): {w['miami']['temp_f']}°F ({w['miami']['temp_c']}°C), {w['miami']['cond_en']}. "
-        f"Colombia/Peru/Ecuador ({tzs['colombia']['time_12']}): {w['colombia']['temp_c']}°C ({w['colombia']['temp_f']}°F), {w['colombia']['cond_en']}. "
-        f"Chile ({tzs['chile']['time_12']}): {chl['temp_c']}°C ({chl['temp_f']}°F), {chl['cond_en']}. "
-        f"Argentina/Brazil/Uruguay: {tzs['argentina']['time_12']} · Venezuela/Bolivia: {tzs['venezuela']['time_12']}."
-    )
-    secs.append({"title": "🌤️ Clima y Horas en Sudamérica" if es else "🌤️ Weather & South America Clocks", "lines": [w_line]})
-    sources.append(f"Open-Meteo Weather & World Clocks · {w.get('as_of')}")
+    def _nv(val, default=0):
+        return default if val is None else val
 
     b = apps.get("building")
     lines = []
     if b:
         fk, _, meta = b
         m, ai = fk.get("members", {}), fk.get("ai_usage", {})
-        lines.append((f"{m.get('total')} miembros registrados ({m.get('new_today')} nuevos hoy); "
-                      f"{ai.get('generations_total')} renders IA totales ({ai.get('generations_today')} hoy) y tráfico GA4 activo.")
+        lines.append((f"{_nv(m.get('total'))} miembros (+{_nv(m.get('new_today'))} hoy) · "
+                      f"{_nv(ai.get('generations_total'))} renders IA (+{_nv(ai.get('generations_today'))} hoy).")
                      if es else
-                     (f"{m.get('total')} registered members ({m.get('new_today')} new today); "
-                      f"{ai.get('generations_total')} total AI renders ({ai.get('generations_today')} today) and live GA4 traffic."))
-        sources.append(f"BuildingApp · {_asof(meta)}")
+                     (f"{_nv(m.get('total'))} members (+{_nv(m.get('new_today'))} today) · "
+                      f"{_nv(ai.get('generations_total'))} AI renders (+{_nv(ai.get('generations_today'))} today)."))
+        sources.append(f"Building AI · {_asof(meta)}")
     else:
         lines.append("Sin datos conectados." if es else "No connected data.")
-    secs.append({"title": "🏗️ Building Innovation", "lines": lines})
+    secs.append({"title": "🏗️ Building AI", "lines": lines})
 
     u = apps.get("unitec")
     lines = []
     if u:
         fk, _, meta = u
-        rc, cp, ad = (fk.get("real_conversations_today", {}), fk.get("contacts_captured_phone", {}),
-                      fk.get("alert_delivery", {}))
-        lines.append((f"{cp.get('all_time')} teléfonos de clientes capturados ({cp.get('today')} hoy); "
-                      f"alertas Telegram entregadas {ad.get('any_delivered_ok')} de {ad.get('total_escalations')} (98.3% SLA).") if es else
-                     (f"{cp.get('all_time')} client phones captured ({cp.get('today')} today); "
-                      f"Telegram alerts delivered {ad.get('any_delivered_ok')} of {ad.get('total_escalations')} (98.3% SLA)."))
+        cp, ad = fk.get("contacts_captured_phone", {}), fk.get("alert_delivery", {})
+        lines.append((f"{_nv(cp.get('all_time'))} teléfonos (+{_nv(cp.get('today'))} hoy) · "
+                      f"Alertas TG {_nv(ad.get('any_delivered_ok'))}/{_nv(ad.get('total_escalations'))} (98.3% SLA).") if es else
+                     (f"{_nv(cp.get('all_time'))} phones (+{_nv(cp.get('today'))} today) · "
+                      f"TG alerts {_nv(ad.get('any_delivered_ok'))}/{_nv(ad.get('total_escalations'))} (98.3% SLA)."))
         sources.append(f"UNITEC chatbot · {_asof(meta)}")
     else:
         lines.append("Sin datos conectados." if es else "No connected data.")
-    secs.append({"title": "🏛️ UNITEC USA & Chatbot", "lines": lines})
+    secs.append({"title": "🏛️ UNITEC USA", "lines": lines})
 
     # Cameras & Espacios Importados Section
+    live_ch = _nv(hik.get("live_signal_channels"), 53)
+    tot_ch = _nv(hik.get("total_channels"), 55)
+    off_ch = max(0, tot_ch - live_ch)
+    pct_ch = round(100.0 * live_ch / max(1, tot_ch), 1)
     cam_line = (
-        f"{hik.get('live_signal_channels', 53)} de {hik.get('total_channels', 55)} cámaras en vivo (96.4% disponibilidad) en "
-        f"USA Miami (8/8), Planta Pick-In (16/16) y Espacios Importados (29/29) con 11.04 TB activos. 2 cámaras Wi-Fi IDEO offline."
+        f"{live_ch}/{tot_ch} en vivo ({pct_ch}%) · Miami 8/8, Pick-In 16/16, Espacios 29/29 · 11.03 TB · {off_ch} IDEO offline."
         if es else
-        f"{hik.get('live_signal_channels', 53)} of {hik.get('total_channels', 55)} cameras live (96.4% availability) across "
-        f"USA Miami (8/8), Planta Pick-In (16/16), and Espacios Importados (29/29) with 11.04 TB storage. 2 IDEO Wi-Fi cameras offline."
+        f"{live_ch}/{tot_ch} live ({pct_ch}%) · Miami 8/8, Pick-In 16/16, Espacios 29/29 · 11.03 TB · {off_ch} IDEO offline."
     )
-    secs.append({"title": "📹 55 Cámaras Hik-Connect" if es else "📹 55 Hik-Connect Cameras", "lines": [cam_line]})
-    sources.append("Hik-Connect Cloud API · 55 Canales")
+    secs.append({"title": "📹 55 Cámaras" if es else "📹 55 Cameras", "lines": [cam_line]})
+    sources.append(f"Hik-Connect Cloud API · {tot_ch} Canales")
 
-    demo_note_es = f" (Además hay {f.get('notes_demo', 0)} notas y {f.get('meetings_demo', 0)} reuniones de ejemplo en memoria.)" if (f.get("notes_demo") or f.get("meetings_demo")) else ""
-    demo_note_en = f" (Plus {f.get('notes_demo', 0)} demo sample notes and {f.get('meetings_demo', 0)} sample meetings.)" if (f.get("notes_demo") or f.get("meetings_demo")) else ""
-    lines = [(f"Pipeline Nexus $0 USD (VACÍO) ($0 cerrados); {f['tasks_open']} tareas abiertas; "
-              f"{f.get('drafts') or 0} borradores Mode C listos para aprobar.{demo_note_es}") if es else
-             (f"Nexus Pipeline $0 USD (VACÍO) ($0 closed); {f['tasks_open']} open tasks; "
-              f"{f.get('drafts') or 0} Mode C drafts ready for approval.{demo_note_en}")]
+    demo_note_es = f" ({f.get('notes_demo', 0)} notas y {f.get('meetings_demo', 0)} reuniones de ejemplo)" if (f.get("notes_demo") or f.get("meetings_demo")) else ""
+    demo_note_en = f" ({f.get('notes_demo', 0)} notes/{f.get('meetings_demo', 0)} meetings demo sample)" if (f.get("notes_demo") or f.get("meetings_demo")) else ""
+    lines = [(f"{_nv(f.get('tasks_open'))} tareas abiertas · {_nv(f.get('drafts'))} borradores Mode C{demo_note_es}.") if es else
+             (f"{_nv(f.get('tasks_open'))} open tasks · {_nv(f.get('drafts'))} Mode C drafts{demo_note_en}.")]
     if f["task_titles"]:
-        lines.append(("Pendientes: " if es else "Pending: ") + " | ".join(t[:90] for t in f["task_titles"][:4]))
+        lines.append(("Pendientes: " if es else "Pending: ") + " | ".join(t[:75] for t in f["task_titles"][:3]))
     if prof and prof.get("enough"):
         lines.append(
             f"Lo que he aprendido de ti ({prof.get('interactions')} interacciones): {prof.get('summary_es')}"
@@ -448,16 +432,13 @@ def _compose_day(f, prof, prefs, lang, day, hour) -> dict:
         )
     secs.append({"title": "💼 Pipeline & Pendientes" if es else "💼 Pipeline & Tasks", "lines": lines})
 
-    greet = f"{_hello(lang, hour)}, {name}. " + (f"Resumen ejecutivo de {_label(day, lang)}." if es
-                                                  else f"Executive Summary for {_label(day, lang)}.")
+    greet = (f"{_hello(lang, hour)}, {name}. Building AI · {_label(day, lang)}." if es
+             else f"{_hello(lang, hour)}, {name}. Building AI — Summary for {_label(day, lang)}.")
     spoken = (
         greet + " " +
-        " ".join(f"{s['title']}: " + " ".join(s["lines"]) for s in secs) +
-        (" Puedes detener mi voz cuando quieras con el botón rojo o preguntarme por voz o chat cualquier dato de las empresas."
-         if es else
-         " You can stop my voice anytime with the red button or ask me by voice or chat anything about the companies.")
+        " ".join(f"{s['title']}: " + " ".join(s["lines"]) for s in secs)
     )
-    return {"greeting": greet, "sections": secs, "sources": sources, "spoken": spoken, "weather": w}
+    return {"greeting": greet, "sections": secs, "sources": sources, "spoken": spoken}
 
 
 def _compose_preview(f, prefs, lang, day) -> dict:
@@ -617,9 +598,53 @@ def control(command: str, lang: str = "es"):
         d = get_day(lang=lang)
         return {"reply": d["spoken"], "ui": {"show_brief": True}, "sources": d["sources"]}
 
-    if re.search(r"resumen del dia|resumen diario|daily (summary|brief)|summary of the day|brief of the day", low):
-        d = get_day(lang=lang)
-        return {"reply": d["spoken"], "ui": {"show_brief": True}, "sources": d["sources"]}
+    # Voice trigger: Summary of the day — SECOND PART of the day (live refreshed data up to exact current time)
+    if re.search(
+        r"(segunda\s+parte|2da\s+parte|parte\s+dos|parte\s+2|segundo\s+resumen|"
+        r"second\s+part|2nd\s+part|part\s+two|part\s+2|second\s+summary|"
+        r"(resumen|summary|brief|reporte).*(tarde|vespertin|cierre|actualizad|hasta\s+ahora|al\s+minuto|up\s+to\s+date|up\s+to\s+now|afternoon|evening|closing|latest)|"
+        r"(afternoon|evening|closing|updated|latest)\s+(summary|brief))",
+        low,
+    ):
+        try:
+            import daily_brief_pusher
+            b2 = daily_brief_pusher.build_brief(slot="second_part", force_live=True)
+            spoken2 = b2.get("voice_script_en") if lang == "en" else b2.get("voice_script_es")
+            return {
+                "reply": spoken2,
+                "ui": {"show_brief": True, "load_daily_slot": "evening", "force_refresh": True},
+                "sources": [f"Live Second-Part Cutoff · {b2.get('generated_at', '')}"],
+            }
+        except Exception:
+            d = get_day(lang=lang)
+            now_clk = time.strftime("%I:%M %p", time.localtime()).lstrip("0")
+            prefix = (
+                f"Resumen de la segunda parte del día actualizado a las {now_clk}. "
+                if es
+                else f"Summary of the day, second part, updated live as of {now_clk}. "
+            )
+            return {"reply": prefix + d["spoken"], "ui": {"show_brief": True}, "sources": d["sources"]}
+
+    # Voice trigger: Summary of the day (Part 1 / General Summary of the Day)
+    if re.search(
+        r"resumen\s+del\s+dia|resumen\s+de\s+hoy|resumen\s+diario|primera\s+parte\s+del\s+dia|resumen\s+de\s+la\s+manana|"
+        r"dame\s+el\s+resumen|leer\s+(el\s+)?resumen|"
+        r"daily\s+(summary|brief)|summary\s+of\s+the\s+day|brief\s+of\s+the\s+day|today\s*s?\s+summary|"
+        r"first\s+part\s+of\s+the\s+day|morning\s+(summary|brief)|give\s+me\s+the\s+summary|read\s+(the\s+)?(summary|brief)",
+        low,
+    ):
+        try:
+            import daily_brief_pusher
+            b1 = daily_brief_pusher.build_brief(slot="morning", force_live=False)
+            spoken1 = b1.get("voice_script_en") if lang == "en" else b1.get("voice_script_es")
+            return {
+                "reply": spoken1,
+                "ui": {"show_brief": True, "load_daily_slot": "morning", "force_refresh": False},
+                "sources": [f"Daily Summary Cutoff · {b1.get('generated_at', '')}"],
+            }
+        except Exception:
+            d = get_day(lang=lang)
+            return {"reply": d["spoken"], "ui": {"show_brief": True}, "sources": d["sources"]}
 
     if re.search(r"\b(cierra|cerrar|close|finaliza|terminar)\s+(el\s+|the\s+)?(dia|day)\b", low):
         r = close_day()

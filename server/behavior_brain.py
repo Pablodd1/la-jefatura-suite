@@ -50,10 +50,10 @@ CREATE TABLE IF NOT EXISTS ceo_profile (
 """
 
 DEFAULT_PROFILE = {
-    "owner": "jasmel",
-    "name": "Jasmel Acosta",
+    "owner": "juan_david",
+    "name": "Juan David García Montoya",
     "role": "Founder & CEO",
-    "companies": ["MBMB", "CEDEXX", "305BIZ", "AIDYN", "NEXUS"],
+    "companies": ["UNITEC_USA", "BUILDING_INNOVATION", "ESPACIOS_IMPORTADOS", "PLANTA_PICKIN", "NEXUS_CRM"],
     "coffee_preference": {
         "drink": "Double Espresso Cortado (Oat Milk)",
         "drink_es": "Cortado Doble Espresso (Leche de Avena)",
@@ -104,10 +104,10 @@ DEFAULT_PROFILE = {
                 {
                     "id": "prep-urgent-draft",
                     "icon": "✉️",
-                    "title_es": "Borrador Urgente Pre-Redactado: Dr. Molina (Doral Urgent)",
-                    "title_en": "Urgent Draft Pre-Written: Dr. Molina (Doral Urgent)",
-                    "desc_es": "Detectado como tu primera acción habitual: propuesta de $12,400 lista con tu firma y tono formal.",
-                    "desc_en": "Detected as your #1 morning priority: $12,400 proposal reply drafted in your formal executive tone.",
+                    "title_es": "Borrador Urgente Pre-Redactado: Cotización WPC Miami",
+                    "title_en": "Urgent Draft Pre-Written: Miami WPC Quote",
+                    "desc_es": "Detectado como tu primera acción habitual: propuesta comercial UNITEC lista con tu firma y tono formal.",
+                    "desc_en": "Detected as your #1 morning priority: UNITEC commercial proposal reply drafted in your formal executive tone.",
                     "action_label_es": "Revisar y Aprobar",
                     "action_label_en": "Review & Approve",
                     "action_cmd": "open_tab:comms"
@@ -123,10 +123,10 @@ DEFAULT_PROFILE = {
                 {
                     "id": "prep-deal-brief",
                     "icon": "🎯",
-                    "title_es": "Dossier Pre-Demo Listo: Doral Urgent Care (14:00)",
-                    "title_en": "Pre-Demo Dossier Ready: Doral Urgent Care (2:00 PM)",
-                    "desc_es": "Preparado 30 min antes de tu llamada con Dr. Molina: historial de visitas, objeciones y ROI proyectado.",
-                    "desc_en": "Prepared 30m before your call with Dr. Molina: visit history, objections, and projected ROI.",
+                    "title_es": "Dossier Pre-Demo Listo: Constructora Andina (14:00)",
+                    "title_en": "Pre-Demo Dossier Ready: Constructora Andina (2:00 PM)",
+                    "desc_es": "Preparado 30 min antes de tu llamada comercial: historial de visitas, objeciones y margen proyectado.",
+                    "desc_en": "Prepared 30m before your sales call: visit history, objections, and projected margin.",
                     "action_label_es": "Ver Estudio de Clientes",
                     "action_label_en": "View Client Study",
                     "action_cmd": "open_tab:outcomes"
@@ -140,6 +140,17 @@ DEFAULT_PROFILE = {
                     "desc_en": "You typically check sales velocity at 3:00 PM. Team activity summary is pre-calculated.",
                     "action_label_es": "Ver Monitoreo de Personal",
                     "action_label_en": "View Staff Monitoring",
+                    "action_cmd": "open_tab:outcomes"
+                },
+                {
+                    "id": "prep-camera-people-breaks-idea",
+                    "icon": "🚻",
+                    "title_es": "IDEA MARCADA (CEO/CTO): Conteo de Baño, Cigarrillo, Almuerzo e Identificación Conjunta",
+                    "title_en": "MARKED IDEA (CEO/CTO): Bathroom, Smoke, Lunch & Collaborative Person ID Tracking",
+                    "desc_es": "Rastreo individual por cámaras (CH10 Baños, CH11 Cafetín, CH28 Lockers, CH29 Kiosko Exterior) contando entradas/salidas, idas al baño, pausas para fumar y almuerzos, con etiquetado en vivo junto al CEO.",
+                    "desc_en": "Individual camera tracking (CH10 Bathrooms, CH11 Breakroom, CH28 Lockers, CH29 Outer Kiosk) counting entries/exits, bathroom trips, smoke breaks, and lunches, with live CEO identity tagging.",
+                    "action_label_es": "Abrir Conteo e Identificar Personal",
+                    "action_label_en": "Open Counts & Identify Staff",
                     "action_cmd": "open_tab:outcomes"
                 },
                 {
@@ -232,23 +243,23 @@ def ensure_seeded():
     if _SEED_DONE:
         return
     c = _db()
-    row = c.execute("SELECT profile_json FROM ceo_profile WHERE owner='jasmel'").fetchone()
+    row = c.execute("SELECT profile_json FROM ceo_profile WHERE owner='juan_david'").fetchone()
     if not row:
-        c.execute("INSERT INTO ceo_profile VALUES(?,?,?)",
-                  ("jasmel", json.dumps(DEFAULT_PROFILE, ensure_ascii=False), time.time()))
+        c.execute("INSERT OR REPLACE INTO ceo_profile VALUES(?,?,?)",
+                  ("juan_david", json.dumps(DEFAULT_PROFILE, ensure_ascii=False), time.time()))
         # Seed realistic historical telemetry across morning, afternoon, evening
         now = time.time()
         seed_events = [
-            ("jasmel", "click", "kpi_projected_revenue", "morning", {"label": "Ingreso mensual proyectado"}, now - 7200),
-            ("jasmel", "click", "task_critical_T01", "morning", {"label": "Enviar propuesta CEDEXX a Doral Urgent"}, now - 7100),
-            ("jasmel", "voice_query", "grok_voice", "morning", {"query": "Read morning executive summary and prepare coffee"}, now - 6900),
-            ("jasmel", "report_download", "pdf_executive_report", "morning", {"format": "Visual + PDF", "company": "all"}, now - 6800),
-            ("jasmel", "typing", "draft_edit_dr_molina", "morning", {"wpm": 68, "style": "concise_formal"}, now - 6500),
-            ("jasmel", "mouse_focus", "nexus_pipeline_funnel", "afternoon", {"dwell_ms": 14200}, now - 5400),
-            ("jasmel", "click", "client_visit_doral", "afternoon", {"label": "Doral Urgent Care Group"}, now - 5100),
-            ("jasmel", "task_request", "staff_check_juan", "afternoon", {"query": "Check Juan Perez closed deals"}, now - 4800),
-            ("jasmel", "mouse_focus", "cameras_security_grid", "evening", {"dwell_ms": 19500}, now - 3600),
-            ("jasmel", "click", "approve_draft_btn", "evening", {"label": "Approve & Send Draft"}, now - 3200),
+            ("juan_david", "click", "kpi_projected_revenue", "morning", {"label": "Facturación y EV Ponderado"}, now - 7200),
+            ("juan_david", "click", "task_critical_T01", "morning", {"label": "Seguimiento cotizaciones abiertas Nexus CRM"}, now - 7100),
+            ("juan_david", "voice_query", "grok_voice", "morning", {"query": "Leer resumen ejecutivo de la mañana"}, now - 6900),
+            ("juan_david", "report_download", "pdf_executive_report", "morning", {"format": "Visual + PDF", "company": "all"}, now - 6800),
+            ("juan_david", "typing", "draft_edit_unitec", "morning", {"wpm": 68, "style": "concise_formal"}, now - 6500),
+            ("juan_david", "mouse_focus", "nexus_pipeline_funnel", "afternoon", {"dwell_ms": 14200}, now - 5400),
+            ("juan_david", "click", "client_visit_miami", "afternoon", {"label": "UNITEC USA Showroom Miami"}, now - 5100),
+            ("juan_david", "task_request", "staff_check_juan", "afternoon", {"query": "Revisar cierres de Juan Perez en Nexus"}, now - 4800),
+            ("juan_david", "mouse_focus", "cameras_security_grid", "evening", {"dwell_ms": 19500}, now - 3600),
+            ("juan_david", "click", "approve_draft_btn", "evening", {"label": "Aprobar y Enviar Borrador"}, now - 3200),
         ]
         c.executemany(
             "INSERT INTO behavior_events(owner,event_type,target,time_slot,detail,ts) VALUES(?,?,?,?,?,?)",
@@ -260,7 +271,7 @@ def ensure_seeded():
 
 
 def record_event(event_type: str, target: str, detail: dict | None = None,
-                 time_slot: str | None = None, owner: str = "jasmel") -> dict:
+                 time_slot: str | None = None, owner: str = "juan_david") -> dict:
     ensure_seeded()
     slot = time_slot if time_slot in ("morning", "afternoon", "evening") else current_time_slot()
     c = _db()
@@ -287,7 +298,7 @@ def record_event(event_type: str, target: str, detail: dict | None = None,
     return {"ok": True, "slot": slot, "event_type": event_type, "target": target}
 
 
-def get_state(slot: str | None = None, owner: str = "jasmel") -> dict:
+def get_state(slot: str | None = None, owner: str = "juan_david") -> dict:
     ensure_seeded()
     active_slot = slot if slot in ("morning", "afternoon", "evening") else current_time_slot()
     c = _db()

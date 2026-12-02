@@ -19,7 +19,7 @@ import json
 import os
 import urllib.request
 
-_MODEL = "gemini-2.5-flash"
+_MODEL = "gemini-3-flash-preview"
 
 
 def _load_key():
@@ -41,8 +41,23 @@ def _load_key():
     return ""
 
 
+def _route_llm(prompt: str, max_tokens: int = 1024) -> tuple[bool, str | None]:
+    """Delegate text generation to unified Gemini 3 -> Ollama router."""
+    try:
+        try:
+            from server import llm_router
+        except ImportError:
+            import llm_router
+        return True, llm_router.generate_text(prompt, max_tokens=max_tokens)
+    except Exception:
+        return False, None
+
+
 def gemini(prompt: str, max_tokens: int = 1024) -> str | None:
-    """One-shot Gemini call. Returns None on any failure (caller falls back)."""
+    """One-shot Gemini call routed via Gemini 3 -> Ollama. Returns None on failure."""
+    ok_router, routed_text = _route_llm(prompt, max_tokens=max_tokens)
+    if ok_router:
+        return routed_text
     key = _load_key()
     if not key:
         return None

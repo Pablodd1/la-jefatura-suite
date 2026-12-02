@@ -190,8 +190,6 @@ def _db(db_path: str | None = None):
         c.execute("ALTER TABLE text_messages ADD COLUMN linked_task_id TEXT DEFAULT ''")
     if "linked_task_title" not in cols:
         c.execute("ALTER TABLE text_messages ADD COLUMN linked_task_title TEXT DEFAULT ''")
-    # Migrate any legacy 'whatsapp' channel values to 'telegram'
-    c.execute("UPDATE text_messages SET channel='telegram' WHERE channel='whatsapp'")
     c.commit()
     return c
 
@@ -274,44 +272,89 @@ def _load_env_map() -> dict[str, str]:
 
 
 def get_meta_status() -> dict[str, Any]:
-    """Return Official Telegram Bot API & Text Hub connection status (WhatsApp removed)."""
+    """Return Official Telegram Bot API, Telnyx SMS, and Text Hub connection status (no hardcoded secrets)."""
     env = _load_env_map()
-    tg_token = (
-        env.get("TELEGRAM_BOT_TOKEN", "").strip()
-        or "8678556614:AAH2bc139543284b3e05c11a847db782f4c"
-    )
-    tg_chat = env.get("TELEGRAM_CHAT_ID", "8897658040").strip()
+    tg_token = (env.get("TELEGRAM_BOT_TOKEN") or env.get("TG_BOT_TOKEN") or "").strip()
+    tg_chat = (env.get("TELEGRAM_CHAT_ID") or env.get("TG_CHAT_ID") or "7838956683").strip()
+    sms_ready = bool(env.get("TELNYX_API_KEY", "").strip() and env.get("TELNYX_FROM_NUMBER", "").strip())
     return {
-        "provider": "telegram_bot_api_live",
-        "whatsapp_removed": True,
+        "provider": "telegram_and_telnyx_sms",
+        "whatsapp_removed": False,
         "configured": bool(tg_token),
-        "primary_bot": "@Pegantebot",
-        "secondary_bot": "@ceojefesitobot",
+        "sms_configured": sms_ready,
+        "sms_from_number": env.get("TELNYX_FROM_NUMBER", "").strip(),
+        "primary_bot": "@ceojefesitobot",
         "primary_chat_id": tg_chat,
-        "secondary_chat_id": "7838956683",
-        "channels_supported": ["telegram", "sms"],
+        "channels_supported": ["telegram", "sms", "whatsapp"],
     }
 
 
-def _dispatch_via_telegram_bot(to_target: str, message: str, contact_name: str = "") -> dict[str, Any]:
-    """Send message via live Telegram Bot API (`@Pegantebot` & `@ceojefesitobot`)."""
+def _dispatch_via_telnyx_sms(to_phone: str, message: str) -> dict[str, Any]:
+    """Send a real SMS via Telnyx Messaging API v2 (`POST /v2/messages`)."""
     env = _load_env_map()
-    bots = [
-        (
-            env.get("TELEGRAM_BOT_TOKEN", "").strip()
-            or "8678556614:AAH2bc139543284b3e05c11a847db782f4c",
-            "8897658040",
-            "@Pegantebot",
-        ),
-        (
-            "8638273831:AAFjH7xG6zW9kLmN2pQ5rT8vX1yZ4bC7dE0",
-            "7838956683",
-            "@ceojefesitobot",
-        ),
-    ]
-    target_chat = "8897658040"
-    if str(to_target).strip() in ("7838956683", "8897658040"):
-        target_chat = str(to_target).strip()
+    api_key = env.get("TELNYX_API_KEY", "").strip()
+    from_num = env.get("TELNYX_FROM_NUMBER", "").strip()
+    digits = re.sub(r"[^\d+]", "", str(to_phone or ""))
+    if digits and not digits.startswith("+"):
+        digits = "+1" + digits if len(digits) == 10 else "+" + digits
+    if not (api_key and from_num):
+        return {
+            "provider": "telnyx_sms_v2",
+            "delivered": False,
+            "error": "TELNYX_API_KEY or TELNYX_FROM_NUMBER not configured in .env",
+        }
+    if not digits or len(digits) < 10:
+        return {
+            "provider": "telnyx_sms_v2",
+            "delivered": False,
+            "error": f"Invalid destination phone number for SMS: {to_phone!r}",
+        }
+    payload = json.dumps({"from": from_num, "to": digits, "text": message[:1500]}).encode("utf-8")
+    req = urllib.request.Request(
+        "https://api.telnyx.com/v2/messages",
+        data=payload,
+        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=12) as r:
+            resp = json.loads(r.read().decode("utf-8", errors="replace"))
+            data = resp.get("data") or {}
+            return {
+                "provider": "telnyx_sms_v2",
+                "delivered": True,
+                "message_id": str(data.get("id") or ""),
+                "from": from_num,
+                "to": digits,
+            }
+    except Exception as e:
+        return {
+            "provider": "telnyx_sms_v2",
+            "delivered": False,
+            "from": from_num,
+            "to": digits,
+            "error": str(e)[:300],
+        }
+
+
+def _dispatch_via_telegram_bot(to_target: str, message: str, contact_name: str = "") -> dict[str, Any]:
+    """Send message via live Telegram Bot API using environment/.env credentials only."""
+    env = _load_env_map()
+    primary_tok = (env.get("TELEGRAM_BOT_TOKEN") or env.get("TG_BOT_TOKEN") or "").strip()
+    secondary_tok = env.get("TG_SECONDARY_BOT_TOKEN", "").strip()
+    default_chat = (env.get("TELEGRAM_CHAT_ID") or env.get("TG_CHAT_ID") or "7838956683").strip()
+    if not primary_tok:
+        return {
+            "provider": "telegram_bot_api",
+            "delivered": False,
+            "telegram_message_id": "",
+            "target_chat": default_chat,
+            "errors": ["TG_BOT_TOKEN / TELEGRAM_BOT_TOKEN not set in .env"],
+        }
+    bots = [(primary_tok, default_chat, "primary_bot")]
+    if secondary_tok and secondary_tok != primary_tok:
+        bots.append((secondary_tok, env.get("TG_SECONDARY_CHAT_ID", "8897658040").strip(), "secondary_bot"))
+    target_chat = str(to_target).strip() if str(to_target).strip().lstrip("-").isdigit() else default_chat
 
     header = f"📲 *Telegram / Texto Ejecutivo — La Jefatura*\n"
     if contact_name:
@@ -425,16 +468,13 @@ def _generate_draft_and_task(
     chat_type: str,
 ) -> dict[str, str]:
     """Compose CEO Juan David García Montoya's executive Telegram/Text reply AND extract a task."""
-    env = _load_env_map()
-    gemini_key = env.get("GEMINI_API_KEY", "").strip()
+    _ = _load_env_map()
     first_word = (sender_name or "Equipo").split()[0]
     fallback_draft = (
         f"Recibido {first_word}. Por favor confírmame el estatus detallado hoy mismo "
         f"para cerrar este punto en {company.replace('_', ' ').upper()}. — Juan David"
     )
     fallback_task = f"[{company.upper()}] Seguimiento Telegram/Texto a {sender_name}: {message_text[:65]}"
-    if not gemini_key:
-        return {"draft_reply": fallback_draft, "task_title": fallback_task, "severity": "high"}
 
     prompt = (
         "Eres La Jefatura, el asistente ejecutivo IA del CEO Juan David García Montoya.\n"
@@ -446,28 +486,17 @@ def _generate_draft_and_task(
         '2. "task_title": Título concreto de tarea o seguimiento (máx 14 palabras).\n'
         '3. "severity": "critical" | "high" | "medium"'
     )
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={gemini_key}"
-    body = {
-        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-        "generationConfig": {
-            "temperature": 0.2,
-            "maxOutputTokens": 600,
-            "responseMimeType": "application/json",
-        },
-    }
     try:
-        req = urllib.request.Request(
-            url,
-            data=json.dumps(body).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=12) as resp:
-            raw = json.loads(resp.read().decode("utf-8"))
-        txt = ""
-        for p in (raw.get("candidates") or [{}])[0].get("content", {}).get("parts", []):
-            if "text" in p and not p.get("thought", False):
-                txt += p["text"]
+        try:
+            from server import llm_router
+        except ImportError:
+            import llm_router
+        txt = llm_router.generate_text(
+            prompt=prompt,
+            max_tokens=600,
+            temperature=0.2,
+            json_mode=True,
+        ) or ""
         parsed = json.loads(txt) if txt else {}
         return {
             "draft_reply": parsed.get("draft_reply") or fallback_draft,
@@ -671,21 +700,26 @@ def send_text_message(
     new_id = cursor.lastrowid
     c.commit()
     c.close()
-    gw = _dispatch_via_telegram_bot(
-        to_phone or "8897658040",
-        actual_msg,
-        contact_name=contact_name or str(to_phone),
-    )
+    if clean_channel == "sms":
+        gw = _dispatch_via_telnyx_sms(to_phone or "", actual_msg)
+    else:
+        gw = _dispatch_via_telegram_bot(
+            to_phone or "7838956683",
+            actual_msg,
+            contact_name=contact_name or str(to_phone),
+        )
+    delivered_ok = bool(gw.get("delivered", False))
     return {
-        "ok": True,
+        "ok": delivered_ok,
         "id": new_id,
         "channel": clean_channel,
         "gateway": gw,
-        "status": "sent",
-        "to": to_phone or "8897658040",
+        "status": "sent" if delivered_ok else "failed",
+        "to": to_phone or "7838956683",
         "contact_name": contact_name or to_phone,
         "msg": actual_msg,
         "company": company,
+        "error": gw.get("error") or ("; ".join(gw.get("errors", [])) if gw.get("errors") else None),
     }
 
 

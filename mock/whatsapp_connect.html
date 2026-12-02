@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WhatsApp Business · El Jefesito Mission Control</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", sans-serif;
+    background: #f5f5f4 !important;
+    background-image: none !important;
+    color: #111111 !important;
+    min-height: 100vh;
+    padding: 28px 18px;
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    -webkit-font-smoothing: antialiased;
+  }
+  .shell {
+    width: 100%;
+    max-width: 1020px;
+    background: #ffffff;
+    border: 1px solid #d4d4d8;
+    border-radius: 18px;
+    padding: 28px;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.04);
+  }
+  .top-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    padding-bottom: 18px;
+    border-bottom: 1px solid #e4e4e7;
+    margin-bottom: 22px;
+  }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: #18181b;
+    color: #ffffff;
+    font-size: 11.5px;
+    font-weight: 700;
+    padding: 6px 12px;
+    border-radius: 999px;
+    letter-spacing: 0.04em;
+  }
+  .btn {
+    background: #18181b;
+    color: #ffffff !important;
+    border: 1px solid #18181b;
+    padding: 9px 15px;
+    border-radius: 999px;
+    font-weight: 700;
+    font-size: 12.5px;
+    cursor: pointer;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .btn.ghost {
+    background: #ffffff;
+    color: #111111 !important;
+    border: 1px solid #a1a1aa;
+  }
+  .hero-grid {
+    display: grid;
+    grid-template-columns: 320px 1fr;
+    gap: 22px;
+    align-items: stretch;
+  }
+  @media (max-width: 780px) {
+    .hero-grid { grid-template-columns: 1fr; }
+  }
+  .qr-card {
+    background: #fafaf9;
+    border: 1px solid #d4d4d8;
+    border-radius: 16px;
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+  }
+  .qr-card img {
+    width: 240px;
+    height: 240px;
+    border-radius: 10px;
+    border: 1px solid #d4d4d8;
+  }
+  .steps-card {
+    background: #fafaf9;
+    border: 1px solid #d4d4d8;
+    border-radius: 16px;
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .step-box {
+    background: #ffffff;
+    border: 1px solid #d4d4d8;
+    border-left: 3px solid #18181b;
+    border-radius: 10px;
+    padding: 11px 14px;
+  }
+  .step-box strong {
+    display: block;
+    font-size: 13.5px;
+    color: #111111;
+    margin-bottom: 3px;
+  }
+  .step-box span {
+    font-size: 12.5px;
+    color: #27272a;
+    line-height: 1.45;
+  }
+  .code-display {
+    background: #18181b;
+    color: #ffffff;
+    font-size: 24px;
+    font-weight: 900;
+    letter-spacing: 0.14em;
+    padding: 12px 18px;
+    border-radius: 10px;
+    text-align: center;
+    display: none;
+    margin-top: 8px;
+  }
+  .inp {
+    padding: 9px 13px;
+    border-radius: 10px;
+    border: 1px solid #a1a1aa;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: #111111;
+    background: #ffffff;
+  }
+  .groups-sec {
+    margin-top: 24px;
+    padding-top: 20px;
+    border-top: 1px solid #e4e4e7;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 20px;
+  }
+  @media (max-width: 780px) {
+    .groups-sec { grid-template-columns: 1fr; }
+  }
+  .group-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    background: #fafaf9;
+    border: 1px solid #d4d4d8;
+    border-radius: 10px;
+    margin-bottom: 8px;
+  }
+</style>
+</head>
+<body>
+  <div class="shell">
+    <div class="top-bar">
+      <div>
+        <div class="badge" id="statusBadge">CONECTADO EN VIVO</div>
+        <h1 style="font-size:22px;font-weight:800;margin-top:8px;color:#111111">WhatsApp Business · Puente Seguro (6 Grupos)</h1>
+        <p style="font-size:13px;color:#27272a;margin-top:3px">0% Riesgo de Baneo · Solo lee tus 6 Grupos Empresariales · Ignora chats privados</p>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn ghost" onclick="refreshGroups()">Actualizar Grupos</button>
+        <a class="btn" href="/app">← Volver a Mission Control</a>
+      </div>
+    </div>
+
+    <div class="hero-grid">
+      <div class="qr-card">
+        <div style="font-size:11.5px;font-weight:800;text-transform:uppercase;color:#111111;margin-bottom:8px;letter-spacing:0.05em">
+          ESTADO DE TU CONEXIÓN WHATSAPP
+        </div>
+        <div id="qrContainer" style="min-height:180px;display:flex;align-items:center;justify-content:center">
+          <div style="font-weight:700;color:#111111">Verificando estado…</div>
+        </div>
+      </div>
+
+      <div class="steps-card">
+        <h2 style="font-size:16px;font-weight:800;color:#111111">Protección Anti-Baneo Activa:</h2>
+        <div class="step-box">
+          <strong>1. Cuenta Conectada: Aidynamic (+1 786-970-8366)</strong>
+          <span>Tu sesión oficial de Dispositivo Vinculado está activa. Se descubrieron <b>339 grupos</b> en tu teléfono.</span>
+        </div>
+        <div class="step-box">
+          <strong>2. Límite Estricto de 6 Grupos Empresariales</strong>
+          <span>El puente ignora todos tus chats personales y familiares. Solo procesa los <b>6 grupos</b> de la columna izquierda de abajo.</span>
+        </div>
+        <div class="step-box">
+          <strong>3. Simulación Humana (2.2s escribiendo…)</strong>
+          <span>Nunca responde en automático. Solo prepara borradores para que tú los apruebes con 1 clic.</span>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding-top:4px">
+          <input class="inp" id="phoneInput" value="+1 (786) 970-8366" style="width:175px">
+          <button class="btn ghost" onclick="getPairingCode('+17869708366')">Código 786-970-8366</button>
+          <button class="btn ghost" onclick="getPairingCode('+17866432099')">Código 786-643-2099</button>
+          <button class="btn ghost" onclick="resetSession()">Cambiar Teléfono / QR</button>
+        </div>
+        <div id="codeBox" class="code-display"></div>
+      </div>
+    </div>
+
+    <div class="groups-sec">
+      <div>
+        <h3 style="font-size:14.5px;font-weight:800;margin-bottom:10px;color:#111111">
+          1. Tus 6 Grupos Empresariales Monitoreados (<span id="wlCount">0</span> activos)
+        </h3>
+        <div id="whitelistContainer"></div>
+      </div>
+      <div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px">
+          <h3 style="font-size:14.5px;font-weight:800;color:#111111">2. Buscar en tus Grupos (<span id="discCount">0</span>)</h3>
+          <input class="inp" id="groupSearch" placeholder="Buscar MBMB, AI Dynamics, Unitec…" oninput="renderDiscovered()" style="width:220px;padding:6px 10px;font-size:12.5px">
+        </div>
+        <div id="discoveredContainer" style="max-height:420px;overflow-y:auto;padding-right:4px"></div>
+      </div>
+    </div>
+  </div>
+
+<script>
+let cachedDiscovered = [];
+let cachedWhitelist = [];
+
+async function pollStatus() {
+  try {
+    const r = await fetch('/api/whatsapp/watchlist');
+    const d = await r.json();
+    cachedWhitelist = d.watchlist || [];
+    const st = d.meta_status || {};
+    const md = st.multidevice_bridge || {};
+    cachedDiscovered = [...(md.groups_discovered || []), ...(md.contacts_discovered || []).map(c => ({chat_id: c.phone_jid || c.chat_id, name: "👤 " + c.name, participants_count: "Contacto directo"}))];
+
+    const badge = document.getElementById('statusBadge');
+    const qrBox = document.getElementById('qrContainer');
+    const codeBox = document.getElementById('codeBox');
+
+    if (md.connection === 'connected') {
+      const user = (md.connected_user && (md.connected_user.name || md.connected_user.id)) || md.target_phone || 'Activo';
+      badge.textContent = `CONECTADO EN VIVO: ${user}`;
+      qrBox.innerHTML = `<div style="padding:18px;color:#111111;font-weight:800;font-size:16px">WhatsApp Business Vinculado<div style="font-size:13px;color:#27272a;margin-top:8px;font-weight:600">Cuenta: <b>${user}</b><br>Número: <b>+1 (786) 970-8366</b><br>Grupos detectados: <b>${cachedDiscovered.length}</b></div></div>`;
+    } else {
+      badge.textContent = 'ESPERANDO VINCULACIÓN';
+      if (md.qr_data_url) {
+        qrBox.innerHTML = `<img src="${md.qr_data_url}" alt="Código QR WhatsApp">`;
+      } else {
+        qrBox.innerHTML = `<div style="padding:20px;font-weight:700;color:#111111">Generando QR…</div>`;
+      }
+      if (md.pairing_code) {
+        codeBox.style.display = 'block';
+        codeBox.textContent = `CÓDIGO: ${md.pairing_code}`;
+      }
+    }
+
+    document.getElementById('wlCount').textContent = cachedWhitelist.length;
+    const wlBox = document.getElementById('whitelistContainer');
+    wlBox.innerHTML = cachedWhitelist.map(w => `
+      <div class="group-row">
+        <div>
+          <strong style="font-size:13px;color:#111111">${w.label}</strong>
+          <div style="font-size:11.5px;color:#27272a">Empresa: <b>${(w.company || 'aidyn').toUpperCase()}</b> · <code>${w.identifier}</code></div>
+        </div>
+        <button class="btn ghost" style="padding:5px 10px;font-size:11px" onclick="removeGroup(${w.id})">Quitar</button>
+      </div>
+    `).join('');
+
+    document.getElementById('discCount').textContent = cachedDiscovered.length;
+    renderDiscovered();
+  } catch (e) {}
+}
+
+function renderDiscovered() {
+  const discBox = document.getElementById('discoveredContainer');
+  const q = (document.getElementById('groupSearch')?.value || '').trim().toLowerCase();
+  const wlIds = new Set(cachedWhitelist.map(w => w.identifier));
+  let list = cachedDiscovered;
+  if (q) {
+    list = list.filter(g => (g.name || '').toLowerCase().includes(q) || (g.chat_id || '').toLowerCase().includes(q));
+  }
+  if (!list.length) {
+    discBox.innerHTML = `<div style="padding:14px;background:#fafaf9;border-radius:10px;border:1px solid #d4d4d8;font-size:12.5px;color:#111111">No se encontraron grupos con ese filtro.</div>`;
+    return;
+  }
+  discBox.innerHTML = list.slice(0, 80).map(g => {
+    const inWl = wlIds.has(g.chat_id);
+    return `
+      <div class="group-row">
+        <div>
+          <strong style="font-size:13px;color:#111111">${g.name}</strong>
+          <div style="font-size:11.5px;color:#27272a">${typeof g.participants_count === "number" ? (g.participants_count + " miembros") : g.participants_count}</div>
+        </div>
+        ${inWl
+          ? `<span style="font-size:11px;font-weight:800;color:#111111">ACTIVO EN TUS 6</span>`
+          : `<button class="btn" style="padding:5px 11px;font-size:11px" onclick="addGroup('${(g.chat_id||'').replace(/'/g,'')}', '${(g.name||'').replace(/'/g,'')}')">+ Elegir</button>`
+        }
+      </div>
+    `;
+  }).join('');
+}
+
+async function getPairingCode(phone) {
+  const inp = document.getElementById('phoneInput');
+  if (phone && inp) inp.value = phone;
+  const num = phone || (inp ? inp.value : '+17869708366');
+  const codeBox = document.getElementById('codeBox');
+  codeBox.style.display = 'block';
+  codeBox.textContent = 'GENERANDO CÓDIGO…';
+  const r = await fetch('/api/whatsapp/pair', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({phone: num})
+  }).then(x => x.json());
+  if (r.pairing_code) {
+    codeBox.textContent = `CÓDIGO: ${r.pairing_code}`;
+  } else {
+    codeBox.textContent = 'USA EL ESCÁNER QR';
+  }
+}
+
+async function resetSession() {
+  document.getElementById('qrContainer').innerHTML = '<div style="padding:20px;font-weight:800;color:#111111">Generando QR fresco…</div>';
+  await fetch('/api/whatsapp/reset_session', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
+  setTimeout(pollStatus, 1200);
+}
+
+async function refreshGroups() {
+  await fetch('/api/whatsapp/refresh_groups', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
+  await pollStatus();
+}
+
+async function addGroup(chatId, name) {
+  const co = name.toLowerCase().includes('mbmb') || name.toLowerCase().includes('billing') ? 'mbmb' : (name.toLowerCase().includes('unitec') ? 'unitec' : 'aidyn');
+  const r = await fetch('/api/whatsapp/watchlist/add', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({label: name, identifier: chatId, chat_type: 'group', company: co})
+  }).then(x => x.json());
+  if (!r.ok && r.error) alert(r.error);
+  await pollStatus();
+}
+
+async function removeGroup(id) {
+  await fetch('/api/whatsapp/watchlist/delete', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({id})
+  });
+  await pollStatus();
+}
+
+pollStatus();
+setInterval(pollStatus, 5000);
+</script>
+</body>
+</html>

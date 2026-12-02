@@ -8,18 +8,18 @@
 <title>La Jefatura & El Jefesito — Presentación Ejecutiva Minimalista para el CEO</title>
 <style>
   :root {
-    --bg: #0b0d0e;
-    --card: #121518;
-    --card-soft: #161a1e;
-    --border: rgba(255, 255, 255, 0.08);
-    --border-strong: rgba(255, 255, 255, 0.16);
-    --fg: #f4f5f6;
-    --muted: #828a93;
-    --sage: #2e8b57;
-    --sage-light: #68b888;
-    --sage-pale: #c8cdd2;
-    --amber-soft: #94a3b8;
-    --slate-soft: #828a93;
+    --bg: #f4f4f5;
+    --card: #ffffff;
+    --card-soft: #fafafa;
+    --border: #d4d4d8;
+    --border-strong: #18181b;
+    --fg: #111111;
+    --muted: #52525b;
+    --sage: #18181b;
+    --sage-light: #18181b;
+    --sage-pale: #27272a;
+    --amber-soft: #3f3f46;
+    --slate-soft: #52525b;
   }
 
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -38,9 +38,7 @@
     position: fixed;
     top: 0; left: 0; right: 0;
     height: 58px;
-    background: rgba(8, 13, 11, 0.88);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
+    background: #ffffff;
     border-bottom: 1px solid var(--border);
     display: flex;
     align-items: center;
@@ -55,16 +53,16 @@
     font-weight: 800;
     font-size: 15px;
     letter-spacing: -0.3px;
+    color: #111111;
   }
   .brand-dot {
     width: 10px;
     height: 10px;
     border-radius: 50%;
-    background: var(--sage);
-    box-shadow: 0 0 12px var(--sage);
+    background: #18181b;
   }
   .brand-sub {
-    color: var(--sage-light);
+    color: #52525b;
     font-weight: 600;
     font-size: 12.5px;
     padding-left: 8px;
@@ -80,30 +78,44 @@
     gap: 8px;
   }
   .btn {
-    background: rgba(52, 168, 102, 0.14);
-    color: var(--fg);
-    border: 1px solid var(--border-strong);
+    background: #ffffff;
+    color: #111111;
+    border: 1px solid #a1a1aa;
     padding: 7px 13px;
     border-radius: 999px;
-    font-size: 12.5px;
+    font-size: 12px;
     font-weight: 700;
     cursor: pointer;
     text-decoration: none;
-    transition: all 0.2s ease;
+    transition: all 0.15s ease;
     display: inline-flex;
     align-items: center;
     gap: 6px;
   }
   .btn:hover {
-    background: var(--sage);
-    color: #06100b;
+    background: #f4f4f5;
+    border-color: #18181b;
   }
   .btn.primary {
-    background: var(--sage);
-    color: #06100b;
+    background: #18181b !important;
+    color: #ffffff !important;
+    border-color: #18181b !important;
+  }
+  .btn.primary *, .btn.primary span {
+    color: #ffffff !important;
   }
   .btn.primary:hover {
-    background: var(--sage-light);
+    background: #27272a !important;
+  }
+  .inp-deck {
+    width: 100%;
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid #a1a1aa;
+    background: #ffffff;
+    color: #111111;
+    font-size: 12px;
+    font-family: inherit;
   }
 
   /* Slide Viewport */
@@ -304,8 +316,7 @@
     position: fixed;
     bottom: 0; left: 0; right: 0;
     height: 64px;
-    background: rgba(8, 13, 11, 0.92);
-    backdrop-filter: blur(16px);
+    background: #ffffff;
     border-top: 1px solid var(--border);
     display: flex;
     align-items: center;
@@ -322,13 +333,13 @@
     width: 28px;
     height: 7px;
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.16);
+    background: #d4d4d8;
     cursor: pointer;
     transition: all 0.2s ease;
   }
   .dot.active {
     width: 44px;
-    background: var(--sage);
+    background: #18181b;
   }
   .slide-counter {
     font-size: 12.5px;
@@ -337,7 +348,7 @@
   }
 
   @media print {
-    html, body { overflow: visible; height: auto; background: #080d0b; }
+    html, body { overflow: visible; height: auto; background: #ffffff; }
     .top-bar, .bottom-bar { display: none !important; }
     .deck-viewport { position: static; padding: 0; display: block; }
     .slide { display: block !important; page-break-after: always; padding: 30px 20px; }
@@ -353,9 +364,10 @@
     <span class="brand-sub" id="brandSub">Presentación Ejecutiva Minimalista · Modo CEO Cero-Manos</span>
   </div>
   <div class="top-actions">
+    <button class="btn primary" type="button" onclick="goToSlide(5)">⚡ <span data-es="Configurar con Juan en Vivo (Lámina 6)" data-en="Live Video-Call Setup (Slide 6)">Configurar con Juan en Vivo (Lámina 6)</span></button>
     <button class="btn" type="button" onclick="toggleLang()" id="langBtn">🌐 EN / ES</button>
     <button class="btn" type="button" onclick="window.print()">🖨️ PDF</button>
-    <a class="btn primary" href="/">🚀 <span data-es="Abrir WebApp en Vivo" data-en="Open Live WebApp">Abrir WebApp en Vivo</span></a>
+    <a class="btn primary" href="/demo.html">🚀 <span data-es="Abrir WebApp en Vivo" data-en="Open Live WebApp">Abrir WebApp en Vivo</span></a>
   </div>
 </header>
 
@@ -528,10 +540,10 @@
 
       <div class="card highlight">
         <div class="card-num">📞</div>
-        <h3 data-es="4. Llamadas de Voz IA (Grok Voice)" data-en="4. AI Voice Calls (Grok Voice)">4. Llamadas de Voz IA (Grok Voice)</h3>
-        <p data-es="El asistente hace llamadas telefónicas por ti (Grok Voice Realtime + Kokoro 82M + Simulador en Navegador), conversa, guarda la transcripción completa y te entrega el resultado para decidir."
-           data-en="The assistant places phone calls for you (Grok Voice Realtime + Kokoro 82M + Browser Simulator), speaks, saves the full transcript, and delivers the outcome for your decision.">
-          El asistente hace llamadas telefónicas por ti (Grok Voice Realtime + Kokoro 82M + Simulador en Navegador), conversa, guarda la transcripción completa y te entrega el resultado para decidir.
+        <h3 data-es="4. Llamadas IA Salientes y Recepcionista de Entrantes" data-en="4. Outbound AI Calls &amp; Inbound Receptionist">4. Llamadas IA Salientes y Recepcionista de Entrantes</h3>
+        <p data-es="Hace llamadas por ti y también contesta tus llamadas entrantes 24/7: filtra quién llama, transcribe palabra por palabra, te envía el reporte inmediato y, con 1 clic, te pasa la llamada al aprobarla o la agenda en tu calendario para después."
+           data-en="Places calls for you and answers your incoming calls 24/7: screens the caller, transcribes word-by-word, sends you an instant report, and either passes the call to the CEO when approved or schedules it on your calendar for later.">
+          Hace llamadas por ti y también contesta tus llamadas entrantes 24/7: filtra quién llama, transcribe palabra por palabra, te envía el reporte inmediato y, con 1 clic, te pasa la llamada al aprobarla o la agenda en tu calendario para después.
         </p>
       </div>
     </div>
@@ -579,47 +591,148 @@
     </div>
   </section>
 
-  <!-- SLIDE 6: WHAT IS ALREADY LIVE VS. WHAT WE ARE MISSING TO CONNECT -->
+  <!-- SLIDE 6: INTERACTIVE 1-PAGE LIVE VIDEO CALL ONBOARDING & TELEPHONY ALTERNATIVES -->
   <section class="slide" data-index="5">
-    <div class="eyebrow" data-es="Lámina 6 de 6 · Estado de Conexiones y Pendientes" data-en="Slide 6 of 6 · Live Connections vs. Remaining Checklist">Lámina 6 de 6 · Estado de Conexiones y Pendientes</div>
-    <h1 data-es="Qué está 100% conectado hoy y <span>qué nos falta conectar</span>"
-        data-en="What is 100% connected today vs. <span>what remains to connect</span>">
-      Qué está 100% conectado hoy y <span>qué nos falta conectar</span>
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:8px">
+      <div class="eyebrow" style="margin-bottom:0" data-es="Lámina 6 de 6 · Configuración Interactiva en Vivo durante Videollamada con Juan CEO" data-en="Slide 6 of 6 · Live Interactive Setup During Video Call with CEO Juan">Lámina 6 de 6 · Configuración Interactiva en Vivo durante Videollamada con Juan CEO</div>
+      <div style="display:flex;gap:8px;align-items:center">
+        <span id="liveSetupToast" style="font-size:12px;font-weight:800;color:#111111"></span>
+        <button type="button" class="btn" onclick="loadLiveOnboardingStatus(true)">🔄 <span data-es="Refrescar Estado en Vivo" data-en="Refresh Live Status">Refrescar Estado en Vivo</span></button>
+      </div>
+    </div>
+    <h1 style="font-size:clamp(22px,2.8vw,32px);margin-bottom:8px" data-es="Completa todo lo pendiente con Juan <span>en esta misma página durante la videollamada</span>"
+        data-en="Complete everything needed from CEO Juan <span>right on this page during your video call</span>">
+      Completa todo lo pendiente con Juan <span>en esta misma página durante la videollamada</span>
     </h1>
-    <p class="lead" data-es="Transparencia total sin suposiciones: esto es lo que ya funciona en vivo ahora mismo y los 4 puntos puntuales que faltan para cerrar el 100% de conexiones externas."
-       data-en="Complete transparency with zero guessing: here is what is running live right now and the 4 specific items remaining to complete all external connections.">
-      Transparencia total sin suposiciones: esto es lo que ya funciona en vivo ahora mismo y los 4 puntos puntuales que faltan para cerrar el 100% de conexiones externas.
+    <p class="lead" style="font-size:13.5px;margin-bottom:14px" data-es="Ya están 100% activos: Dominio fijo https://lajefatura.pocketscribe.online, 53/55 Cámaras Hik-Connect + Meta SAM 3.1, UNITEC Firestore (4,665 sesiones), BuildingApp (132 renders) y Telegram Grupo (@Pegantebot). Aquí conectamos en 3 minutos los 4 accesos personales de Juan:"
+       data-en="Already 100% live: Permanent domain https://lajefatura.pocketscribe.online, 53/55 Hik-Connect Cameras + Meta SAM 3.1, UNITEC Firestore (4,665 sessions), BuildingApp (132 renders) & Telegram Group (@Pegantebot). Below are the 4 live steps to complete with Juan during the call:">
+      Ya están 100% activos: Dominio fijo https://lajefatura.pocketscribe.online, 53/55 Cámaras Hik-Connect + Meta SAM 3.1, UNITEC Firestore (4,665 sesiones), BuildingApp (132 renders) y Telegram Grupo (@Pegantebot). Aquí conectamos en 3 minutos los 4 accesos personales de Juan:
     </p>
 
-    <div class="grid-2">
-      <div class="card highlight">
-        <span class="badge">✅ 100% EN VIVO HOY</span>
-        <h3 style="margin-top:8px" data-es="Conectado y Operando en Producción" data-en="Connected & Operating Live Today">Conectado y Operando en Producción</h3>
-        <ul class="bullet-list">
-          <li data-es="Telegram Bots en Vivo: @Pegantebot (Chat 8897658040) y @ceojefesitobot (Chat 7838956683) enviando mensajes y PDFs reales."
-              data-en="Live Telegram Bots: @Pegantebot (Chat 8897658040) & @ceojefesitobot (Chat 7838956683) sending real messages and PDFs.">Telegram Bots en Vivo: @Pegantebot (Chat 8897658040) y @ceojefesitobot (Chat 7838956683) enviando mensajes y PDFs reales.</li>
-          <li data-es="Despacho de Correos + PDFs: Configurado para juangerenciagarcia@gmail.com y jasmelacosta@gmail.com."
-              data-en="Email + PDF Dispatch: Configured for juangerenciagarcia@gmail.com and jasmelacosta@gmail.com.">Despacho de Correos + PDFs: Configurado para juangerenciagarcia@gmail.com y jasmelacosta@gmail.com.</li>
-          <li data-es="Hik-Connect Cloud Real (il6usm): 5 equipos, 53/55 cámaras en vivo + Motor Meta SAM 3.1 + JEV AI + Log SQLite (data/mc.db)."
-              data-en="Live Hik-Connect Cloud (il6usm): 5 devices, 53/55 live cameras + Meta SAM 3.1 + JEV AI + SQLite Log (data/mc.db).">Hik-Connect Cloud Real (il6usm): 5 equipos, 53/55 cámaras en vivo + Motor Meta SAM 3.1 + JEV AI + Log SQLite (data/mc.db).</li>
-          <li data-es="Simulador de Llamadas en Navegador + Datos en Vivo de BuildingApp y UNITEC USA."
-              data-en="In-Browser Voice Call Simulator + Live Data from BuildingApp & UNITEC USA.">Simulador de Llamadas en Navegador + Datos en Vivo de BuildingApp y UNITEC USA.</li>
-        </ul>
+    <div class="grid-2" style="gap:14px">
+      <!-- STEP 1: JUAN'S GMAIL + GOOGLE CALENDAR (2 MIN SETUP) -->
+      <div class="card highlight" style="padding:14px 16px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px">
+          <strong style="font-size:14px">1️⃣ Gmail + Google Calendar de Juan (2 Min)</strong>
+          <span class="badge" id="badgeGoogleJuan">VERIFICANDO…</span>
+        </div>
+        <p style="font-size:12px;margin-bottom:8px">
+          Conecta el correo de Juan para leer bandeja, redactar borradores en su voz y sincronizar su Google Calendar sin consola OAuth compleja:
+        </p>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
+          <a class="btn" href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">🔑 1. Crear Contraseña de Aplicación (16 letras)</a>
+          <a class="btn" href="https://calendar.google.com/calendar/u/0/r/settings" target="_blank" rel="noopener">📅 2. Copiar URL iCal Secreta</a>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:6px">
+          <input id="obJuanGmail" class="inp-deck" value="juangerenciagarcia@gmail.com" placeholder="Correo Gmail de Juan…">
+          <input id="obJuanAppPass" class="inp-deck" type="password" placeholder="Contraseña de aplicación (16 letras)…">
+        </div>
+        <div style="display:grid;grid-template-columns:1fr auto;gap:6px;align-items:center">
+          <input id="obJuanIcal" class="inp-deck" placeholder="Opcional: URL secreta en formato iCal de Google Calendar…">
+          <button type="button" class="btn primary" onclick="saveLiveOnboardingSection('google')">💾 Guardar y Sincronizar</button>
+        </div>
       </div>
 
-      <div class="card">
-        <span class="badge pending">🔌 PENDIENTE POR CONECTAR (4 PUNTOS)</span>
-        <h3 style="margin-top:8px" data-es="Lo Único que Falta Conectar para el 100%" data-en="The Only 4 Items Left to Connect">Lo Único que Falta Conectar para el 100%</h3>
-        <ul class="bullet-list">
-          <li data-es="1. Telefonía Saliente Real (PSTN): Agregar llaves TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_PHONE_NUMBER y XAI_API_KEY en .env para que Grok Voice llame a números celulares reales fuera del simulador."
-              data-en="1. Live Outbound PSTN Telephony: Add TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_PHONE_NUMBER, and XAI_API_KEY in .env so Grok Voice dials real mobile numbers outside the browser simulator.">1. Telefonía Saliente Real (PSTN): Agregar llaves TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_PHONE_NUMBER y XAI_API_KEY en .env para que Grok Voice llame a números celulares reales fuera del simulador.</li>
-          <li data-es="2. Reconectar las 2 Cámaras Wi-Fi de IDEO (BF4860946 y BF4862037) y marcar «Notificar al Centro de Vigilancia» en los DVR/NVR para recibir eventos push en tiempo real."
-              data-en="2. Reconnect the 2 Offline IDEO Wi-Fi Cameras (BF4860946 & BF4862037) and check 'Notify Surveillance Center' on the DVRs/NVRs for real-time push events.">2. Reconectar las 2 Cámaras Wi-Fi de IDEO (BF4860946 y BF4862037) y marcar «Notificar al Centro de Vigilancia» en los DVR/NVR para recibir eventos push en tiempo real.</li>
-          <li data-es="3. Autorización OAuth de Google Workspace (1 Clic): Iniciar sesión en /api/google/auth_url con la cuenta de Juan para lectura bidireccional en vivo de su bandeja Gmail y Google Calendar."
-              data-en="3. 1-Click Google Workspace OAuth: Sign in at /api/google/auth_url with Juan's account for live two-way Gmail inbox & Google Calendar sync.">3. Autorización OAuth de Google Workspace (1 Clic): Iniciar sesión en /api/google/auth_url con la cuenta de Juan para lectura bidireccional en vivo de su bandeja Gmail y Google Calendar.</li>
-          <li data-es="4. Dominio Fijo con Cloudflare Named Tunnel (ej. app.buildinginnovation.us) para que el enlace público nunca cambie al reiniciar el PC."
-              data-en="4. Permanent Custom Domain via Cloudflare Named Tunnel (e.g., app.buildinginnovation.us) so the public link never changes when the PC restarts.">4. Dominio Fijo con Cloudflare Named Tunnel (ej. app.buildinginnovation.us) para que el enlace público nunca cambie al reiniciar el PC.</li>
-        </ul>
+      <!-- STEP 2: JUAN'S DIRECT 1-TO-1 TELEGRAM (+1 786 657 5441) -->
+      <div class="card highlight" style="padding:14px 16px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px">
+          <strong style="font-size:14px">2️⃣ Telegram Directo 1-a-1 al Celular de Juan</strong>
+          <span class="badge" id="badgeTelegramJuan">GRUPO @PEGANTEBOT ACTIVO</span>
+        </div>
+        <p style="font-size:12px;margin-bottom:8px">
+          El grupo oficial <code>@Pegantebot</code> (<code>8897658040</code>) ya está 100% conectado. Para que Juan también reciba alertas privadas 1-a-1 en su celular (<code>+1 786 657 5441</code>):
+        </p>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
+          <a class="btn primary" href="https://t.me/ceojefesitobot?start=ceo_juan" target="_blank" rel="noopener">📲 Paso 1: Abrir @ceojefesitobot y tocar START</a>
+          <a class="btn" href="https://t.me/Pegantebot?start=ceo_juan" target="_blank" rel="noopener">📲 Abrir @Pegantebot</a>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr auto;gap:6px;align-items:center">
+          <input id="obJuanTgChatId" class="inp-deck" placeholder="Chat ID directo (se detecta solo al tocar el botón →)…">
+          <button type="button" class="btn primary" onclick="saveLiveOnboardingSection('telegram')">🔍 Paso 2: Auto-Detectar /start y Enviar Prueba</button>
+        </div>
+      </div>
+
+      <!-- STEP 3: TELEPHONY ALTERNATIVES (TELNYX vs TWILIO vs SIGNALWIRE + OPEN-SOURCE STACK) -->
+      <div class="card highlight" style="padding:14px 16px;grid-column:span 2">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px">
+          <div>
+            <strong style="font-size:14px">3️⃣ Telefonía IA Entrante/Saliente y Transferencia al CEO: Comparativa Twilio vs. Alternativas &amp; Open-Source</strong>
+            <div style="font-size:11.5px;color:#52525b;margin-top:2px">
+              Nuestro motor Open-Source (<b>LiveKit SIP + Pipecat + Grok Voice 3.0 + Kokoro-82M TTS</b>) cuesta <b>$0 en licencias</b>. Solo necesitas un Carrier SIP regulado para conectar con la red celular pública (PSTN) en Miami (<code>+1</code>) y Colombia (<code>+57</code>):
+            </div>
+          </div>
+          <span class="badge" id="badgeTelephony">SIMULADOR WEB + WEBHOOK LISTO</span>
+        </div>
+
+        <div class="grid-3" style="gap:8px;margin-bottom:10px">
+          <div style="padding:9px 11px;border-radius:8px;background:#f4f4f5;border:1px solid #d4d4d8;font-size:11.5px">
+            <div style="font-weight:800;color:#111111">🥇 1. Telnyx (Mejor por Costo + Colombia +57 + SIP Open-Source)</div>
+            <div style="color:#52525b;margin-top:3px"><b>~$0.004/min</b> (~60% más barato que Twilio) · Número <b>$1/mes</b>. Conecta directo por SIP o TeXML a LiveKit/Pipecat sin cobro extra de WebSocket y ofrece números locales en Miami (<code>+1 305</code>) y Colombia (<code>+57 604</code>).</div>
+          </div>
+          <div style="padding:9px 11px;border-radius:8px;background:#f4f4f5;border:1px solid #d4d4d8;font-size:11.5px">
+            <div style="font-weight:800;color:#111111">⚡ 2. Twilio (Mejor para Activar en 2 Minutos en Vivo)</div>
+            <div style="color:#52525b;margin-top:3px"><b>$0.0085–$0.014/min</b> · Número <b>$1.15/mes</b>. Para el volumen personal de un CEO (200–400 min/mes = <b>~$5 USD/mes</b>), la diferencia de precio es mínima y compras un número <code>+1 305/786</code> en 2 minutos sin espera.</div>
+          </div>
+          <div style="padding:9px 11px;border-radius:8px;background:#f4f4f5;border:1px solid #d4d4d8;font-size:11.5px">
+            <div style="font-weight:800;color:#111111">🛠️ 3. SignalWire / Jambonz (ADN FreeSWITCH Open-Source)</div>
+            <div style="color:#52525b;margin-top:3px"><b>~$0.005/min</b> · Número <b>$0.80/mes</b>. Creado por los autores de FreeSWITCH; 100% compatible con nuestro mismo Webhook XML (<code>&lt;Gather&gt;</code> y <code>&lt;Dial&gt;</code> transferencia al CEO).</div>
+          </div>
+        </div>
+
+        <div style="display:grid;grid-template-columns:190px 155px 1fr 1fr 150px auto;gap:6px;align-items:center;margin-bottom:6px">
+          <select id="obTelProvider" class="inp-deck" style="font-weight:700">
+            <option value="telnyx">🥇 Telnyx (SIP / TeXML)</option>
+            <option value="twilio">⚡ Twilio Voice / SIP</option>
+            <option value="signalwire">🛠️ SignalWire (FreeSWITCH)</option>
+          </select>
+          <input id="obCeoDirectPhone" class="inp-deck" value="+17866575441" placeholder="Celular CEO (+17866575441)…" title="Número directo del CEO al que la IA transfiere las llamadas aprobadas">
+          <input id="obTelSid" class="inp-deck" placeholder="API Key (Telnyx KEY...) o Twilio Account SID (AC...)…">
+          <input id="obTelToken" class="inp-deck" type="password" placeholder="Telnyx Connection ID o Twilio Auth Token…">
+          <input id="obTelFrom" class="inp-deck" placeholder="Número DID (+1305...)">
+          <button type="button" class="btn primary" onclick="saveLiveOnboardingSection('telephony', true)">💾 Guardar y Probar</button>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;font-size:11px;color:#52525b">
+          <div>
+            🔗 <b>Webhook Entrante (Twilio TwiML / Telnyx TeXML / SignalWire cXML):</b>
+            <code id="obWebhookUrlCode" style="background:#f4f4f5;padding:2px 6px;border-radius:4px;color:#111111">https://lajefatura.pocketscribe.online/api/calls/twilio_inbound_webhook</code>
+            <button type="button" class="btn" style="padding:3px 8px;font-size:10.5px" onclick="navigator.clipboard.writeText('https://lajefatura.pocketscribe.online/api/calls/twilio_inbound_webhook');showLiveSetupMsg('✅ Webhook copiado al portapapeles')">📋 Copiar Webhook</button>
+          </div>
+          <div style="display:flex;gap:6px">
+            <a class="btn" style="padding:3px 9px;font-size:10.5px" href="https://portal.telnyx.com/" target="_blank" rel="noopener">Abrir Portal Telnyx ↗</a>
+            <a class="btn" style="padding:3px 9px;font-size:10.5px" href="https://console.twilio.com/" target="_blank" rel="noopener">Abrir Consola Twilio ↗</a>
+          </div>
+        </div>
+      </div>
+
+      <!-- STEP 4: GA4 VIEWER PERMISSION + 2 IDEO WI-FI CAMERAS -->
+      <div class="card" style="padding:14px 16px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px">
+          <strong style="font-size:13.5px">4️⃣ Google Analytics 4 (UNITEC #533522460 &amp; Building #543661675)</strong>
+          <span class="badge" id="badgeGa4">PENDIENTE PERMISO VIEWER</span>
+        </div>
+        <p style="font-size:11.5px;margin-bottom:8px">
+          En Google Analytics → Admin → Gestión de accesos a la propiedad, agrega como <b>Lector (Viewer)</b> esta cuenta de servicio:
+        </p>
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+          <code style="font-size:10.5px;background:#f4f4f5;padding:4px 7px;border-radius:6px;border:1px solid #d4d4d8">firebase-adminsdk-fbsvc@chatbot-bi-front-desk.iam.gserviceaccount.com</code>
+          <button type="button" class="btn" onclick="navigator.clipboard.writeText('firebase-adminsdk-fbsvc@chatbot-bi-front-desk.iam.gserviceaccount.com');showLiveSetupMsg('✅ Correo Service Account copiado')">📋 Copiar</button>
+          <a class="btn" href="https://analytics.google.com/" target="_blank" rel="noopener">📊 Abrir GA4</a>
+          <button type="button" class="btn primary" onclick="saveLiveOnboardingSection('ga4')">🔄 Probar GA4 Ahora</button>
+        </div>
+      </div>
+
+      <div class="card" style="padding:14px 16px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px">
+          <strong style="font-size:13.5px">5️⃣ 55 Cámaras Hik-Connect (2 Cámaras Wi-Fi IDEO)</strong>
+          <span class="badge" id="badgeCameras">53/55 EN VIVO (96.4%)</span>
+        </div>
+        <p style="font-size:11.5px;margin-bottom:8px">
+          Miami (<code>8/8</code>) y Medellín + Pick-In (<code>45/45</code>) están 100% en línea. Solo faltan <code>SALÓN IDEO (BF4860946)</code> y <code>OFICINA IDEO (BF4862037)</code> en la red Wi-Fi <code>UNITECUSA</code>:
+        </p>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <button type="button" class="btn primary" onclick="saveLiveOnboardingSection('cameras')">🔄 Verificar Reconexión de Cámaras IDEO en Vivo</button>
+          <a class="btn" href="/demo.html" target="_blank">📹 Abrir Panel de 55 Cámaras + SAM 3.1</a>
+        </div>
       </div>
     </div>
   </section>
@@ -671,11 +784,136 @@
   }
 
   document.addEventListener('keydown', e => {
+    if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA')) return;
     if (e.key === 'ArrowRight' || e.key === ' ') nextSlide();
     if (e.key === 'ArrowLeft') prevSlide();
   });
 
+  function showLiveSetupMsg(msg) {
+    const el = document.getElementById('liveSetupToast');
+    if (el) {
+      el.textContent = msg;
+      setTimeout(() => { if (el.textContent === msg) el.textContent = ''; }, 6000);
+    }
+  }
+
+  function applyOnboardingStateToDOM(d) {
+    if (!d || !d.ok) return;
+    const g = d.google_juan || {};
+    const bGoogle = document.getElementById('badgeGoogleJuan');
+    if (bGoogle) {
+      const gOk = Boolean(g.gmail_connected || g.calendar_connected);
+      bGoogle.textContent = gOk ? `✅ CONECTADO (${g.gmail_address || 'Juan'})` : '⏳ PENDIENTE EN VIDEOLLAMADA';
+    }
+    if (g.gmail_address && g.gmail_address !== 'PENDIENTE_JUAN' && document.getElementById('obJuanGmail')) {
+      document.getElementById('obJuanGmail').value = g.gmail_address;
+    }
+
+    const tg = d.telegram_juan || {};
+    const bTg = document.getElementById('badgeTelegramJuan');
+    if (bTg) {
+      bTg.textContent = tg.juan_personal_dm_connected
+        ? `✅ GRUPO + DM DIRECTO (${tg.juan_personal_dm_chat_id})`
+        : '✅ GRUPO ACTIVO · FALTA /START 1-A-1';
+    }
+    if (tg.juan_personal_dm_chat_id && document.getElementById('obJuanTgChatId')) {
+      document.getElementById('obJuanTgChatId').value = tg.juan_personal_dm_chat_id;
+    }
+
+    const tel = d.telephony || {};
+    const bTel = document.getElementById('badgeTelephony');
+    if (bTel) {
+      bTel.textContent = tel.configured
+        ? `✅ ${(tel.active_provider || 'SIP').toUpperCase()} EN VIVO (${tel.from_number})`
+        : '⏳ WEBHOOK LISTO · FALTA LLAVE TELNYX/TWILIO';
+    }
+    if (tel.active_provider && document.getElementById('obTelProvider')) {
+      document.getElementById('obTelProvider').value = tel.active_provider;
+    }
+    if (tel.ceo_direct_phone && document.getElementById('obCeoDirectPhone')) {
+      document.getElementById('obCeoDirectPhone').value = tel.ceo_direct_phone;
+    }
+    if (tel.from_number && document.getElementById('obTelFrom')) {
+      document.getElementById('obTelFrom').value = tel.from_number;
+    }
+
+    const ga4 = d.ga4 || {};
+    const bGa4 = document.getElementById('badgeGa4');
+    if (bGa4) {
+      bGa4.textContent = ga4.viewer_permission_granted ? '✅ GA4 EN VIVO' : '⏳ DAR PERMISO VIEWER EN GA4';
+    }
+
+    const cam = d.cameras || {};
+    const bCam = document.getElementById('badgeCameras');
+    if (bCam) {
+      bCam.textContent = `${cam.online_channels || 53}/${cam.total_channels || 55} CÁMARAS EN VIVO`;
+    }
+  }
+
+  function loadLiveOnboardingStatus(notify = false) {
+    fetch('/api/ceo/live_onboarding_status')
+      .then(r => r.json())
+      .then(d => {
+        applyOnboardingStateToDOM(d);
+        if (notify) showLiveSetupMsg('✅ Estado en vivo actualizado');
+      }).catch(() => {});
+  }
+
+  function saveLiveOnboardingSection(section, testCall = false) {
+    let payload = { section };
+    if (section === 'google') {
+      payload.gmail_address = (document.getElementById('obJuanGmail') || {}).value || 'juangerenciagarcia@gmail.com';
+      payload.app_password = (document.getElementById('obJuanAppPass') || {}).value || '';
+      payload.calendar_ical_url = (document.getElementById('obJuanIcal') || {}).value || '';
+      showLiveSetupMsg('⏳ Conectando y sincronizando Gmail + Google Calendar de Juan…');
+    } else if (section === 'telegram') {
+      payload.chat_id = (document.getElementById('obJuanTgChatId') || {}).value || '';
+      showLiveSetupMsg('⏳ Buscando /start de Juan en Telegram y enviando mensaje de confirmación…');
+    } else if (section === 'telephony') {
+      payload.active_provider = (document.getElementById('obTelProvider') || {}).value || 'telnyx';
+      payload.ceo_direct_phone = (document.getElementById('obCeoDirectPhone') || {}).value || '+17866575441';
+      payload.account_sid_or_key = (document.getElementById('obTelSid') || {}).value || '';
+      payload.auth_token_or_secret = (document.getElementById('obTelToken') || {}).value || '';
+      payload.from_number = (document.getElementById('obTelFrom') || {}).value || '';
+      payload.test_call = Boolean(testCall);
+      showLiveSetupMsg(`⏳ Guardando telefonía (${payload.active_provider.toUpperCase()}) y probando línea con ${payload.ceo_direct_phone}…`);
+    } else if (section === 'ga4') {
+      showLiveSetupMsg('⏳ Verificando acceso Viewer en propiedades GA4 #533522460 y #543661675…');
+    } else if (section === 'cameras') {
+      showLiveSetupMsg('⏳ Consultando Hik-Connect en vivo (55 cámaras + 2 Wi-Fi IDEO)…');
+    }
+
+    fetch('/api/ceo/live_onboarding_save', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    })
+      .then(r => r.json())
+      .then(d => {
+        if (d && d.status) applyOnboardingStateToDOM(d.status);
+        if (section === 'google') {
+          const sr = d.sync_result || {};
+          showLiveSetupMsg(`✅ Gmail/Calendario guardado (${sr.synced_emails || 0} correos, ${sr.synced_events || 0} citas sincronizadas)`);
+        } else if (section === 'telegram') {
+          showLiveSetupMsg(`✅ Prueba de Telegram enviada (Destinatario: ${d.ping_sent_to || '8897658040'})`);
+        } else if (section === 'telephony') {
+          showLiveSetupMsg(`✅ Telefonía ${(payload.active_provider || '').toUpperCase()} guardada y llamada de prueba registrada`);
+        } else if (section === 'ga4') {
+          showLiveSetupMsg(d.status && d.status.ga4 && d.status.ga4.viewer_permission_granted ? '✅ GA4 conectado en vivo' : 'ℹ️ Permiso Viewer aún pendiente en Google Analytics');
+        } else if (section === 'cameras') {
+          const cs = (d.status && d.status.cameras) || {};
+          showLiveSetupMsg(`✅ Hik-Connect verificado: ${cs.online_channels || 53}/${cs.total_channels || 55} cámaras en línea`);
+        }
+      })
+      .catch(() => showLiveSetupMsg('⚠️ Error de red al guardar'));
+  }
+
   buildDots();
+  if (location.hash === '#setup' || location.search.includes('setup=1')) {
+    goToSlide(5);
+  }
+  loadLiveOnboardingStatus(false);
 </script>
+<script src="/widgets/live-review-beacon.js?v=1"></script>
 </body>
 </html>

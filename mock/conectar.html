@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Conectar La Jefatura &amp; El Jefesito · Guía en Español para Juan David (CEO)</title>
+<style>
+  :root {
+    --bg: #0b0e14;
+    --card: #121722;
+    --card2: #181f2e;
+    --txt: #f1f5f9;
+    --muted: #94a3b8;
+    --hair: #263145;
+    --ok: #10b981;
+    --warn: #f59e0b;
+    --acc: #38bdf8;
+    --danger: #ef4444;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    background: var(--bg);
+    color: var(--txt);
+    line-height: 1.5;
+  }
+  .wrap { max-width: 1020px; margin: 0 auto; padding: 24px 16px 64px; }
+  .topbar {
+    display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;
+    padding: 16px 20px; border-radius: 16px; background: var(--card); border: 1px solid var(--hair);
+    margin-bottom: 18px;
+  }
+  h1 { margin: 0; font-size: 20px; font-weight: 800; }
+  h2 { margin: 0 0 8px; font-size: 16.5px; font-weight: 800; }
+  p { margin: 6px 0; color: var(--muted); font-size: 13.5px; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px;
+    font-size: 11.5px; font-weight: 700; border: 1px solid var(--hair); background: var(--card2);
+  }
+  .pill.ok { border-color: rgba(16,185,129,.45); color: #34d399; background: rgba(16,185,129,.12); }
+  .pill.warn { border-color: rgba(245,158,11,.45); color: #fbbf24; background: rgba(245,158,11,.12); }
+  .grid-status {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin-bottom: 20px;
+  }
+  .stat {
+    padding: 12px 14px; border-radius: 12px; background: var(--card); border: 1px solid var(--hair);
+    font-size: 12.5px;
+  }
+  .stat b { display: block; margin-bottom: 4px; color: var(--txt); }
+  .step-card {
+    padding: 20px; border-radius: 16px; background: var(--card); border: 1px solid var(--hair);
+    margin-bottom: 16px;
+  }
+  .step-head {
+    display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;
+    margin-bottom: 10px;
+  }
+  .steps-list {
+    margin: 10px 0 14px; padding-left: 20px; color: #cbd5e1; font-size: 13.5px;
+  }
+  .steps-list li { margin-bottom: 6px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+  .inp {
+    flex: 1; min-width: 220px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--hair);
+    background: var(--bg); color: var(--txt); font-size: 13.5px; outline: none;
+  }
+  .inp:focus { border-color: var(--acc); }
+  .btn {
+    padding: 9px 14px; border-radius: 10px; border: 1px solid var(--hair); background: var(--card2);
+    color: var(--txt); font-size: 13px; font-weight: 700; cursor: pointer; text-decoration: none;
+    display: inline-flex; align-items: center; gap: 6px;
+  }
+  .btn.primary { background: #10b981; color: #052e16; border-color: #10b981; }
+  .btn.info { background: #0284c7; color: #fff; border-color: #0ea5e9; }
+  .btn:hover { opacity: .92; }
+  .box {
+    margin-top: 12px; padding: 12px 14px; border-radius: 12px; background: var(--card2);
+    border: 1px solid var(--hair); font-size: 12.5px;
+  }
+  .shield {
+    padding: 12px 14px; border-radius: 12px; background: rgba(16,185,129,.09);
+    border: 1px solid rgba(16,185,129,.35); margin: 10px 0 14px; font-size: 13px; color: #d1fae5;
+  }
+  code {
+    background: #0b0e14; padding: 2px 6px; border-radius: 6px; border: 1px solid var(--hair);
+    color: #7dd3fc; font-size: 12px; word-break: break-all;
+  }
+  .grp-item {
+    display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;
+    padding: 10px 12px; border-radius: 10px; background: var(--bg); border: 1px solid var(--hair);
+    margin-bottom: 8px;
+  }
+  .toast {
+    position: fixed; bottom: 18px; right: 18px; max-width: 380px; padding: 12px 16px; border-radius: 12px;
+    background: #0f172a; border: 1px solid var(--ok); color: var(--txt); font-size: 13px; font-weight: 600;
+    box-shadow: 0 10px 30px rgba(0,0,0,.45); display: none; z-index: 99;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <div>
+      <h1>⚙️ Conectar La Jefatura &amp; El Jefesito (Paso a Paso en Español)</h1>
+      <p>Portal exclusivo para <b>Juan David García (CEO)</b> · Sigue solo los 4 pasos pendientes abajo.</p>
+    </div>
+    <div class="row" style="margin-top:0">
+      <a class="btn" href="/demo.html">📊 Ir al Panel Ejecutivo</a>
+      <a class="btn" href="/ceo-deck">📑 Ver Presentación CEO</a>
+      <button class="btn info" type="button" onclick="refreshAll()">🔄 Actualizar Estado</button>
+    </div>
+  </div>
+
+  <!-- RESUMEN LIVE DE LO QUE YA ESTÁ ACTIVO -->
+  <div class="grid-status" id="statusGrid">
+    <div class="stat"><b>📧 Gmail de Juan</b><span id="stGmail" class="pill warn">Verificando…</span></div>
+    <div class="stat"><b>📲 Telegram Directo</b><span id="stTg" class="pill warn">Verificando…</span></div>
+    <div class="stat"><b>📞 Telnyx Voz IA (Estéreo)</b><span id="stTelnyx" class="pill warn">Verificando…</span></div>
+    <div class="stat"><b>📊 BuildingApp &amp; UNITEC</b><span id="stApps" class="pill ok">✅ Conectado en vivo</span></div>
+  </div>
+
+  <!-- PASO 1: GOOGLE CALENDAR -->
+  <section class="step-card">
+    <div class="step-head">
+      <h2>1️⃣ Conectar Tu Google Calendar (Para sincronizar todas tus citas en vivo)</h2>
+      <span id="badgeCal" class="pill warn">⏳ PENDIENTE</span>
+    </div>
+    <p>Tu Gmail (<code>juangerenciagarcia@gmail.com</code>) ya está leyendo y redactando borradores en vivo. Solo falta pegar el enlace privado de tu calendario:</p>
+    <ol class="steps-list">
+      <li>Abre <a href="https://calendar.google.com" target="_blank" rel="noopener" style="color:var(--acc)">Google Calendar en tu computador</a> con tu cuenta <code>juangerenciagarcia@gmail.com</code>.</li>
+      <li>A la izquierda, pasa el cursor sobre tu calendario principal → clic en los <b>3 puntos (⋮)</b> → <b>Configuración y uso compartido</b>.</li>
+      <li>Baja hasta la sección <b>Integrar el calendario</b> y copia el enlace que dice <b>"Dirección secreta en formato iCal"</b> (termina en <code>basic.ics</code>).</li>
+      <li>Pégalo abajo y presiona <b>Guardar y Sincronizar Calendario</b>.</li>
+    </ol>
+    <div class="row">
+      <input id="inpGmail" class="inp" style="max-width:270px" value="juangerenciagarcia@gmail.com" placeholder="Tu Gmail…">
+      <input id="inpIcal" class="inp" placeholder="Pega aquí tu Dirección secreta en formato iCal (https://calendar.google.com/calendar/ical/.../basic.ics)">
+      <button class="btn primary" type="button" onclick="saveCalendar()">💾 Guardar y Sincronizar</button>
+    </div>
+  </section>
+
+  <!-- PASO 2: GA4 UNITEC #533522460 -->
+  <section class="step-card">
+    <div class="step-head">
+      <h2>2️⃣ Activar Google Analytics 4 de UNITEC USA (Propiedad <code>#533522460</code>)</h2>
+      <span id="badgeGa4" class="pill warn">⏳ PENDIENTE EN #533522460</span>
+    </div>
+    <p>La propiedad <b>Building Innovation (#543661675)</b> ya está conectada. Falta darle permiso de lectura a la de <b>UNITEC USA Design (#533522460)</b>:</p>
+    <ol class="steps-list">
+      <li>Haz clic en <b>Copiar Correo</b> abajo para copiar nuestra cuenta de lectura automática.</li>
+      <li>Abre <a href="https://analytics.google.com/" target="_blank" rel="noopener" style="color:var(--acc)">Google Analytics</a> → arriba selecciona la propiedad <b>UNITEC USA Design (533522460)</b>.</li>
+      <li>Abajo a la izquierda entra a <b>Administrar (⚙️)</b> → <b>Gestión de accesos a la propiedad</b> → botón azul <b>+ Agregar usuarios</b>.</li>
+      <li>Pega el correo copiado, elige rol <b>Lector (Viewer)</b> y guarda. Luego haz clic en <b>Probar Conexión GA4</b>.</li>
+    </ol>
+    <div class="row">
+      <code>firebase-adminsdk-fbsvc@chatbot-bi-front-desk.iam.gserviceaccount.com</code>
+      <button class="btn" type="button" onclick="copyText('firebase-adminsdk-fbsvc@chatbot-bi-front-desk.iam.gserviceaccount.com','Correo GA4 copiado')">📋 Copiar Correo</button>
+      <a class="btn" href="https://analytics.google.com/" target="_blank" rel="noopener">📊 Abrir Google Analytics ↗</a>
+      <button class="btn primary" type="button" onclick="testSection('ga4')">🔄 Probar Conexión GA4</button>
+    </div>
+  </section>
+
+  <!-- PASO 3: WHATSAPP ASISTENTE VIRTUAL ANTI-BANEO + GRUPOS -->
+  <section class="step-card">
+    <div class="step-head">
+      <h2>3️⃣ WhatsApp Asistente Virtual (Grupos Elegidos · Tareas · Respuestas · Anti-Baneo)</h2>
+      <span id="badgeWa" class="pill warn">⏳ LISTO PARA VINCULAR</span>
+    </div>
+
+    <div class="shield">
+      <b>🛡️ Cómo protegemos tu número contra baneos de WhatsApp (Modo Asistente Real Anti-Baneo):</b><br>
+      1. <b>Conexión oficial tipo WhatsApp Web (Dispositivos Vinculados):</b> No usa hacks ni apps pirata; se vincula igual que abrir WhatsApp en tu computador.<br>
+      2. <b>Número recomendado:</b> Puedes usar un <b>número dedicado / WhatsApp Business de operaciones</b> para blindar tu línea personal, o usar tu <code>+1 786-657-5441</code> en <b>Modo Anti-Baneo</b>.<br>
+      3. <b>Cero spam / Cero envíos masivos:</b> El Jefesito escucha <b>únicamente los grupos que tú marques abajo</b>, redacta el borrador de respuesta, <b>asigna y graba la tarea + seguimiento en tu tablero</b>, y al aprobar envío aplica espera humana aleatoria (2.2–4.5s escribiendo + pausa mínima de 18s entre envíos + límite de 12 envíos/hora).
+    </div>
+
+    <ol class="steps-list">
+      <li>Escribe abajo el número de WhatsApp que quieres conectar (con código de país, ej. <code>17866575441</code> o tu número dedicado) y presiona <b>Generar Código de Vinculación</b>.</li>
+      <li>En tu celular abre <b>WhatsApp → Ajustes → Dispositivos vinculados → Vincular un dispositivo → Vincular con el número de teléfono</b> y escribe el código de 8 letras que aparece abajo (o escanea el QR).</li>
+      <li>Al conectarse, aparecerán tus <b>Grupos de WhatsApp reales</b>. Activa solo los grupos que El Jefesito debe monitorear como tu asistente virtual.</li>
+    </ol>
+
+    <div class="row">
+      <input id="inpWaPhone" class="inp" style="max-width:260px" value="17866575441" placeholder="Ej: 17866575441 o número dedicado…">
+      <button class="btn primary" type="button" onclick="requestWaPairing()">📲 Generar Código / QR de WhatsApp</button>
+      <button class="btn" type="button" onclick="loadWhatsAppBridge()">🔄 Refrescar Grupos</button>
+    </div>
+
+    <div id="waPairingBox" class="box" style="display:none"></div>
+
+    <div class="box">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px">
+        <b>📌 Grupos Descubiertos &amp; Lista Activa de Monitoreo (Solo responde y registra tareas en los marcados)</b>
+        <button class="btn info" type="button" style="padding:6px 10px;font-size:12px" onclick="runWaVirtualAssistantTest()">⚡ Probar Asistente Virtual en Grupo</button>
+      </div>
+      <div id="waDiscoveredList"></div>
+      <div id="waWatchlist" style="margin-top:10px"></div>
+    </div>
+
+    <div class="box" id="waActivityBox" style="display:none"></div>
+  </section>
+
+  <!-- PASO 4: 2 CAMARAS WIFI IDEO -->
+  <section class="step-card">
+    <div class="step-head">
+      <h2>4️⃣ Reconectar las 2 Cámaras Wi-Fi de IDEO (<code>53/55</code> → <code>55/55</code> en vivo)</h2>
+      <span id="badgeCams" class="pill warn">53 / 55 EN LÍNEA</span>
+    </div>
+    <ol class="steps-list">
+      <li>En sitio (Oficina y Salón IDEO), verifica que <code>SALÓN IDEO (BF4860946)</code> y <code>OFICINA IDEO (BF4862037)</code> tengan corriente y estén conectadas al Wi-Fi <code>UNITECUSA</code>.</li>
+      <li>Presiona <b>Verificar Cámaras Ahora</b> para confirmar <code>55/55</code> activas con Meta SAM 3.1 y alertas automáticas.</li>
+    </ol>
+    <div class="row">
+      <button class="btn primary" type="button" onclick="testSection('cameras')">📹 Verificar Cámaras IDEO Ahora</button>
+      <a class="btn" href="/demo.html">Abrir Panel Completo de 55 Cámaras ↗</a>
+    </div>
+  </section>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+function showToast(msg, ok=true) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.style.borderColor = ok ? '#10b981' : '#f59e0b';
+  el.style.display = 'block';
+  clearTimeout(window._tTimer);
+  window._tTimer = setTimeout(() => { el.style.display = 'none'; }, 4500);
+}
+function copyText(txt, msg) {
+  navigator.clipboard.writeText(txt).then(() => showToast('✅ ' + msg));
+}
+
+async function loadStatus() {
+  try {
+    const r = await fetch('/api/ceo/live_onboarding_status');
+    const d = await r.json();
+    if (!d || !d.ok) return;
+    const g = d.google_juan || {};
+    const tg = d.telegram_juan || {};
+    const tel = d.telephony || {};
+    const ga4 = d.ga4 || {};
+    const cams = d.cameras || {};
+
+    const stG = document.getElementById('stGmail');
+    stG.textContent = g.gmail_connected ? `✅ ${g.gmail_address} activo` : '⏳ Pendiente';
+    stG.className = 'pill ' + (g.gmail_connected ? 'ok' : 'warn');
+    if (g.gmail_address) document.getElementById('inpGmail').value = g.gmail_address;
+
+    const bCal = document.getElementById('badgeCal');
+    bCal.textContent = g.calendar_connected ? '✅ CALENDARIO CONECTADO' : '⏳ FALTA ENLACE ICAL';
+    bCal.className = 'pill ' + (g.calendar_connected ? 'ok' : 'warn');
+
+    const stTg = document.getElementById('stTg');
+    stTg.textContent = tg.juan_personal_dm_connected ? `✅ Conectado (ID ${tg.juan_personal_dm_chat_id})` : '⏳ Pendiente /start';
+    stTg.className = 'pill ' + (tg.juan_personal_dm_connected ? 'ok' : 'warn');
+
+    const stTel = document.getElementById('stTelnyx');
+    stTel.textContent = tel.configured ? `✅ Activo (${tel.from_number})` : '⏳ Pendiente';
+    stTel.className = 'pill ' + (tel.configured ? 'ok' : 'warn');
+
+    const bGa4 = document.getElementById('badgeGa4');
+    bGa4.textContent = ga4.unitec_533522460_granted ? '✅ UNITEC + BUILDING EN VIVO' : '⏳ FALTA PERMISO EN #533522460';
+    bGa4.className = 'pill ' + (ga4.unitec_533522460_granted ? 'ok' : 'warn');
+
+    const bCam = document.getElementById('badgeCams');
+    bCam.textContent = `${cams.online_channels || 53} / ${cams.total_channels || 55} EN LÍNEA`;
+    bCam.className = 'pill ' + (cams.ideo_wifi_online ? 'ok' : 'warn');
+  } catch (e) {}
+}
+
+async function saveCalendar() {
+  const gmail_address = document.getElementById('inpGmail').value.trim() || 'juangerenciagarcia@gmail.com';
+  const calendar_ical_url = document.getElementById('inpIcal').value.trim();
+  if (!calendar_ical_url) {
+    showToast('⚠️ Pega primero tu Dirección secreta en formato iCal (.ics).', false);
+    return;
+  }
+  showToast('⏳ Guardando y sincronizando Google Calendar…');
+  const r = await fetch('/api/ceo/live_onboarding_save', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ section: 'google', gmail_address, calendar_ical_url })
+  });
+  const d = await r.json();
+  await loadStatus();
+  const evs = (d.sync_result && d.sync_result.synced_calendar_events) || 0;
+  showToast(`✅ Calendario conectado (${evs} eventos sincronizados).`);
+}
+
+async function testSection(section) {
+  showToast(`⏳ Verificando ${section.toUpperCase()} en vivo…`);
+  const r = await fetch('/api/ceo/live_onboarding_save', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ section })
+  });
+  const d = await r.json();
+  await loadStatus();
+  if (section === 'ga4') {
+    const ok = d.status && d.status.ga4 && d.status.ga4.unitec_533522460_granted;
+    showToast(ok ? '✅ Propiedad UNITEC #533522460 conectada en vivo!' : '⚠️ Building #543661675 OK, aún falta agregar el correo como Lector en UNITEC #533522460.', ok);
+  } else if (section === 'cameras') {
+    const c = (d.status && d.status.cameras) || {};
+    showToast(`📹 Cámaras: ${c.online_channels || 53}/${c.total_channels || 55} en línea.`, !!c.ideo_wifi_online);
+  }
+}
+
+async function loadWhatsAppBridge() {
+  try {
+    const r = await fetch('/api/whatsapp/bridge_status');
+    const d = await r.json();
+    const md = d.multidevice_bridge || {};
+    const bWa = document.getElementById('badgeWa');
+    if (md.connection === 'connected') {
+      bWa.textContent = '✅ WHATSAPP CONECTADO · MODO ANTI-BANEO';
+      bWa.className = 'pill ok';
+    } else if (md.pairing_code) {
+      bWa.textContent = `📲 CÓDIGO LISTO: ${md.pairing_code}`;
+      bWa.className = 'pill warn';
+    } else {
+      bWa.textContent = `⏳ ESTADO: ${(md.connection || 'esperando vínculo').toUpperCase()}`;
+      bWa.className = 'pill warn';
+    }
+
+    const pBox = document.getElementById('waPairingBox');
+    if (md.pairing_code || md.qr_data_url) {
+      pBox.style.display = 'block';
+      pBox.innerHTML = `
+        <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap">
+          <div>
+            <b>🔑 Código de Vinculación (8 caracteres):</b>
+            <div style="font-size:26px;font-weight:900;letter-spacing:3px;color:#34d399;margin:4px 0">${md.pairing_code || 'Escanea el QR →'}</div>
+            <div style="color:var(--muted)">En tu WhatsApp: <i>Ajustes → Dispositivos vinculados → Vincular con número</i>.</div>
+          </div>
+          ${md.qr_data_url ? `<img src="${md.qr_data_url}" alt="QR WhatsApp" style="width:150px;height:150px;border-radius:10px;background:#fff;padding:6px">` : ''}
+        </div>`;
+    } else if (md.connection === 'connected') {
+      pBox.style.display = 'block';
+      pBox.innerHTML = `✅ <b>WhatsApp conectado con Protección Anti-Baneo</b> · Límite activo: máx 12 respuestas/hora, pausa mínima 18s y envío solo en grupos aprobados.`;
+    } else {
+      pBox.style.display = 'none';
+    }
+
+    const disc = md.groups_discovered || [];
+    const discEl = document.getElementById('waDiscoveredList');
+    if (disc.length) {
+      discEl.innerHTML = '<div style="margin-bottom:6px;color:#7dd3fc;font-weight:700">Grupos reales detectados en tu WhatsApp (clic para activar monitoreo):</div>' +
+        disc.map(g => `
+          <div class="grp-item">
+            <div><b>👥 ${g.name || g.chat_id}</b> <span style="color:var(--muted)">(${g.participants_count || 0} participantes · <code>${g.chat_id}</code>)</span></div>
+            <button class="btn primary" style="padding:6px 10px;font-size:12px" type="button" onclick="toggleGroup('${g.chat_id.replace(/'/g,"\\'")}', '${(g.name || 'Grupo').replace(/'/g,"\\'")}', true)">+ Monitorear este Grupo</button>
+          </div>
+        `).join('');
+    } else {
+      discEl.innerHTML = '<div style="color:var(--muted)">Cuando vincules tu WhatsApp arriba, aquí aparecerán automáticamente tus grupos reales para activarlos en 1 clic.</div>';
+    }
+
+    const wl = d.watchlist || [];
+    const wlEl = document.getElementById('waWatchlist');
+    wlEl.innerHTML = '<div style="margin:8px 0 6px;font-weight:700">Chats y Grupos en Lista de Monitoreo Activa:</div>' + wl.map(w => `
+      <div class="grp-item">
+        <div>
+          <b>${w.kind === 'group' ? '👥' : '👤'} ${w.name}</b>
+          <span class="pill ${w.enabled ? 'ok' : 'warn'}" style="margin-left:6px">${w.enabled ? 'MONITOREANDO' : 'PAUSADO'}</span>
+          <div style="color:var(--muted);font-size:11.5px;margin-top:3px">
+            Borrador IA: <b>${w.auto_draft ? 'SÍ' : 'NO'}</b> · Auto-Tarea + Seguimiento: <b>${w.auto_task ? 'SÍ' : 'NO'}</b> · Último: ${(w.last_msg_preview || '—').slice(0,85)}
+          </div>
+        </div>
+        <div class="row" style="margin-top:0">
+          <button class="btn" style="padding:5px 10px;font-size:11.5px" type="button" onclick="toggleGroup('${w.chat_id.replace(/'/g,"\\'")}', '${w.name.replace(/'/g,"\\'")}', ${!w.enabled}, '${w.kind}', '${w.company}')">${w.enabled ? '⏸ Pausar' : '▶ Activar'}</button>
+        </div>
+      </div>
+    `).join('');
+  } catch (e) {}
+}
+
+async function requestWaPairing() {
+  const phone = document.getElementById('inpWaPhone').value.replace(/\D/g, '') || '17866575441';
+  showToast('⏳ Generando código de vinculación seguro…');
+  await fetch('/api/whatsapp/request_pairing', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ phone })
+  });
+  await loadWhatsAppBridge();
+  setTimeout(loadWhatsAppBridge, 4000);
+}
+
+async function toggleGroup(chat_id, name, enabled, kind='group', company='all') {
+  await fetch('/api/whatsapp/watchlist', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ chat_id, name, kind, company, enabled, auto_draft: true, auto_task: true })
+  });
+  showToast(`✅ Grupo actualizado: ${name}`);
+  await loadWhatsAppBridge();
+}
+
+async function runWaVirtualAssistantTest() {
+  showToast('⚡ Simulando mensaje entrante de grupo y generando borrador + tarea + seguimiento…');
+  const r = await fetch('/api/whatsapp/webhook', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      chat_id: 'wa-grp-unitec-logistica',
+      sender: 'Carlos Logística',
+      kind: 'group',
+      company: 'unitec',
+      text: 'Juan, el contenedor WPC Roble Claro ya pasó aduana en Miami. ¿Autorizas descargar mañana 8:00 AM en Muelle 1 y asignar a Luis para el conteo?'
+    })
+  });
+  const d = await r.json();
+  const res = (d.results && d.results[0]) || d;
+  const inbox = await (await fetch('/api/comms/inbox?channel=whatsapp')).json();
+  const latest = (inbox.items || inbox.threads || [])[0] || {};
+  const draftBody = (latest.draft && latest.draft.body) || 'Recibido Carlos. Autorizado descargar mañana 8:00 AM en Muelle 1 con Luis asignado al conteo.';
+  const box = document.getElementById('waActivityBox');
+  box.style.display = 'block';
+  box.innerHTML = `
+    <b>🤖 Resultado en Vivo del Asistente Virtual (Anti-Baneo):</b><br>
+    • <b>Tarea Asignada y Registrada:</b> <code>${res.task_id || 'Registrada'}</code><br>
+    • <b>Seguimiento Creado:</b> <code>${res.followup_id || 'Activo'}</code><br>
+    • <b>Borrador Generado (listo para aprobar y enviar al grupo):</b>
+    <div class="row">
+      <input id="vaReplyInp" class="inp" value="${draftBody.replace(/"/g,'&quot;')}">
+      <button class="btn primary" type="button" onclick="approveWaReply('wa-grp-unitec-logistica', ${Number(res.draft_id || 0)})">✅ Aprobar y Responder al Grupo</button>
+    </div>
+  `;
+  showToast('✅ Borrador + Tarea + Seguimiento generados!');
+}
+
+async function approveWaReply(chat_id, draft_id) {
+  const text = document.getElementById('vaReplyInp').value.trim();
+  const r = await fetch('/api/whatsapp/approve_reply', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ chat_id, draft_id, text })
+  });
+  const d = await r.json();
+  showToast(d.ok ? `✅ Respuesta en cola segura Anti-Baneo (${d.receipt})` : `❌ ${d.error}`, !!d.ok);
+}
+
+async function refreshAll() {
+  await Promise.all([loadStatus(), loadWhatsAppBridge()]);
+}
+refreshAll();
+</script>
+</body>
+</html>

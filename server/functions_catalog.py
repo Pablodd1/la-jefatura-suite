@@ -629,7 +629,31 @@ _MATCH_STOPWORDS = {
     "from", "this", "that", "about", "into", "over", "after", "before", "where",
     "when", "why", "did", "does", "have", "has", "had", "sobre", "entre", "hasta",
     "desde", "doctor", "telefono", "warehouse", "inventory", "maria", "khalil",
+    "tengo", "pendientes", "responder", "contestar", "faltan", "quedan",
 }
+
+_QUESTION_OR_QUERY_RX = re.compile(
+    r"\b(que|cual|cuales|cuanto|cuantos|cuantas|como|donde|cuando|quien|quienes|porque|"
+    r"what|which|how|where|when|who|why|tengo|hay|estan|quedan|faltan|"
+    r"sin\s+responder|por\s+responder|por\s+contestar|me\s+han|han\s+llegado)\b"
+)
+
+_NON_NAV_ACTION_RX = re.compile(
+    r"\b(hola|buenos|buenas|gracias|perfecto|listo|ok|okay|vale|entendido|genial|excelente|"
+    r"necesito|quiero|puedes|podrias|ayudame|dime|cuentame|explicame|"
+    r"llama|llamar|llamale|manda|mandar|mandale|envia|enviar|enviale|"
+    r"escribe|escribir|escribele|responde|responder|contesta|contestar|"
+    r"dile|avisa|avisale|comunica|comunicame|delega|delegar|"
+    r"recuerda|recuerdame|agenda|agendar|programa|programar|anota|anotar|"
+    r"memoriza|memorizar|borra|borrar|elimina|eliminar|quita|quitar|"
+    r"cancela|cancelar|revisa|revisar|busca|buscar|notifica|notificar|escala|escalar)\b"
+)
+
+_EXPLICIT_HELP_CATALOG_RX = re.compile(
+    r"^(?:ver\s+|abrir\s+|mostrar\s+)?(?:catalogo(?:\s+de\s+funciones)?|"
+    r"directorio\s+de\s+funciones|lista\s+de\s+funciones|todas\s+las\s+funciones|"
+    r"mapa\s+del\s+sistema|como\s+funciona\s+todo|ayuda\s+de\s+funciones)\s*$"
+)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -637,37 +661,52 @@ _MATCH_STOPWORDS = {
 # ─────────────────────────────────────────────────────────────────────────────
 def match_function(query: str) -> dict | None:
     """
-    Finds the best matching function/menu/project/link even if Juan uses partial words,
-    close words, typos, or related concepts.
+    Finds the best matching function/menu/project/link ONLY for explicit navigation
+    commands or short 1-3 word function/project keywords.
+    Never hijacks conversational messages, questions, or action delegations.
     Returns {"fn": dict, "score": float, "matched_term": str} or None.
     """
-    nq = _norm(query)
+    raw_q = (query or "").strip()
+    if "?" in raw_q or "¿" in raw_q:
+        return None
+    nq = _norm(raw_q)
     if not nq:
         return None
-    # Never hijack factual 'who/what did X say / what is the phone of X' questions unless they ask about a function/climate/company
-    if re.match(r"^(?:cual es el telefono|que dijo|what did|who is|quien es)\b", nq):
+    if _QUESTION_OR_QUERY_RX.search(nq):
         return None
     q_tokens = [t for t in nq.split() if len(t) >= 3 and t not in _MATCH_STOPWORDS]
     if not q_tokens:
         return None
 
-    # Strip common navigation prefixes to get the core target phrase
+    # Strip explicit navigation prefixes (never 'buscar' or 'dame') to get core target phrase
     core_q = re.sub(
-        r"^(?:por favor\s+|please\s+)?(?:quiero\s+|necesito\s+|puedes\s+|podrias\s+)?"
+        r"^(?:por favor\s+|please\s+)?"
         r"(?:ir a|abrir|abre|open|go to|ver|mostrar|muestrame|muestra|show|show me|"
         r"cambiar a|cambia a|switch to|pon|poner|ejecutar|ejecuta|activar|activa|"
-        r"llevar a|llevame a|buscar|acceder a|entrar a|dame|enseñame|ensenname)\s+"
-        r"(?:la\s+|el\s+|las\s+|los\s+|un\s+|una\s+|pestaña\s+|seccion\s+|menu\s+|proyecto\s+|empresa\s+|enlace\s+|link\s+)?",
+        r"llevar a|llevame a|acceder a|entrar a)\s+"
+        r"(?:la\s+|el\s+|las\s+|los\s+|un\s+|una\s+|pestana\s+|seccion\s+|menu\s+|proyecto\s+|empresa\s+|enlace\s+|link\s+)?",
         "",
         nq,
     ).strip()
 
-    has_nav_verb = core_q != nq or bool(
-        re.search(
-            r"\b(abrir|abre|ir a|ver|mostrar|muestrame|cambia|cambiar|open|show|switch|menu|pestaña|seccion|link|enlace|pantalla)\b",
-            nq,
-        )
+    has_explicit_nav = (
+        (core_q != nq)
+        or bool(_EXPLICIT_HELP_CATALOG_RX.match(nq))
+        or bool(re.search(r"\b(pestana|seccion|menu|catalogo|link|enlace)\b", nq))
     )
+
+    if not has_explicit_nav:
+        if _NON_NAV_ACTION_RX.search(nq):
+            return None
+        if len(nq.split()) > 3:
+            return None
+    else:
+        if re.search(
+            r"\b(llama|llamale|manda|mandale|envia|enviale|escribe|escribele|"
+            r"responde|contesta|dile|avisa|avisale)\b",
+            core_q,
+        ):
+            return None
 
     best_fn = None
     best_score = 0.0
@@ -689,10 +728,9 @@ def match_function(query: str) -> dict | None:
                 score = 1.0
             # 2. Candidate phrase is a whole word/phrase inside query
             elif re.search(r"\b" + re.escape(nc) + r"\b", core_q) or re.search(r"\b" + re.escape(nc) + r"\b", nq):
-                # Prefer longer candidate matches
                 score = 0.88 + min(len(nc) / 100.0, 0.10)
-            # 3. Prefix / stem match (e.g., user says "cam" or "camar" -> matches "camaras", or "uni" -> "unitec")
-            else:
+            # 3. Prefix / stem match (only for short 1-2 token queries or explicit nav)
+            elif len(q_tokens) <= 2 or has_explicit_nav:
                 c_tokens = [ct for ct in nc.split() if len(ct) >= 3 and ct not in _MATCH_STOPWORDS]
                 for qt in q_tokens:
                     if len(qt) >= 3:
@@ -710,7 +748,7 @@ def match_function(query: str) -> dict | None:
                 if full_sim >= 0.74:
                     score = max(score, full_sim * 0.94)
 
-            if has_nav_verb and score > 0:
+            if has_explicit_nav and score > 0:
                 score = min(1.0, score + 0.06)
 
             if score > best_score:
@@ -718,7 +756,7 @@ def match_function(query: str) -> dict | None:
                 best_fn = fn
                 best_term = cand
 
-    threshold = 0.72 if has_nav_verb else 0.82
+    threshold = 0.72 if has_explicit_nav else 0.82
     if best_fn and best_score >= threshold:
         return {"fn": best_fn, "score": round(best_score, 3), "matched_term": best_term}
     return None

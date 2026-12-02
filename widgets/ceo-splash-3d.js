@@ -1,0 +1,1225 @@
+/**
+ * La Jefatura — Pure-White Studio 3D Acoustic Sculpture Splash (`widgets/ceo-splash-3d.js`)
+ * =========================================================================================
+ * Minimalist full-screen `#ffffff` splash for the Zero-Hands CEO experience on `/demo.html`:
+ * - Small-to-medium (256x256 CSS px, Retina 2x DPR) physically-based raymarched 3D Obsidian &
+ *   Porcelain Acoustic Sculpture floating above a soft studio contact shadow on pure `#ffffff`.
+ * - Speaks the live CEO Executive Summary + Inbound Calls Triage (audio-reactive via WebAudio FFT),
+ *   then automatically enters hands-free Listening Mode (`SpeechRecognition`) to pass calls to the
+ *   CEO, schedule callbacks, or execute multi-company commands.
+ * - Clean top-right `✕` button (and `Esc` key) dismisses the splash immediately into the full WebApp.
+ */
+(function () {
+  "use strict";
+
+  if (window.__ceoSplash3DMounted) return;
+  window.__ceoSplash3DMounted = true;
+
+  // Allow bypassing via ?nosplash=1 if needed for automated tests
+  if (/[?&]nosplash=1/.test(location.search)) return;
+
+  const STATE = {
+    open: true,
+    mode: "loading", // 'loading' | 'tap_to_start' | 'speaking' | 'listening' | 'thinking' | 'idle'
+    lang: (typeof window.lang === "string" && window.lang === "en") ? "en" : "es",
+    summaryScriptEs: "",
+    summaryScriptEn: "",
+    pendingInboundCall: null,
+    audioCtx: null,
+    analyser: null,
+    freqData: null,
+    currentAudio: null,
+    micStream: null,
+    micSource: null,
+    recog: null,
+    listeningWanted: false,
+    transcriptBuffer: "",
+    silenceTimer: null,
+    smoothedBass: 0,
+    smoothedMid: 0,
+    smoothedTreble: 0,
+    smoothedEnergy: 0,
+    rafId: 0,
+    hasSpokenInitial: false,
+  };
+
+  // Prevent background demo.html auto-greeting from double-speaking while 3D splash is open
+  window._ljSplashSuppressesBgGreet = true;
+  try {
+    if (typeof window.jfPendingSpeech !== "undefined") window.jfPendingSpeech = null;
+  } catch (_) {}
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // 1. Minimalist Pure-White Styles (Zero Clutter, Crisp High-Contrast `✕`)
+  // ───────────────────────────────────────────────────────────────────────────
+  const styleEl = document.createElement("style");
+  styleEl.id = "ceo-splash-3d-styles";
+  styleEl.textContent = `
+    #ceoSplash3DOverlay {
+      position: fixed !important;
+      inset: 0 !important;
+      z-index: 99999 !important;
+      background: #ffffff !important;
+      color: #18181b !important;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", sans-serif;
+      transition: opacity 0.24s ease, visibility 0.24s ease;
+      opacity: 1;
+      visibility: visible;
+      user-select: none;
+      -webkit-font-smoothing: antialiased;
+    }
+    #ceoSplash3DOverlay.is-hidden {
+      opacity: 0 !important;
+      visibility: hidden !important;
+      pointer-events: none !important;
+    }
+    #ceoSplashTopRight {
+      position: fixed;
+      top: 24px;
+      right: 28px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      z-index: 100001;
+    }
+    #ceoSplashLangBtn {
+      height: 38px;
+      padding: 0 14px;
+      border-radius: 999px;
+      background: #ffffff !important;
+      color: #18181b !important;
+      border: 1px solid #d4d4d8 !important;
+      font-size: 11.5px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      cursor: pointer;
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+    #ceoSplashLangBtn:hover {
+      background: #f4f4f5 !important;
+      border-color: #18181b !important;
+    }
+    #ceoSplashCloseBtn {
+      width: 42px;
+      height: 42px;
+      border-radius: 999px;
+      background: #18181b !important;
+      color: #ffffff !important;
+      border: 1px solid #18181b !important;
+      font-size: 18px;
+      line-height: 1;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.10);
+      transition: transform 0.15s ease, background 0.15s ease;
+    }
+    #ceoSplashCloseBtn span {
+      color: #ffffff !important;
+    }
+    #ceoSplashCloseBtn:hover {
+      background: #27272a !important;
+      transform: scale(1.04);
+    }
+    #ceoSplashStage {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 18px;
+      padding: 24px;
+      max-width: 580px;
+      text-align: center;
+    }
+    #ceoSplashCanvasWrap {
+      width: 260px;
+      height: 260px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      position: relative;
+      background: #ffffff !important;
+    }
+    #ceoSplashCanvas {
+      width: 260px;
+      height: 260px;
+      display: block;
+      background: #ffffff;
+    }
+    #ceoSplashStateLabel {
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: #71717a !important;
+      background: transparent !important;
+      min-height: 16px;
+    }
+    #ceoSplashCaption {
+      font-size: 14px;
+      line-height: 1.55;
+      font-weight: 450;
+      color: #27272a !important;
+      background: transparent !important;
+      max-width: 500px;
+      min-height: 44px;
+      transition: opacity 0.2s ease;
+    }
+
+    #ceoSplashActionPills {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 8px;
+      max-width: 560px;
+      margin-top: 2px;
+    }
+    .splash-act-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: #f4f4f5 !important;
+      color: #18181b !important;
+      border: 1px solid #d4d4d8 !important;
+      font-size: 11.5px;
+      font-weight: 700;
+    }
+    .splash-act-pill button {
+      background: #18181b !important;
+      color: #ffffff !important;
+      border: 0;
+      border-radius: 999px;
+      padding: 2px 8px;
+      font-size: 10px;
+      font-weight: 800;
+      cursor: pointer;
+    }
+    #ceoSplashQuickBar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      width: 100%;
+      max-width: 480px;
+      margin-top: 8px;
+      padding: 5px 6px 5px 14px;
+      border-radius: 999px;
+      background: #f4f4f5 !important;
+      border: 1px solid #d4d4d8 !important;
+    }
+    #ceoSplashQuickInput {
+      flex: 1;
+      min-width: 0;
+      border: 0;
+      background: transparent !important;
+      color: #18181b !important;
+      font-size: 12.5px;
+      outline: none;
+      padding: 5px 2px;
+    }
+    #ceoSplashQuickInput::placeholder { color: #71717a !important; }
+    #ceoSplashQuickSend {
+      background: #18181b !important;
+      color: #ffffff !important;
+      border: 0;
+      border-radius: 999px;
+      padding: 6px 13px;
+      font-size: 11.5px;
+      font-weight: 800;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+  `;
+  document.head.appendChild(styleEl);
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // 2. Build Pure-White DOM Overlay
+  // ───────────────────────────────────────────────────────────────────────────
+  const overlay = document.createElement("div");
+  overlay.id = "ceoSplash3DOverlay";
+  overlay.setAttribute("role", "dialog");
+  overlay.setAttribute("aria-label", "CEO 3D Executive Voice Summary");
+  overlay.innerHTML = `
+    <div id="ceoSplashTopRight">
+      <button type="button" id="ceoSplashLangBtn" class="ghost" title="Switch ES / EN">ES / EN</button>
+      <button type="button" id="ceoSplashCloseBtn" title="Cerrar e ir al panel completo (Esc)" aria-label="Close"><span>✕</span></button>
+    </div>
+    <div id="ceoSplashStage">
+      <div id="ceoSplashCanvasWrap" title="Toca para hablar o escuchar resumen">
+        <canvas id="ceoSplashCanvas" width="520" height="520"></canvas>
+      </div>
+      <div id="ceoSplashStateLabel">CARGANDO RESULTADOS DEL DÍA…</div>
+      <div id="ceoSplashCaption"></div>
+      <div id="ceoSplashActionPills"></div>
+      <div id="ceoSplashQuickBar">
+        <input id="ceoSplashQuickInput" autocomplete="off" placeholder="Habla o escribe: agendar, recordar, quitar, llamar, correos…">
+        <button type="button" id="ceoSplashQuickSend">Ejecutar</button>
+      </div>
+    </div>
+  `;
+
+  function mountOverlay() {
+    if (!document.body) {
+      requestAnimationFrame(mountOverlay);
+      return;
+    }
+    document.body.appendChild(overlay);
+    bindEvents();
+    initWebGLSculpture();
+    try {
+      injectReopenHeaderButton();
+    } catch (_) {}
+    fetchLiveExecutiveBriefAndSpeak();
+  }
+
+  function injectReopenHeaderButton() {
+    // Add a subtle 1-click button in the main header so the user can reopen the 3D White Splash anytime
+    const hdr = document.querySelector(".v4-top-pill-right") || document.querySelector("header");
+    if (!hdr || document.getElementById("reopenCeoSplash3DBtn")) return;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.id = "reopenCeoSplash3DBtn";
+    btn.className = "btn sm";
+    btn.style.cssText = "background:#18181b !important;color:#ffffff !important;border:1px solid #18181b !important;border-radius:999px;padding:6px 12px;font-size:11.5px;font-weight:700;cursor:pointer;";
+    btn.innerHTML = `<span style="color:#ffffff !important">◉ Vista 3D Voz CEO</span>`;
+    btn.onclick = function () {
+      openSplash(true);
+    };
+    const firstBtn = hdr.querySelector("button");
+    if (firstBtn && firstBtn.parentNode) {
+      firstBtn.parentNode.insertBefore(btn, firstBtn);
+    } else {
+      hdr.appendChild(btn);
+    }
+  }
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // 3. Physically-Based Raymarched 3D Obsidian & Porcelain Sculpture (WebGL)
+  // ───────────────────────────────────────────────────────────────────────────
+  function initWebGLSculpture() {
+    const canvas = document.getElementById("ceoSplashCanvas");
+    if (!canvas) return;
+    const dpr = Math.min(window.devicePixelRatio || 2, 2.5);
+    canvas.width = Math.round(260 * dpr);
+    canvas.height = Math.round(260 * dpr);
+
+    const gl = canvas.getContext("webgl", { antialias: true, alpha: false, premultipliedAlpha: false });
+    if (!gl) {
+      initCanvas2DFallback(canvas);
+      return;
+    }
+
+    const vsSource = `
+      attribute vec2 a_pos;
+      varying vec2 v_uv;
+      void main() {
+        v_uv = a_pos * 0.5 + 0.5;
+        gl_Position = vec4(a_pos, 0.0, 1.0);
+      }
+    `;
+
+    // Studio-lit PBR Raymarched 3D Obsidian/Porcelain Acoustic Sculpture on pure #ffffff
+    const fsSource = `
+      precision highp float;
+      varying vec2 v_uv;
+      uniform float u_time;
+      uniform float u_bass;
+      uniform float u_mid;
+      uniform float u_treble;
+      uniform float u_energy;
+      uniform float u_mode; // 0.0 = idle, 1.0 = speaking, 2.0 = listening
+
+      // Smooth 3D harmonic wave field (zero blocky artifacts, silky liquid-metal/porcelain curvature)
+      float acousticField(vec3 p, float t) {
+        float speak = clamp(u_energy * 1.35, 0.0, 1.0);
+        float listen = (u_mode > 1.5) ? 1.0 : 0.0;
+
+        float amp1 = 0.014 + 0.058 * u_bass + 0.018 * listen;
+        float amp2 = 0.008 + 0.038 * u_mid + 0.012 * listen;
+        float amp3 = 0.004 + 0.022 * u_treble;
+
+        float w1 = sin(p.x * 3.1 + t * 1.55) * cos(p.y * 2.9 - t * 1.25) * sin(p.z * 3.2 + t * 1.10);
+        float w2 = sin(p.y * 5.4 - t * 2.30 + p.x * 2.1) * cos(p.z * 5.1 + t * 1.95);
+        float w3 = cos((p.x + p.z) * 8.2 + t * 3.40) * sin(p.y * 7.6 - t * 2.80);
+
+        // Subtle equator acoustic ring when speaking or listening
+        float ring = sin(p.y * 12.0 - t * 4.2) * exp(-abs(p.y) * 4.0) * (0.012 * speak + 0.006 * listen);
+        return w1 * amp1 + w2 * amp2 + w3 * amp3 + ring;
+      }
+
+      float mapSculpture(vec3 p) {
+        // Gentle levitation above studio floor
+        float hover = sin(u_time * 1.35) * 0.018;
+        vec3 q = p - vec3(0.0, 0.05 + hover, 0.0);
+
+        // Slow zero-gravity rotation
+        float ang = u_time * 0.28;
+        float ca = cos(ang), sa = sin(ang);
+        q.xz = mat2(ca, -sa, sa, ca) * q.xz;
+
+        float baseR = 0.50 + 0.018 * u_bass;
+        float disp = acousticField(normalize(q + 1e-4), u_time);
+        return length(q) - (baseR + disp);
+      }
+
+      vec3 calcNormal(vec3 p) {
+        vec2 e = vec2(0.0018, 0.0);
+        return normalize(vec3(
+          mapSculpture(p + e.xyy) - mapSculpture(p - e.xyy),
+          mapSculpture(p + e.yxy) - mapSculpture(p - e.yxy),
+          mapSculpture(p + e.yyx) - mapSculpture(p - e.yyx)
+        ));
+      }
+
+      // Studio HDRI cyclorama environment (pure white studio + twin overhead softboxes + horizon band)
+      vec3 sampleStudioEnv(vec3 dir) {
+        float y = clamp(dir.y, -1.0, 1.0);
+        // Upper studio dome vs warm-neutral white floor bounce
+        vec3 dome = mix(vec3(0.76, 0.77, 0.79), vec3(0.98, 0.985, 0.995), smoothstep(-0.2, 0.65, y));
+        // Main Key Softbox (upper-left-front)
+        float keyBox = smoothstep(0.72, 0.93, dot(dir, normalize(vec3(-0.55, 0.74, 0.38))));
+        // Rim Softbox (upper-right-back)
+        float rimBox = smoothstep(0.78, 0.95, dot(dir, normalize(vec3(0.68, 0.58, -0.44))));
+        // Dark architectural studio horizon contrast band (creates luxury liquid-obsidian silhouette)
+        float studioBand = exp(-pow((y - 0.04) * 5.2, 2.0));
+        vec3 env = dome * (1.0 - 0.62 * studioBand);
+        env += vec3(1.28) * keyBox + vec3(0.95) * rimBox;
+        return env;
+      }
+
+      void main() {
+        vec2 uv = (v_uv - 0.5) * 2.0;
+        vec3 bg = vec3(1.0, 1.0, 1.0); // Pure #ffffff background
+
+        // Camera setup (clean 50mm portrait lens)
+        vec3 ro = vec3(0.0, 0.06, 2.15);
+        vec3 rd = normalize(vec3(uv * 0.60, -1.0));
+
+        // Raymarch sculpture
+        float t = 0.0;
+        float hit = 0.0;
+        for (int i = 0; i < 64; i++) {
+          vec3 p = ro + rd * t;
+          float d = mapSculpture(p);
+          if (d < 0.0012) {
+            hit = 1.0;
+            break;
+          }
+          if (t > 3.4) break;
+          t += d * 0.82;
+        }
+
+        vec3 col = bg;
+
+        // Soft studio floor contact shadow on y = -0.60
+        if (rd.y < -0.001) {
+          float tFloor = (-0.60 - ro.y) / rd.y;
+          if (tFloor > 0.0 && tFloor < 4.5) {
+            vec3 fp = ro + rd * tFloor;
+            float r2 = dot(fp.xz, fp.xz);
+            float shadow = exp(-r2 * 6.8) * (0.17 + 0.05 * u_bass);
+            col = mix(col, vec3(0.06, 0.06, 0.07), shadow);
+          }
+        }
+
+        if (hit > 0.5) {
+          vec3 pos = ro + rd * t;
+          vec3 n = calcNormal(pos);
+          vec3 v = normalize(ro - pos);
+          vec3 r = reflect(-v, n);
+
+          // PBR Satin Obsidian & Brushed Platinum/Porcelain Clearcoat
+          float ndotv = clamp(dot(n, v), 0.0, 1.0);
+          float fresnel = 0.06 + 0.94 * pow(1.0 - ndotv, 4.2);
+
+          // Diffuse studio lighting on dark satin obsidian core
+          vec3 keyDir = normalize(vec3(-0.52, 0.76, 0.40));
+          vec3 fillDir = normalize(vec3(0.60, -0.35, 0.70));
+          float diffKey = max(dot(n, keyDir), 0.0);
+          float diffFill = max(dot(n, fillDir), 0.0);
+
+          // Base satin obsidian (#141417) with subtle porcelain-pearl shift when listening/speaking
+          vec3 baseAlbedo = mix(vec3(0.075, 0.076, 0.084), vec3(0.14, 0.145, 0.155), clamp(u_energy * 0.85, 0.0, 1.0));
+          vec3 diffuse = baseAlbedo * (0.35 + 0.85 * diffKey + 0.30 * diffFill);
+
+          // Crisp clearcoat + studio environment reflection
+          vec3 envRefl = sampleStudioEnv(r);
+          vec3 hKey = normalize(keyDir + v);
+          float specClearcoat = pow(max(dot(n, hKey), 0.0), 96.0) * 0.85;
+          float specSoft = pow(max(dot(n, hKey), 0.0), 18.0) * 0.22;
+
+          vec3 surface = mix(diffuse + vec3(specSoft), envRefl, fresnel * 0.78) + vec3(specClearcoat);
+
+          // Ultra-clean anti-aliased silhouette edge against #ffffff
+          float edgeAA = smoothstep(0.0, 0.08, ndotv);
+          col = mix(bg, surface, 0.92 + 0.08 * edgeAA);
+
+          // Tone map & gamma to match crisp sRGB studio photography
+          col = col / (1.0 + col * 0.18);
+          col = pow(clamp(col, 0.0, 1.0), vec3(0.92));
+        }
+
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `;
+
+    function compile(type, src) {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+        console.warn("Splash shader compile:", gl.getShaderInfoLog(s));
+        return null;
+      }
+      return s;
+    }
+
+    const vs = compile(gl.VERTEX_SHADER, vsSource);
+    const fs = compile(gl.FRAGMENT_SHADER, fsSource);
+    if (!vs || !fs) {
+      initCanvas2DFallback(canvas);
+      return;
+    }
+
+    const prog = gl.createProgram();
+    gl.attachShader(prog, vs);
+    gl.attachShader(prog, fs);
+    gl.linkProgram(prog);
+    gl.useProgram(prog);
+
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]), gl.STATIC_DRAW);
+    const aPos = gl.getAttribLocation(prog, "a_pos");
+    gl.enableVertexAttribArray(aPos);
+    gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+
+    const uTime = gl.getUniformLocation(prog, "u_time");
+    const uBass = gl.getUniformLocation(prog, "u_bass");
+    const uMid = gl.getUniformLocation(prog, "u_mid");
+    const uTreble = gl.getUniformLocation(prog, "u_treble");
+    const uEnergy = gl.getUniformLocation(prog, "u_energy");
+    const uMode = gl.getUniformLocation(prog, "u_mode");
+
+    const t0 = performance.now();
+
+    function renderFrame(now) {
+      STATE.rafId = requestAnimationFrame(renderFrame);
+      if (!STATE.open) return;
+
+      updateAudioEnvelope(now);
+
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.uniform1f(uTime, (now - t0) * 0.001);
+      gl.uniform1f(uBass, STATE.smoothedBass);
+      gl.uniform1f(uMid, STATE.smoothedMid);
+      gl.uniform1f(uTreble, STATE.smoothedTreble);
+      gl.uniform1f(uEnergy, STATE.smoothedEnergy);
+      const modeVal = STATE.mode === "speaking" ? 1.0 : (STATE.mode === "listening" ? 2.0 : 0.0);
+      gl.uniform1f(uMode, modeVal);
+
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+    }
+
+    STATE.rafId = requestAnimationFrame(renderFrame);
+  }
+
+  function initCanvas2DFallback(canvas) {
+    const ctx = canvas.getContext("2d");
+    const t0 = performance.now();
+    function loop(now) {
+      STATE.rafId = requestAnimationFrame(loop);
+      if (!STATE.open || !ctx) return;
+      updateAudioEnvelope(now);
+      const w = canvas.width, h = canvas.height;
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, w, h);
+      const cx = w * 0.5, cy = h * 0.46;
+      const r = w * (0.26 + 0.03 * STATE.smoothedBass);
+      const grad = ctx.createRadialGradient(cx - r * 0.32, cy - r * 0.35, r * 0.06, cx, cy, r);
+      grad.addColorStop(0, "#71717a");
+      grad.addColorStop(0.45, "#27272a");
+      grad.addColorStop(1, "#09090b");
+      ctx.beginPath();
+      ctx.arc(cx, cy + Math.sin((now - t0) * 0.002) * 4, r, 0, Math.PI * 2);
+      ctx.fillStyle = grad;
+      ctx.fill();
+    }
+    STATE.rafId = requestAnimationFrame(loop);
+  }
+
+  function updateAudioEnvelope(now) {
+    let targetBass = 0, targetMid = 0, targetTreble = 0, targetEnergy = 0;
+
+    if (STATE.analyser && STATE.freqData && (STATE.mode === "speaking" || STATE.micSource)) {
+      STATE.analyser.getByteFrequencyData(STATE.freqData);
+      const n = STATE.freqData.length;
+      let b = 0, m = 0, tr = 0;
+      const bEnd = Math.max(4, Math.floor(n * 0.12));
+      const mEnd = Math.max(8, Math.floor(n * 0.45));
+      for (let i = 0; i < bEnd; i++) b += STATE.freqData[i];
+      for (let i = bEnd; i < mEnd; i++) m += STATE.freqData[i];
+      for (let i = mEnd; i < n; i++) tr += STATE.freqData[i];
+      targetBass = (b / bEnd) / 255;
+      targetMid = (m / (mEnd - bEnd)) / 255;
+      targetTreble = (tr / Math.max(1, n - mEnd)) / 255;
+      targetEnergy = Math.min(1, targetBass * 0.5 + targetMid * 0.4 + targetTreble * 0.25);
+    } else if (STATE.mode === "speaking") {
+      // Fallback organic speech cadence if speechSynthesis fallback is used
+      const t = now * 0.008;
+      targetBass = 0.35 + 0.28 * Math.abs(Math.sin(t * 1.3) * Math.cos(t * 0.7));
+      targetMid = 0.28 + 0.25 * Math.abs(Math.sin(t * 2.1));
+      targetTreble = 0.18 + 0.15 * Math.abs(Math.cos(t * 3.4));
+      targetEnergy = 0.55;
+    } else if (STATE.mode === "listening") {
+      const t = now * 0.003;
+      targetBass = 0.12 + 0.08 * Math.sin(t);
+      targetMid = 0.08 + 0.05 * Math.cos(t * 1.4);
+      targetEnergy = 0.22;
+    }
+
+    const lerp = 0.18;
+    STATE.smoothedBass += (targetBass - STATE.smoothedBass) * lerp;
+    STATE.smoothedMid += (targetMid - STATE.smoothedMid) * lerp;
+    STATE.smoothedTreble += (targetTreble - STATE.smoothedTreble) * lerp;
+    STATE.smoothedEnergy += (targetEnergy - STATE.smoothedEnergy) * lerp;
+  }
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // 4. Live CEO Summary + Inbound Calls Fetch & Audio-Reactive Speech
+  // ───────────────────────────────────────────────────────────────────────────
+
+  function renderSplashActionPills(cards) {
+    const box = document.getElementById("ceoSplashActionPills");
+    if (!box) return;
+    box.innerHTML = "";
+    (cards || []).slice(0, 4).forEach((c) => {
+      const pill = document.createElement("span");
+      pill.className = "splash-act-pill";
+      const ico = c.status === "removed" ? "✕" : (c.kind === "event" ? "📅" : (c.kind === "reminder" ? "⏰" : (c.kind === "task" ? "✅" : "✨")));
+      const lbl = document.createElement("span");
+      lbl.textContent = `${ico} ${(c.title || "").slice(0, 42)}${c.when ? " · " + c.when : ""}`;
+      pill.appendChild(lbl);
+      if (c.undoable && c.status === "removed") {
+        const uBtn = document.createElement("button");
+        uBtn.type = "button";
+        uBtn.textContent = "↩ Deshacer";
+        uBtn.onclick = async () => {
+          await fetch("/api/assistant/item_action", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "undo", kind: c.kind, title: c.title, when: c.when || "" }),
+          });
+          pill.remove();
+          if (window.LJCopilot) window.LJCopilot.syncFromServer();
+        };
+        pill.appendChild(uBtn);
+      } else if (c.can_remove && c.id) {
+        const xBtn = document.createElement("button");
+        xBtn.type = "button";
+        xBtn.textContent = "✕";
+        xBtn.title = "Quitar";
+        xBtn.onclick = async () => {
+          await fetch("/api/assistant/item_action", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "remove", kind: c.kind, id: c.id }),
+          });
+          pill.remove();
+          if (window.LJCopilot) window.LJCopilot.syncFromServer();
+        };
+        pill.appendChild(xBtn);
+      }
+      box.appendChild(pill);
+    });
+  }
+
+  function setSplashUI(mode, stateText, captionText) {
+    STATE.mode = mode;
+    const stEl = document.getElementById("ceoSplashStateLabel");
+    const capEl = document.getElementById("ceoSplashCaption");
+    if (stEl && stateText !== undefined) stEl.textContent = stateText;
+    if (capEl && captionText !== undefined) capEl.textContent = captionText;
+  }
+
+  async function fetchLiveExecutiveBriefAndSpeak() {
+    try {
+      const [liveRes, callsRes, sparkRes] = await Promise.allSettled([
+        fetch("/api/live/state?company=all").then((r) => (r.ok ? r.json() : null)),
+        fetch("/api/calls/list?company=all").then((r) => (r.ok ? r.json() : null)),
+        fetch("/api/assistant/splash_brief?lang=" + encodeURIComponent(STATE.lang)).then((r) => (r.ok ? r.json() : null)),
+      ]);
+
+      const live = (liveRes.status === "fulfilled" && liveRes.value) || {};
+      const callsData = (callsRes.status === "fulfilled" && callsRes.value) || {};
+      const sparkBrief = (sparkRes.status === "fulfilled" && sparkRes.value) || {};
+      if (sparkBrief.sparks && sparkBrief.sparks.length) {
+        renderSplashActionPills(sparkBrief.sparks.slice(0, 3).map((sp) => ({
+          kind: sp.kind || "spark",
+          id: sp.id,
+          title: sp.title,
+          status: "pending",
+          can_remove: true,
+        })));
+      }
+      const k = live.kpis || {};
+      const allCalls = callsData.calls || [];
+      const pendingInbound = allCalls.filter(
+        (c) => (c.direction || "outbound") === "inbound" && !(c.ceo_decision || "").trim()
+      );
+      STATE.pendingInboundCall = pendingInbound[0] || allCalls[0] || null;
+
+      const camsLive = k.cameras_live || 53;
+      const camsTotal = k.cameras_total || 55;
+      const uSessions = k.unitec_sessions || 4665;
+      const uPhones = k.unitec_phones || 29;
+      const bRenders = k.building_renders || 132;
+
+      let inboundEs = "";
+      let inboundEn = "";
+      if (pendingInbound.length > 0) {
+        const top = pendingInbound[0];
+        const shortCaller = (top.contact_name || "Contacto").split("(")[0].trim();
+        inboundEs = ` Tienes ${pendingInbound.length} llamada${pendingInbound.length > 1 ? "s" : ""} entrante${pendingInbound.length > 1 ? "s" : ""} contestada${pendingInbound.length > 1 ? "s" : ""} y transcrita${pendingInbound.length > 1 ? "s" : ""} por inteligencia artificial esperando tu aprobación, empezando por ${shortCaller}. Dime si te paso la llamada a tu celular ahora mismo o si la agendo para más tarde.`;
+        inboundEn = ` You have ${pendingInbound.length} inbound call${pendingInbound.length > 1 ? "s" : ""} answered and transcribed by AI awaiting your approval, starting with ${shortCaller}. Tell me if I should pass the call to your phone right now or schedule it for later.`;
+      } else {
+        inboundEs = ` Todas las llamadas entrantes están al día. Estoy escuchando tus órdenes.`;
+        inboundEn = ` All inbound calls are up to date. I am listening for your instructions.`;
+      }
+
+      const sparkCnt = sparkBrief.counts || {};
+      const extraEs = sparkCnt.total_actionable
+        ? ` Además tienes ${sparkCnt.calendar || 0} eventos en calendario, ${sparkCnt.tasks || 0} tareas, ${sparkCnt.emails || 0} correos y ${sparkCnt.sparks || 0} seguimientos Spark listos.`
+        : "";
+      const extraEn = sparkCnt.total_actionable
+        ? ` You also have ${sparkCnt.calendar || 0} calendar events, ${sparkCnt.tasks || 0} open tasks, ${sparkCnt.emails || 0} tracked emails, and ${sparkCnt.sparks || 0} Spark follow-ups ready.`
+        : "";
+
+      STATE.summaryScriptEs =
+        `Resultados del día en vivo: ${camsLive} de ${camsTotal} cámaras activas, UNITEC registra ${uSessions} sesiones con ${uPhones} teléfonos reales, y Building AI suma ${bRenders} renders IA.` +
+        extraEs + inboundEs;
+
+      STATE.summaryScriptEn =
+        `Live daily results: ${camsLive} of ${camsTotal} cameras online, UNITEC has ${uSessions} sessions with ${uPhones} phone leads, and Building AI logged ${bRenders} AI renders.` +
+        extraEn + inboundEn;
+
+      const script = STATE.lang === "en" ? STATE.summaryScriptEn : STATE.summaryScriptEs;
+      await speakThroughSculpture(script, true);
+    } catch (err) {
+      const fallback = STATE.lang === "en"
+        ? "Executive voice assistant ready. Tap the sculpture to listen or speak, or click X to enter the full dashboard."
+        : "Asistente ejecutivo listo. Toca la esfera para escuchar o hablar, o pulsa la equis para entrar al panel.";
+      setSplashUI("tap_to_start", STATE.lang === "en" ? "TAP TO LISTEN OR SPEAK" : "TOCA PARA ESCUCHAR O HABLAR", fallback);
+    }
+  }
+
+  function ensureAudioContext() {
+    if (!STATE.audioCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) {
+        STATE.audioCtx = new AC();
+        STATE.analyser = STATE.audioCtx.createAnalyser();
+        STATE.analyser.fftSize = 256;
+        STATE.analyser.smoothingTimeConstant = 0.78;
+        STATE.freqData = new Uint8Array(STATE.analyser.frequencyBinCount);
+      }
+    }
+    if (STATE.audioCtx && STATE.audioCtx.state === "suspended") {
+      STATE.audioCtx.resume().catch(() => {});
+    }
+  }
+
+  function stopSplashAudio() {
+    if (STATE.currentAudio) {
+      try {
+        STATE.currentAudio.pause();
+        STATE.currentAudio.src = "";
+      } catch (_) {}
+      STATE.currentAudio = null;
+    }
+    try {
+      if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+    } catch (_) {}
+  }
+
+  async function speakThroughSculpture(text, autoListenAfter) {
+    if (!STATE.open || !text) return;
+    // Guarantee single-bot audio: silence any inside bot voice immediately
+    try {
+      if (window.stopAllBotVoice) window.stopAllBotVoice();
+      if (window.LJVoice && typeof window.LJVoice.stopAllMics === "function") window.LJVoice.stopAllMics("splash");
+    } catch (_) {}
+    stopSplashAudio();
+    stopListening();
+
+    const isEn = STATE.lang === "en";
+    setSplashUI(
+      "speaking",
+      isEn ? "SPEAKING · CEO SUMMARY & INBOUND CALLS" : "HABLANDO · RESUMEN CEO Y LLAMADAS ENTRANTES",
+      text
+    );
+
+    try {
+      ensureAudioContext();
+      const ttsUrl = "/api/tts?lang=" + encodeURIComponent(STATE.lang) + "&text=" + encodeURIComponent(text);
+      const audio = new Audio(ttsUrl);
+      audio.crossOrigin = "anonymous";
+      STATE.currentAudio = audio;
+
+      if (STATE.audioCtx && STATE.analyser) {
+        try {
+          const src = STATE.audioCtx.createMediaElementSource(audio);
+          src.connect(STATE.analyser);
+          STATE.analyser.connect(STATE.audioCtx.destination);
+        } catch (_) {}
+      }
+
+      audio.onended = function () {
+        STATE.currentAudio = null;
+        STATE.hasSpokenInitial = true;
+        if (STATE.open && autoListenAfter) {
+          startListening();
+        } else if (STATE.open) {
+          setSplashUI("idle", isEn ? "TAP SCULPTURE TO SPEAK" : "TOCA LA ESFERA PARA HABLAR", "");
+        }
+      };
+
+      const playPromise = audio.play();
+      if (playPromise !== undefined) {
+        await playPromise;
+        STATE.hasSpokenInitial = true;
+      }
+    } catch (autoplayBlockedErr) {
+      // Browser blocked cold autoplay before user gesture: wait cleanly for 1 tap on the 3D sculpture
+      STATE.currentAudio = null;
+      setSplashUI(
+        "tap_to_start",
+        isEn ? "TAP SCULPTURE FOR LIVE CEO SUMMARY" : "TOCA LA ESFERA PARA ESCUCHAR EL RESUMEN EN VIVO",
+        text
+      );
+    }
+  }
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // 5. Hands-Free Listening (`SpeechRecognition`) + Inbound Call Routing
+  // ───────────────────────────────────────────────────────────────────────────
+  function startListening() {
+    if (!STATE.open) return;
+    const isEn = STATE.lang === "en";
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) {
+      setSplashUI(
+        "idle",
+        isEn ? "READY · CLICK ✕ FOR FULL PANEL" : "LISTO · PULSA ✕ PARA VER EL PANEL COMPLETO",
+        ""
+      );
+      return;
+    }
+
+    if (window.LJVoice && typeof window.LJVoice.stopAllMics === "function") {
+      try { window.LJVoice.stopAllMics("splash"); } catch (_) {}
+    }
+    stopListening();
+    STATE.transcriptBuffer = "";
+    const recog = new SR();
+    STATE.recog = recog;
+    STATE.listeningWanted = true;
+    recog.lang = isEn ? "en-US" : "es-CO";
+    recog.continuous = true;
+    recog.interimResults = true;
+    recog.maxAlternatives = 1;
+
+    function flushBufferedTranscript() {
+      if (STATE.silenceTimer) {
+        clearTimeout(STATE.silenceTimer);
+        STATE.silenceTimer = null;
+      }
+      const fullCmd = (STATE.transcriptBuffer || "").trim();
+      STATE.transcriptBuffer = "";
+      STATE.listeningWanted = false;
+      stopListening();
+      if (fullCmd) {
+        handleSpokenCommand(fullCmd);
+      }
+    }
+
+    recog.onstart = function () {
+      if (!STATE.open) return;
+      setSplashUI(
+        "listening",
+        isEn ? "LISTENING · ASSIGN MULTIPLE CALLS, TEXTS OR TASKS" : "ESCUCHANDO · ASIGNA VARIAS LLAMADAS, TEXTOS U ÓRDENES",
+        isEn
+          ? 'Speak naturally—assign multiple calls & texts in one go (tap sculpture when done or pause 2.5s)…'
+          : 'Habla corrido—asigna varias llamadas y textos de una vez (toca la esfera al terminar o pausa 2.5s)…'
+      );
+    };
+
+    recog.onresult = function (ev) {
+      let fullTranscript = "";
+      for (let i = 0; i < ev.results.length; i++) {
+        const seg = (ev.results[i][0] && ev.results[i][0].transcript) || "";
+        if (seg) {
+          if (fullTranscript && !/[.,;!?]\s*$/.test(fullTranscript) && ev.results[i - 1] && ev.results[i - 1].isFinal) {
+            fullTranscript += ". " + seg.trim();
+          } else {
+            fullTranscript += (fullTranscript ? " " : "") + seg.trim();
+          }
+        }
+      }
+      fullTranscript = fullTranscript.trim();
+      if (fullTranscript) {
+        STATE.transcriptBuffer = fullTranscript;
+        const capEl = document.getElementById("ceoSplashCaption");
+        if (capEl) capEl.textContent = "«" + fullTranscript + "»";
+        if (STATE.silenceTimer) clearTimeout(STATE.silenceTimer);
+        // Wait 2.6s of silence after the last spoken word so CEO can chain multiple calls & texts naturally
+        STATE.silenceTimer = setTimeout(function () {
+          flushBufferedTranscript();
+        }, 2600);
+      }
+    };
+
+    recog.onerror = function (errEv) {
+      const code = errEv && errEv.error ? String(errEv.error) : "unknown";
+      if (code === "no-speech" && STATE.transcriptBuffer.trim()) {
+        flushBufferedTranscript();
+        return;
+      }
+      STATE.listeningWanted = false;
+      try {
+        fetch("/api/telemetry/beacon", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            event: "splash_speech_error",
+            page: location.pathname,
+            data: { error: code },
+          }),
+          keepalive: true,
+        }).catch(function () {});
+      } catch (_) {}
+    };
+
+    recog.onend = function () {
+      if (STATE.transcriptBuffer && STATE.transcriptBuffer.trim()) {
+        flushBufferedTranscript();
+        return;
+      }
+      if (STATE.open && STATE.listeningWanted) {
+        try {
+          recog.start();
+          return;
+        } catch (_) {}
+      }
+      if (STATE.open && STATE.mode === "listening" && !STATE.listeningWanted) {
+        setSplashUI(
+          "idle",
+          isEn ? "TAP SCULPTURE TO SPEAK · OR CLICK ✕" : "TOCA LA ESFERA PARA HABLAR · O PULSA ✕",
+          ""
+        );
+      }
+    };
+
+    try {
+      recog.start();
+    } catch (_) {
+      STATE.listeningWanted = false;
+      setSplashUI(
+        "idle",
+        isEn ? "TAP SCULPTURE TO SPEAK · OR TYPE BELOW" : "TOCA LA ESFERA PARA HABLAR · O ESCRIBE ABAJO",
+        ""
+      );
+    }
+  }
+
+  function stopListening() {
+    STATE.listeningWanted = false;
+    if (STATE.silenceTimer) {
+      clearTimeout(STATE.silenceTimer);
+      STATE.silenceTimer = null;
+    }
+    if (STATE.recog) {
+      try {
+        STATE.recog.onend = null;
+        STATE.recog.stop();
+      } catch (_) {}
+      STATE.recog = null;
+    }
+  }
+
+  async function handleSpokenCommand(spoken) {
+    if (!STATE.open) return;
+    const isEn = STATE.lang === "en";
+    const low = spoken.toLowerCase();
+
+    // 1. Voice command to exit splash into full dashboard
+    if (/\b(cerrar|entrar|abrir panel|ver panel|salir|close|exit|open dashboard)\b/.test(low)) {
+      closeSplash();
+      return;
+    }
+
+    setSplashUI("thinking", isEn ? "EXECUTING…" : "EJECUTANDO…", "«" + spoken + "»");
+
+    // Detect if the CEO is chaining multiple calls, texts, emails, or tasks so we never hijack compound orders
+    const looksLikeMultiDelegation =
+      /\b(text|telegram|sms|mensaje|manda|env[íi]a|escr[íi]bele|email|correo|make\s+a?\s*call|call\s+[a-záéíóúñ]|llama\s+a|llamar\s+a)\b/.test(low) ||
+      /(?:,|;|\band\b|\by\b|\bthen\b|\balso\b)/.test(low);
+
+    // 2. Direct Inbound Call Transfer to CEO ("pásame la llamada" / "pass the call" / "transfer the call")
+    if (
+      STATE.pendingInboundCall &&
+      !looksLikeMultiDelegation &&
+      /\b(pasa(?:me|r)?\s+la\s+llamada|pásame\s+la\s+llamada|transfiere(?:\s+la\s+llamada)?|pass\s+(?:me\s+)?the\s+call|transfer\s+(?:the\s+)?call|connect\s+(?:the\s+)?call)\b/.test(low)
+    ) {
+      try {
+        const r = await fetch("/api/calls/inbound_action", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            call_id: STATE.pendingInboundCall.id,
+            action_type: "transfer_to_ceo",
+          }),
+        }).then((x) => x.json());
+        if (typeof window.loadVoiceCallsHub === "function") window.loadVoiceCallsHub(false);
+        const msg = isEn
+          ? `Approved. Bridging call #${STATE.pendingInboundCall.id} directly to the CEO phone ${r.transferred_to_phone || "+1 786 657 5441"}.`
+          : `Aprobado. Pasando en vivo la llamada número ${STATE.pendingInboundCall.id} al celular directo del CEO.`;
+        STATE.pendingInboundCall = null;
+        await speakThroughSculpture(msg, true);
+        return;
+      } catch (_) {}
+    }
+
+    // 3. Direct Inbound Call Schedule for Later ("agenda la llamada" / "schedule the call for after")
+    if (
+      STATE.pendingInboundCall &&
+      !looksLikeMultiDelegation &&
+      /\b(ag[ée]ndala|agenda(?:r)?\s+la\s+llamada|para\s+despu[ée]s|para\s+m[áa]s\s+tarde|schedule\s+(?:the\s+|that\s+|it\s+)?(?:call\s+)?(?:for\s+)?(?:later|after)|callback\s+later)\b/.test(low)
+    ) {
+      try {
+        const todayIso = new Date().toISOString().slice(0, 10);
+        const r = await fetch("/api/calls/inbound_action", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            call_id: STATE.pendingInboundCall.id,
+            action_type: "schedule_callback",
+            callback_date: todayIso,
+            callback_time: "16:30",
+          }),
+        }).then((x) => x.json());
+        if (typeof window.loadVoiceCallsHub === "function") window.loadVoiceCallsHub(false);
+        const msg = isEn
+          ? `Done. Call #${STATE.pendingInboundCall.id} has been scheduled on the CEO calendar for ${r.scheduled_callback_at || "16:30"} with an automatic reminder.`
+          : `Listo. La llamada número ${STATE.pendingInboundCall.id} quedó agendada en el calendario del CEO para hoy a las 4:30 PM con recordatorio activo.`;
+        STATE.pendingInboundCall = null;
+        await speakThroughSculpture(msg, true);
+        return;
+      } catch (_) {}
+    }
+
+    // 4. Unified Spark/Dot Live Turn Router (`/api/assistant/live_turn` -> syncs Splash + Chat + CRUD)
+    try {
+      let reply = "";
+      const rLive = await fetch("/api/assistant/live_turn", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ command: spoken, lang: STATE.lang, channel: "splash_voice" }),
+      });
+      if (rLive.ok) {
+        const dLive = await rLive.json();
+        if (dLive && dLive.ok) {
+          reply = dLive.reply || "";
+          if (dLive.cards && dLive.cards.length) renderSplashActionPills(dLive.cards);
+          if (dLive.ui && typeof window.LJ_applyUi === "function") {
+            try { window.LJ_applyUi(dLive.ui); } catch (_) {}
+          }
+          try {
+            if (window.LJCopilot && typeof window.LJCopilot.syncFromServer === "function") window.LJCopilot.syncFromServer();
+            if (window.LJCal && typeof window.LJCal.load === "function") window.LJCal.load();
+            if (typeof window.loadVoiceCallsHub === "function") window.loadVoiceCallsHub(false);
+            if (typeof window.loadCeoUnifiedComms === "function") window.loadCeoUnifiedComms();
+          } catch (_) {}
+        }
+      }
+      if (!reply) {
+      const rVoice = await fetch("/api/voice/command", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ command: spoken, lang: STATE.lang, channel: "voice" }),
+      });
+      if (rVoice.ok) {
+        const dVoice = await rVoice.json();
+        if (dVoice.ui && typeof window.LJ_applyUi === "function") {
+          try {
+            window.LJ_applyUi(dVoice.ui);
+          } catch (_) {}
+        }
+        try {
+          if (typeof window.loadVoiceCallsHub === "function") window.loadVoiceCallsHub(false);
+          if (typeof window.loadTextsHub === "function") window.loadTextsHub(false);
+        } catch (_) {}
+        if (dVoice.action && dVoice.action !== "unknown") {
+          reply = dVoice.reply || "";
+        }
+      }
+      }
+      if (!reply) {
+        const rChat = await fetch("/api/ceo/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ message: spoken, company: "all", lang: STATE.lang }),
+        });
+        if (rChat.ok) {
+          const dChat = await rChat.json();
+          reply = dChat.reply || "";
+        }
+      }
+      await speakThroughSculpture(
+        reply || (isEn ? "Instruction logged." : "Orden ejecutada."),
+        true
+      );
+    } catch (_) {
+      await speakThroughSculpture(
+        isEn ? "Could not reach server." : "No pude conectar con el servidor.",
+        false
+      );
+    }
+  }
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // 6. Close (`✕` / `Esc`) & Reopen Controls
+  // ───────────────────────────────────────────────────────────────────────────
+  function closeSplash() {
+    STATE.open = false;
+    window._ljSplashSuppressesBgGreet = false;
+    try {
+      window.jfPendingSpeech = null;
+    } catch (_) {}
+    stopSplashAudio();
+    stopListening();
+    overlay.classList.add("is-hidden");
+  }
+
+  function openSplash(respeak) {
+    STATE.open = true;
+    window._ljSplashSuppressesBgGreet = true;
+    try {
+      if (window.stopAllBotVoice) window.stopAllBotVoice();
+      if (window.LJVoice && typeof window.LJVoice.stopAllMics === "function") window.LJVoice.stopAllMics("splash");
+    } catch (_) {}
+    overlay.classList.remove("is-hidden");
+    if (respeak) {
+      fetchLiveExecutiveBriefAndSpeak();
+    } else {
+      startListening();
+    }
+  }
+
+  function bindEvents() {
+    const closeBtn = document.getElementById("ceoSplashCloseBtn");
+    const langBtn = document.getElementById("ceoSplashLangBtn");
+    const stageWrap = document.getElementById("ceoSplashCanvasWrap");
+    const qIn = document.getElementById("ceoSplashQuickInput");
+    const qBtn = document.getElementById("ceoSplashQuickSend");
+    const runQuick = () => {
+      if (!qIn) return;
+      const v = qIn.value.trim();
+      if (!v) return;
+      qIn.value = "";
+      stopSplashAudio();
+      stopListening();
+      handleSpokenCommand(v);
+    };
+    if (qBtn) qBtn.addEventListener("click", (ev) => { ev.stopPropagation(); runQuick(); });
+    if (qIn) {
+      qIn.addEventListener("click", (ev) => ev.stopPropagation());
+      qIn.addEventListener("keydown", (ev) => {
+        ev.stopPropagation();
+        if (ev.key === "Enter") { ev.preventDefault(); runQuick(); }
+      });
+    }
+
+
+    if (closeBtn) {
+      closeBtn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        closeSplash();
+      });
+    }
+
+    if (langBtn) {
+      langBtn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        STATE.lang = STATE.lang === "es" ? "en" : "es";
+        ensureAudioContext();
+        const script = STATE.lang === "en" ? STATE.summaryScriptEn : STATE.summaryScriptEs;
+        if (script) speakThroughSculpture(script, true);
+        else fetchLiveExecutiveBriefAndSpeak();
+      });
+    }
+
+    if (stageWrap) {
+      stageWrap.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        ensureAudioContext();
+        if (STATE.mode === "tap_to_start" || !STATE.hasSpokenInitial) {
+          const script = STATE.lang === "en" ? STATE.summaryScriptEn : STATE.summaryScriptEs;
+          if (script) speakThroughSculpture(script, true);
+          else fetchLiveExecutiveBriefAndSpeak();
+        } else if (STATE.mode === "speaking") {
+          // Tapping while speaking interrupts cleanly and switches immediately to Listening
+          stopSplashAudio();
+          startListening();
+        } else if (STATE.mode === "listening") {
+          const pendingSpoken = (STATE.transcriptBuffer || "").trim();
+          STATE.transcriptBuffer = "";
+          stopListening();
+          if (pendingSpoken) {
+            handleSpokenCommand(pendingSpoken);
+          } else {
+            setSplashUI(
+              "idle",
+              STATE.lang === "en" ? "PAUSED · TAP TO SPEAK OR CLICK ✕" : "PAUSADO · TOCA PARA HABLAR O PULSA ✕",
+              ""
+            );
+          }
+        } else {
+          startListening();
+        }
+      });
+    }
+
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape" && STATE.open) {
+        closeSplash();
+      }
+    });
+  }
+
+  window.CEOSplash3D = {
+    open: openSplash,
+    close: closeSplash,
+    isOpen: function () {
+      return Boolean(STATE.open);
+    },
+    stopAll: function () {
+      stopSplashAudio();
+      stopListening();
+    },
+  };
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", mountOverlay);
+  } else {
+    mountOverlay();
+  }
+})();

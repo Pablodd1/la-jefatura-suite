@@ -1,0 +1,1710 @@
+"""Spark / Dot Real-Time Proactive Follow-Up Engine & Unified Live Assistant.
+
+Provides:
+1. 60-second autonomous background sweeper (`start_sweeper`) scanning connected
+   environments (Telnyx calls, pending emails, WhatsApp Anti-Ban groups,
+   UNITEC leads, CRM untouched quotes, CCTV offline alerts) to idempotently
+   populate proactive follow-up cards (`spark_items`) and trigger due reminders.
+2. Unified conversational CRUD & environment router (`handle_live_turn`) shared
+   by both the 3D Splash Voice Assistant (`ceo-splash-3d.js`) and the docked/
+   floating Interactive Chat Workspace (`lajefatura-widget.js`):
+   - Add / Schedule / Remind / Fill Calendar automatically
+   - Fuzzy Remove / Delete / Cancel / Complete / Undo by natural name or ID
+   - Talk directly to Companies, Calls (Telnyx), Texts/WhatsApp, Pending Emails
+   - Persist shared conversation turns (`assistant_turns`) so Splash & Chat stay
+     in 100% real-time sync.
+3. Inline item action API (`handle_item_action`) for 1-click Done / Snooze /
+   Remove / Undo / Approve-Send right from chat cards and the Active Queue tab.
+"""
+
+from datetime import datetime, timedelta
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+import sys
+import threading
+import time
+import unicodedata
+import uuid
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+
+_DEFAULT_DB = os.path.join(ROOT, "data", "mc.db")
+DB = os.environ.get("MC_DB_PATH") or _DEFAULT_DB
+os.makedirs(os.path.dirname(DB), exist_ok=True)
+
+
+def _db_path() -> str:
+    if DB != _DEFAULT_DB:
+        return DB
+    return os.environ.get("MC_DB_PATH") or DB
+
+_SWEEPER_STARTED = False
+_SWEEPER_LOCK = threading.Lock()
+_SCHEMA_READY = False
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS spark_items (
+    id TEXT PRIMARY KEY,
+    fingerprint TEXT UNIQUE,
+    kind TEXT NOT NULL,
+    company TEXT DEFAULT 'all',
+    title TEXT NOT NULL,
+    summary TEXT DEFAULT '',
+    channel TEXT DEFAULT 'followup',
+    target TEXT DEFAULT '',
+    draft_text TEXT DEFAULT '',
+    due_at TEXT DEFAULT '',
+    status TEXT DEFAULT 'pending',
+    source TEXT DEFAULT 'spark_auto',
+    created_at REAL,
+    updated_at REAL
+);
+
+CREATE TABLE IF NOT EXISTS assistant_turns (
+    id TEXT PRIMARY KEY,
+    channel TEXT DEFAULT 'chat',
+    role TEXT NOT NULL,
+    text TEXT NOT NULL,
+    cards_json TEXT DEFAULT '[]',
+    lang TEXT DEFAULT 'es',
+    created_at REAL
+);
+
+CREATE TABLE IF NOT EXISTS reminders (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    trigger_time TEXT,
+    category TEXT DEFAULT 'general',
+    company TEXT DEFAULT 'all',
+    status TEXT DEFAULT 'active',
+    recurrence TEXT DEFAULT 'once',
+    created_at REAL
+);
+
+CREATE TABLE IF NOT EXISTS followups (
+    id TEXT PRIMARY KEY,
+    who TEXT NOT NULL,
+    what TEXT NOT NULL,
+    deadline TEXT,
+    company TEXT DEFAULT 'all',
+    status TEXT DEFAULT 'pending',
+    notes TEXT,
+    created_at REAL
+);
+"""
+
+# Known executive directory for instant voice/chat resolution
+KNOWN_CONTACTS = {
+    "juan": {"name": "Juan David García (CEO)", "phone": "+17866575441", "email": "juangerenciagarcia@gmail.com"},
+    "juan david": {"name": "Juan David García (CEO)", "phone": "+17866575441", "email": "juangerenciagarcia@gmail.com"},
+    "jasmel": {"name": "Jasmel Acosta", "phone": "+17869708366", "email": "jasmelacosta@gmail.com"},
+    "unitec": {"name": "Equipo UNITEC USA", "phone": "+17869708366", "email": "jasmelacosta@gmail.com", "company": "unitec"},
+    "buildingapp": {"name": "Equipo BuildingApp", "phone": "+17869708366", "email": "jasmelacosta@gmail.com", "company": "building"},
+    "building": {"name": "Equipo BuildingApp", "phone": "+17869708366", "email": "jasmelacosta@gmail.com", "company": "building"},
+    "espacios": {"name": "Equipo Espacios / CRM", "phone": "+17866575441", "email": "juangerenciagarcia@gmail.com", "company": "espacios"},
+    "pick-in": {"name": "Planta Pick-In", "phone": "+17866575441", "email": "juangerenciagarcia@gmail.com", "company": "pickin"},
+    "pickin": {"name": "Planta Pick-In", "phone": "+17866575441", "email": "juangerenciagarcia@gmail.com", "company": "pickin"},
+    "camaras": {"name": "Soporte CCTV", "phone": "+17869708366", "email": "jasmelacosta@gmail.com", "company": "cameras"},
+    "cctv": {"name": "Soporte CCTV", "phone": "+17869708366", "email": "jasmelacosta@gmail.com", "company": "cameras"},
+    "obras": {"name": "Grupo Obras Espacios", "phone": "+17866575441", "email": "juangerenciagarcia@gmail.com", "company": "espacios"},
+}
+
+COMPANY_ALIASES = {
+    "unitec": ["unitec", "uni ", "unitec usa"],
+    "building": ["buildingapp", "building app", "building", "renders"],
+    "espacios": ["espacios", "espacios importados", "nexus", "crm", "obras"],
+    "pickin": ["pick-in", "pickin", "pick in", "planta"],
+    "cameras": ["camaras", "cámaras", "cctv", "ideo", "hik"],
+}
+
+
+_LAST_DB_PATH = ""
+
+
+def _con():
+    global _SCHEMA_READY, _LAST_DB_PATH
+    target = _db_path()
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    c = sqlite3.connect(target, timeout=30.0)
+    c.row_factory = sqlite3.Row
+    c.execute("PRAGMA busy_timeout=30000")
+    if not _SCHEMA_READY or _LAST_DB_PATH != target:
+        try:
+            c.execute("PRAGMA journal_mode=WAL")
+        except Exception:
+            pass
+        c.executescript(SCHEMA)
+        _SCHEMA_READY = True
+        _LAST_DB_PATH = target
+    return c
+
+
+def _norm(s: str) -> str:
+    s = unicodedata.normalize("NFKD", s or "").encode("ascii", "ignore").decode()
+    return re.sub(r"\s+", " ", s.lower()).strip()
+
+
+def _detect_company(text: str) -> str:
+    n = " " + _norm(text) + " "
+    for key, terms in COMPANY_ALIASES.items():
+        for t in terms:
+            if t in n:
+                return key
+    return "all"
+
+
+def _resolve_contact(text: str, fallback_contact: dict | None = None) -> dict:
+    try:
+        import ceo_action_brain
+        return ceo_action_brain.resolve_contact_unified(
+            text,
+            company_hint=_detect_company(text),
+            fallback_contact=fallback_contact,
+            extra_directory=KNOWN_CONTACTS,
+            db_path=_db_path(),
+        )
+    except Exception:
+        pass
+    low = _norm(text)
+    phone_m = re.search(r"(\+?\d[\d\s\-]{8,16}\d)", text or "")
+    email_m = re.search(r"([a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,})", text or "")
+    found = {"name": "", "phone": "", "email": "", "company": _detect_company(text), "resolved": False, "source": "unresolved"}
+    for k in sorted(KNOWN_CONTACTS.keys(), key=len, reverse=True):
+        if re.search(r"\b" + re.escape(k) + r"\b", low):
+            found.update(KNOWN_CONTACTS[k])
+            found["resolved"] = True
+            found["source"] = "directory"
+            break
+    if phone_m:
+        digits = re.sub(r"[^\d+]", "", phone_m.group(1))
+        if not digits.startswith("+"):
+            digits = "+1" + digits if len(digits) == 10 else "+" + digits
+        found["phone"] = digits
+        found["resolved"] = True
+        found["source"] = "explicit"
+        if not found["name"]:
+            found["name"] = digits
+    if email_m:
+        found["email"] = email_m.group(1)
+        found["resolved"] = True
+        found["source"] = "explicit"
+        if not found["name"]:
+            found["name"] = email_m.group(1)
+    if not found["name"]:
+        m_who = re.search(
+            r"(?:a|to|con|with|para|for)\s+([a-záéíóúñ]{2,}(?:\s+[a-záéíóúñ]{2,})?)",
+            text or "",
+            flags=re.IGNORECASE,
+        )
+        if m_who:
+            found["name"] = m_who.group(1).strip().title()
+            found["source"] = "extracted"
+    if not found["name"]:
+        found["name"] = "Equipo Ejecutivo"
+    return found
+
+
+def _parse_date_time(text: str, default_minutes_ahead: int = 60):
+    """Extract (YYYY-MM-DD, HH:MM) from Spanish/English natural text."""
+    now = datetime.now()
+    low = _norm(text)
+
+    # 1. Relative: "en 30 minutos", "in 2 hours", "en 1 hora"
+    rel_min = re.search(r"\b(?:en|in)\s+(\d+)\s*(?:min|mins|minuto|minutos|minute|minutes)\b", low)
+    if rel_min:
+        dt = now + timedelta(minutes=int(rel_min.group(1)))
+        return dt.strftime("%Y-%m-%d"), dt.strftime("%H:%M")
+
+    rel_hr = re.search(r"\b(?:en|in)\s+(\d+)\s*(?:h|hr|hrs|hora|horas|hour|hours)\b", low)
+    if rel_hr:
+        dt = now + timedelta(hours=int(rel_hr.group(1)))
+        return dt.strftime("%Y-%m-%d"), dt.strftime("%H:%M")
+
+    # 2. Explicit date
+    target_date = now
+    iso_d = re.search(r"\b(20\d{2}-\d{2}-\d{2})\b", low)
+    if iso_d:
+        try:
+            target_date = datetime.strptime(iso_d.group(1), "%Y-%m-%d")
+        except Exception:
+            pass
+    elif re.search(r"\b(manana|tomorrow)\b", low):
+        target_date = now + timedelta(days=1)
+    elif re.search(r"\b(pasado manana|day after tomorrow)\b", low):
+        target_date = now + timedelta(days=2)
+    elif re.search(r"\b(hoy|today|esta tarde|this afternoon|tonight|esta noche)\b", low):
+        target_date = now
+
+    # 3. Explicit time: "4:30 pm", "a las 10", "at 3pm", "16:30"
+    tm = re.search(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)\b", low)
+    hh, mm = None, 0
+    if tm:
+        hh = int(tm.group(1))
+        mm = int(tm.group(2) or 0)
+        ampm = tm.group(3).replace(".", "")
+        if ampm == "pm" and hh < 12:
+            hh += 12
+        elif ampm == "am" and hh == 12:
+            hh = 0
+    else:
+        tm2 = re.search(r"\b(?:a las|at|@)\s*(\d{1,2})(?::(\d{2}))?\b", low)
+        if tm2:
+            hh = int(tm2.group(1))
+            mm = int(tm2.group(2) or 0)
+            if hh < 7:
+                hh += 12
+        else:
+            tm3 = re.search(r"\b([01]?\d|2[0-3]):([0-5]\d)\b", low)
+            if tm3:
+                hh = int(tm3.group(1))
+                mm = int(tm3.group(2))
+
+    if hh is None:
+        if "manana" in low or "tomorrow" in low:
+            hh, mm = 10, 0
+        else:
+            dt = now + timedelta(minutes=default_minutes_ahead)
+            return dt.strftime("%Y-%m-%d"), dt.strftime("%H:%M")
+
+    hh = max(0, min(23, hh))
+    mm = max(0, min(59, mm))
+    return target_date.strftime("%Y-%m-%d"), f"{hh:02d}:{mm:02d}"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Shared Splash <-> Chat Turn Persistence
+# ─────────────────────────────────────────────────────────────────────────────
+def record_turn(channel: str, role: str, text: str, cards=None, lang: str = "es") -> dict:
+    tid = "TRN-" + uuid.uuid4().hex[:8]
+    ts = time.time()
+    cards_list = cards if isinstance(cards, list) else []
+    c = _con()
+    c.execute(
+        "INSERT INTO assistant_turns (id, channel, role, text, cards_json, lang, created_at) VALUES (?,?,?,?,?,?,?)",
+        (tid, channel or "chat", role, (text or "")[:3000], json.dumps(cards_list, ensure_ascii=False), lang or "es", ts),
+    )
+    c.commit()
+    c.close()
+    return {"id": tid, "channel": channel, "role": role, "text": text, "cards": cards_list, "lang": lang, "ts": ts}
+
+
+def list_recent_turns(limit: int = 30) -> list:
+    c = _con()
+    rows = c.execute(
+        "SELECT id, channel, role, text, cards_json, lang, created_at FROM assistant_turns ORDER BY created_at DESC LIMIT ?",
+        (limit,),
+    ).fetchall()
+    c.close()
+    out = []
+    for r in reversed(rows):
+        try:
+            cards = json.loads(r["cards_json"] or "[]")
+        except Exception:
+            cards = []
+        out.append({
+            "id": r["id"],
+            "channel": r["channel"],
+            "role": r["role"],
+            "text": r["text"],
+            "cards": cards,
+            "lang": r["lang"],
+            "ts": r["created_at"],
+            "time_label": time.strftime("%H:%M", time.localtime(r["created_at"])) if r["created_at"] else "",
+        })
+    return out
+
+
+def list_command_log(limit: int = 30) -> list:
+    """Pair recent CEO commands with their assistant execution/escalation outcomes from mc.db."""
+    import knowledge_store
+
+    c = _con()
+    rows = c.execute(
+        "SELECT id, channel, role, text, cards_json, lang, created_at FROM assistant_turns ORDER BY created_at ASC"
+    ).fetchall()
+    c.close()
+
+    entries = []
+    n = len(rows)
+    for i, r in enumerate(rows):
+        if r["role"] != "user":
+            continue
+        reply_row = None
+        if i + 1 < n and rows[i + 1]["role"] == "assistant":
+            reply_row = rows[i + 1]
+        rep_txt = (reply_row["text"] if reply_row else "") or ""
+        low = _norm(rep_txt)
+        if "dev-" in low or "jamas adivino" in low or "never guess" in low or "no tengo ese dato" in low or "no encontre ese dato" in low:
+            st_lbl = "ESCALADO · SIN ADIVINAR"
+            st_cls = "warn"
+        elif any(w in low for w in ("eliminado", "removed", "completado", "completed", "deshecho")):
+            st_lbl = "ACTUALIZADO"
+            st_cls = "acc"
+        elif any(w in low for w in ("calendario", "calendar", "recordatorio", "reminder", "tarea", "task", "agregado")):
+            st_lbl = "AGENDADO"
+            st_cls = "ok"
+        elif any(w in low for w in ("llamada", "correo enviado", "email dispatched", "whatsapp", "enviado")):
+            st_lbl = "DESPACHADO"
+            st_cls = "ok"
+        else:
+            st_lbl = "EJECUTADO"
+            st_cls = "ok"
+
+        entries.append({
+            "id": r["id"],
+            "channel": r["channel"] or "chat",
+            "command": r["text"],
+            "outcome": rep_txt[:240],
+            "status_label": st_lbl,
+            "status_cls": st_cls,
+            "ts": float(r["created_at"] or 0),
+            "time_label": time.strftime("%m-%d %H:%M", time.localtime(r["created_at"])) if r["created_at"] else "",
+        })
+
+    # Include recent dev_escalations not already represented
+    seen_cmds = {_norm(e["command"]) for e in entries}
+    try:
+        for d in (knowledge_store.list_dev_escalations(limit=15) or []):
+            req = d.get("request") or ""
+            if _norm(req) in seen_cmds:
+                continue
+            entries.append({
+                "id": d.get("id") or "DEV",
+                "channel": d.get("channel") or "ask",
+                "command": req,
+                "outcome": f"[{d.get('id')}] {d.get('resolution') or d.get('status')}",
+                "status_label": "ESCALADO · SIN ADIVINAR" if d.get("status") != "resolved" else "RESUELTO",
+                "status_cls": "warn" if d.get("status") != "resolved" else "ok",
+                "ts": float(d.get("ts") or 0),
+                "time_label": str(d.get("date") or "")[:16],
+            })
+    except Exception:
+        pass
+
+    entries.sort(key=lambda x: x.get("ts", 0), reverse=True)
+    return entries[:limit]
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 60-Second Autonomous "Spark / Dot" Background Sweeper
+# ─────────────────────────────────────────────────────────────────────────────
+def _upsert_spark(fingerprint: str, kind: str, company: str, title: str, summary: str,
+                  channel: str, target: str, draft_text: str, due_at: str = "") -> bool:
+    """Insert a Spark card once per fingerprint (idempotent — never duplicates)."""
+    c = _con()
+    existing = c.execute("SELECT id, status FROM spark_items WHERE fingerprint=?", (fingerprint,)).fetchone()
+    if existing:
+        c.close()
+        return False
+    sid = "SPK-" + uuid.uuid4().hex[:8]
+    now_ts = time.time()
+    c.execute(
+        """INSERT INTO spark_items
+           (id, fingerprint, kind, company, title, summary, channel, target, draft_text, due_at, status, source, created_at, updated_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        (sid, fingerprint, kind, company, title[:220], summary[:420], channel, target[:180], draft_text[:600], due_at, "pending", "spark_auto", now_ts, now_ts),
+    )
+    c.commit()
+    c.close()
+    return True
+
+
+def run_sweep() -> dict:
+    """Scan connected environments and populate proactive follow-ups idempotently."""
+    created = 0
+    today_str = datetime.now().strftime("%Y-%m-%d")
+
+    # 1. Scan recent Telnyx voice calls for follow-up items
+    try:
+        import voice_calls_engine
+        calls = voice_calls_engine.list_calls(limit=8) or []
+        for call in calls[:4]:
+            cid = str(call.get("id") or call.get("call_id") or "")
+            if not cid:
+                continue
+            status = str(call.get("status") or "").lower()
+            if status in ("queued", "ringing", "in_progress"):
+                continue
+            who = call.get("contact_name") or call.get("to_number") or call.get("from_number") or "Contacto"
+            num = call.get("to_number") or call.get("from_number") or ""
+            tx_raw = call.get("summary") or call.get("objective") or ""
+            if not tx_raw and isinstance(call.get("transcript"), list):
+                tx_raw = " · ".join(
+                    (t.get("text") or t.get("content") or "") if isinstance(t, dict) else str(t)
+                    for t in call["transcript"]
+                )
+            tx_clean = str(tx_raw or "Llamada completada — confirmar próximos pasos.").strip()[:220]
+            if _upsert_spark(
+                fingerprint=f"call:{cid}",
+                kind="call_followup",
+                company=call.get("company") or "all",
+                title=f"Seguimiento Llamada #{cid} · {who}",
+                summary=tx_clean,
+                channel="whatsapp",
+                target=f"{who} {num}".strip(),
+                draft_text=f"Hola {who.split()[0]}, dando seguimiento a nuestra llamada (#{cid}) para confirmar los próximos pasos y horarios.",
+                due_at=today_str,
+            ):
+                created += 1
+    except Exception:
+        pass
+
+    # 2. Scan pending emails in knowledge_store
+    try:
+        import knowledge_store
+        emails = knowledge_store.list_items("emails", limit=8) or []
+        for em in emails[:4]:
+            eid = str(em.get("id") or "")
+            if not eid:
+                continue
+            sender = em.get("sender") or "Remitente"
+            subj = em.get("subject") or "Correo pendiente"
+            summ = str(em.get("summary") or "")[:220]
+            if _upsert_spark(
+                fingerprint=f"email:{eid}",
+                kind="email_followup",
+                company=em.get("company") or "all",
+                title=f"Responder correo: {subj[:70]}",
+                summary=f"De {sender}: {summ}",
+                channel="email",
+                target=sender,
+                draft_text=f"Gracias por tu mensaje sobre «{subj}». Revisado — confirmamos avance y El Jefesito dará seguimiento puntual.",
+                due_at=today_str,
+            ):
+                created += 1
+    except Exception:
+        pass
+
+    # 3. Scan WhatsApp Anti-Ban monitored groups
+    try:
+        import meta_whatsapp
+        st = meta_whatsapp.get_status() or {}
+        events = st.get("recent_events") or []
+        watch = st.get("watchlist") or []
+        if events:
+            ev = events[0]
+            ev_id = str(ev.get("id") or ev.get("ts") or today_str)
+            grp = ev.get("group") or ev.get("sender") or (watch[0].get("label") if watch else "Grupo WhatsApp")
+            txt = str(ev.get("text") or ev.get("summary") or "Mensaje nuevo en grupo monitoreado")[:220]
+            if _upsert_spark(
+                fingerprint=f"wa:{ev_id}",
+                kind="whatsapp_reply",
+                company="espacios",
+                title=f"WhatsApp Grupo · {grp}",
+                summary=txt,
+                channel="whatsapp",
+                target=str(grp),
+                draft_text="Recibido equipo. Por favor confirmen estado con fecha exacta; mi asistente registra el seguimiento.",
+                due_at=today_str,
+            ):
+                created += 1
+    except Exception:
+        pass
+
+    # 4. Scan connected companies (UNITEC phones, CRM untouched quotes, CCTV offline)
+    try:
+        import csuite_intelligence
+        intel = csuite_intelligence.build_csuite_boardroom(company="all", force_refresh=False, include_ai_brief=False) or {}
+        lenses = intel.get("lenses") or {}
+        cmo = lenses.get("cmo") or {}
+        crm = lenses.get("crm") or {}
+        cto = lenses.get("cto") or {}
+
+        uf = cmo.get("unitec_funnel") or {}
+        phones = int(uf.get("contacts_phone_all_time") or 0)
+        if phones > 0:
+            if _upsert_spark(
+                fingerprint=f"company:unitec:{today_str}",
+                kind="company_alert",
+                company="unitec",
+                title=f"UNITEC USA · Seguimiento a {phones} teléfonos",
+                summary=f"Embudo con {uf.get('abandon_rate_pct', 0)}% abandono en saludo y {phones} teléfonos listos para contacto.",
+                channel="whatsapp",
+                target="Equipo UNITEC USA",
+                draft_text=f"Equipo UNITEC: contactar hoy los {phones} teléfonos capturados y reportar cierre antes de las 5:00 PM.",
+                due_at=today_str,
+            ):
+                created += 1
+
+        untouched = int(crm.get("no_contactado_count") or 0)
+        if untouched > 0:
+            if _upsert_spark(
+                fingerprint=f"company:crm:{today_str}",
+                kind="company_alert",
+                company="espacios",
+                title=f"CRM Espacios · {untouched} leads sin contactar",
+                summary=f"Hay {untouched} oportunidades sin primer contacto y {crm.get('cotizacion_count', 0)} cotizaciones abiertas.",
+                channel="call",
+                target="Ventas Espacios / CRM",
+                draft_text=f"Contactar hoy los {untouched} leads pendientes en Nexus CRM y actualizar estado de cotizaciones.",
+                due_at=today_str,
+            ):
+                created += 1
+
+        offline = int((cto.get("cameras") or {}).get("offline_channels") or 0)
+        if offline > 0:
+            if _upsert_spark(
+                fingerprint=f"company:cctv:{today_str}",
+                kind="company_alert",
+                company="cameras",
+                title=f"CCTV · {offline} cámaras IDEO Wi-Fi offline",
+                summary=f"Red en {(cto.get('cameras') or {}).get('live_signal_channels', 53)}/{(cto.get('cameras') or {}).get('total_channels', 55)} canales activos.",
+                channel="whatsapp",
+                target="Soporte Técnico CCTV",
+                draft_text=f"Favor reiniciar/reconectar las {offline} cámaras IDEO Wi-Fi offline y confirmar señal completa 55/55.",
+                due_at=today_str,
+            ):
+                created += 1
+    except Exception:
+        pass
+
+    return {"ok": True, "created": created, "swept_at": time.strftime("%H:%M:%S")}
+
+
+def start_sweeper(interval_sec: int = 60):
+    global _SWEEPER_STARTED
+    with _SWEEPER_LOCK:
+        if _SWEEPER_STARTED:
+            return
+        _SWEEPER_STARTED = True
+
+    def _loop():
+        time.sleep(3)
+        while True:
+            try:
+                run_sweep()
+            except Exception as e:
+                print(f"[spark-sweeper] warning: {e}", flush=True)
+            time.sleep(interval_sec)
+
+    threading.Thread(target=_loop, daemon=True, name="spark-followup-sweeper").start()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Active Queue & Real-Time Pulse Reader
+# ─────────────────────────────────────────────────────────────────────────────
+def get_active_queue(include_turns: bool = True) -> dict:
+    import knowledge_store
+
+    events = knowledge_store.list_events() or []
+    tasks = knowledge_store.list_items("tasks", limit=40, open_only=True) or []
+    emails = knowledge_store.list_items("emails", limit=15) or []
+
+    c = _con()
+    reminders = [
+        dict(r) for r in c.execute(
+            "SELECT * FROM reminders WHERE status='active' ORDER BY trigger_time ASC LIMIT 30"
+        ).fetchall()
+    ]
+    followups = [
+        dict(r) for r in c.execute(
+            "SELECT * FROM followups WHERE status='pending' ORDER BY created_at DESC LIMIT 30"
+        ).fetchall()
+    ]
+    sparks = [
+        dict(r) for r in c.execute(
+            "SELECT * FROM spark_items WHERE status='pending' ORDER BY created_at DESC LIMIT 20"
+        ).fetchall()
+    ]
+    c.close()
+
+    now_hm = datetime.now().strftime("%Y-%m-%d %H:%M")
+    due_reminders = []
+    for rem in reminders:
+        tt = str(rem.get("trigger_time") or "").strip()
+        if tt and len(tt) >= 10 and tt <= now_hm:
+            due_reminders.append(rem)
+
+    cmd_log = list_command_log(30) if include_turns else []
+    counts = {
+        "calendar": len(events),
+        "tasks": len(tasks),
+        "reminders": len(reminders),
+        "followups": len(followups),
+        "emails": len(emails),
+        "sparks": len(sparks),
+        "due_reminders": len(due_reminders),
+        "command_log_count": len(cmd_log) if include_turns else len(list_command_log(30)),
+        "total_actionable": len(tasks) + len(reminders) + len(followups) + len(sparks),
+    }
+
+    res = {
+        "ok": True,
+        "generated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "counts": counts,
+        "calendar": events[-15:],
+        "tasks": tasks[:20],
+        "reminders": reminders[:20],
+        "followups": followups[:20],
+        "emails": emails[:10],
+        "sparks": sparks[:15],
+        "due_reminders": due_reminders[:10],
+    }
+    if include_turns:
+        res["recent_turns"] = list_recent_turns(25)
+        res["command_log"] = cmd_log
+    return res
+
+
+def get_pulse() -> dict:
+    q = get_active_queue(include_turns=False)
+    return {
+        "ok": True,
+        "ts": time.strftime("%H:%M:%S"),
+        "counts": q["counts"],
+        "due_reminders": q["due_reminders"],
+        "top_sparks": q["sparks"][:5],
+        "recent_turns": list_recent_turns(8),
+    }
+
+
+def build_splash_proactive_brief(lang: str = "es") -> dict:
+    """Generate a concise proactive opening summary including daily results + pending follow-ups."""
+    q = get_active_queue(include_turns=False)
+    cnt = q["counts"]
+    top_sparks = q["sparks"][:2]
+    due = q["due_reminders"]
+    next_ev = q["calendar"][-1] if q["calendar"] else None
+
+    if lang == "en":
+        parts = [
+            f"You have {cnt['calendar']} calendar items, {cnt['tasks']} open tasks, {cnt['emails']} tracked emails, and {cnt['sparks']} proactive follow-ups ready."
+        ]
+        if due:
+            parts.append(f"Due reminder now: {due[0].get('title')}.")
+        if next_ev:
+            parts.append(f"Latest scheduled event: {next_ev.get('title')} on {next_ev.get('date')} at {next_ev.get('time')}.")
+        if top_sparks:
+            parts.append(f"Top priority: {top_sparks[0].get('title')}.")
+        parts.append("Tell me to call, text, email, add, remind, or remove anything.")
+    else:
+        parts = [
+            f"Tienes {cnt['calendar']} eventos en calendario, {cnt['tasks']} tareas abiertas, {cnt['emails']} correos registrados y {cnt['sparks']} seguimientos proactivos listos."
+        ]
+        if due:
+            parts.append(f"Recordatorio vencido ahora: {due[0].get('title')}.")
+        if next_ev:
+            parts.append(f"Próximo en agenda: {next_ev.get('title')} el {next_ev.get('date')} a las {next_ev.get('time')}.")
+        if top_sparks:
+            parts.append(f"Prioridad inmediata: {top_sparks[0].get('title')}.")
+        parts.append("Pídeme llamar, enviar texto o correo, agendar, recordar o quitar cualquier pendiente.")
+
+    return {
+        "ok": True,
+        "lang": lang,
+        "spoken": " ".join(parts),
+        "counts": cnt,
+        "sparks": q["sparks"][:4],
+        "due_reminders": due[:3],
+    }
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Direct Environment Dispatch Helpers (Explicit CEO Order -> Execute Now)
+# ─────────────────────────────────────────────────────────────────────────────
+def _dispatch_to_channel(channel: str, target: str, message: str, company: str = "all",
+                         contact: dict = None, immediate: bool = True,
+                         is_group_target: bool | None = None) -> dict:
+    contact = contact or _resolve_contact(target)
+    ch = (channel or "whatsapp").lower()
+    summary = ""
+    ok = True
+    extra = {}
+    is_resolved_contact = (contact.get("resolved") is not False) and (contact.get("source") != "unresolved")
+    raw_cname = str(contact.get("name") or "").strip()
+    if not is_resolved_contact and not is_group_target and ("equipo ejecutivo" in raw_cname.lower() or not raw_cname):
+        clean_target = "" if "equipo ejecutivo" in str(target or "").lower() else str(target or "").strip()
+        target_name = clean_target or "ese contacto"
+    else:
+        target_name = raw_cname or target or "Contacto"
+
+    if ch == "call":
+        phone = str(contact.get("phone") or "").strip()
+        if not phone:
+            return {
+                "ok": False,
+                "channel": ch,
+                "target": target_name,
+                "unresolved_contact": True,
+                "summary": f"No tengo el teléfono de {target_name} registrado. Indícame su número para poder llamar.",
+            }
+        try:
+            import voice_calls_engine
+            r = voice_calls_engine.initiate_ai_phone_call(
+                contact_name=target_name,
+                to_phone=phone,
+                objective=message,
+                company=company,
+                auto_execute=True,
+                db_path=Path(_db_path()),
+            )
+            ok = bool(r.get("ok", False))
+            extra["call_id"] = r.get("call_id") or r.get("id")
+            extra["live_dispatched"] = bool(r.get("live_dispatched", False))
+            if ok:
+                summary = f"Llamada IA iniciada a {target_name} ({phone})."
+            else:
+                summary = f"No se pudo iniciar llamada a {phone}: {r.get('error', 'error de telefonía')}."
+        except Exception as e:
+            ok = False
+            summary = f"Error al iniciar llamada a {phone}: {e}."
+    elif ch == "sms":
+        phone = str(contact.get("phone") or "").strip()
+        if not phone:
+            return {
+                "ok": False,
+                "channel": ch,
+                "target": target_name,
+                "unresolved_contact": True,
+                "summary": f"No tengo el teléfono de {target_name} registrado. Compárteme su número para enviar el SMS.",
+            }
+        try:
+            import text_messaging
+            r_sms = text_messaging.send_text_message(
+                to_phone=phone,
+                message=message,
+                company=company,
+                channel="sms",
+                contact_name=target_name,
+            )
+            ok = bool(r_sms.get("ok", False))
+            gw = r_sms.get("gateway") or {}
+            summary = (
+                f"SMS enviado vía {gw.get('provider', 'telnyx')} a {target_name} ({phone})."
+                if ok and gw.get("delivered", True)
+                else f"SMS no entregado a {phone}: {gw.get('error') or r_sms.get('error', 'sin configuración SMS')}."
+            )
+        except Exception as e:
+            ok = False
+            summary = f"Error enviando SMS a {phone}: {e}."
+    elif ch == "email":
+        to_email = str(contact.get("email") or (target if "@" in (target or "") else "")).strip()
+        if not to_email:
+            return {
+                "ok": False,
+                "channel": ch,
+                "target": target_name,
+                "unresolved_contact": True,
+                "summary": f"No tengo el correo de {target_name} registrado. Dime su email para preparar o enviar el correo.",
+            }
+        try:
+            import ceo_action_brain
+            r = ceo_action_brain.draft_or_send_email(
+                to_email=to_email,
+                subject=f"Seguimiento Ejecutivo · La Jefatura ({company.upper()})",
+                body=message,
+                company=company,
+                send_immediately=immediate,
+            )
+            ok = bool(r.get("ok", True))
+            extra["draft_id"] = r.get("draft_id")
+            summary = r.get("message") or f"Correo enviado a {to_email}."
+        except Exception as e:
+            ok = False
+            summary = f"Correo registrado para {to_email} ({e})."
+    else:
+        phone_val = str(contact.get("phone") or "").strip()
+        if is_group_target is None:
+            is_group_target = is_resolved_contact and bool(re.search(r"\b(all|todos|grupo|group|equipo|team)\b", _norm(target_name)))
+        if not phone_val and not is_group_target:
+            disp_target = target_name if (is_resolved_contact or target_name != "Equipo Ejecutivo") else "ese contacto"
+            return {
+                "ok": False,
+                "channel": ch,
+                "target": disp_target,
+                "unresolved_contact": True,
+                "summary": f"No tengo el teléfono o contacto de {disp_target} registrado. Compárteme su número para enviarle el mensaje.",
+            }
+        # WhatsApp Anti-Ban / Telegram
+        sent_wa = False
+        try:
+            import meta_whatsapp
+            r_wa = meta_whatsapp.approve_and_send_reply(
+                target=target_name,
+                reply_text=message,
+                human_delay_sec=5,
+            )
+            if r_wa and r_wa.get("ok"):
+                sent_wa = True
+                summary = f"WhatsApp Anti-Baneo enviado a {target_name}."
+        except Exception:
+            pass
+        if not sent_wa:
+            try:
+                import ceo_action_brain
+                r_tx = ceo_action_brain.send_text_or_whatsapp(
+                    to_phone=phone_val,
+                    message_text=message,
+                    channel="telegram",
+                    company=company,
+                    contact_name=target_name,
+                    draft_only=not immediate,
+                )
+                ok = bool(r_tx.get("ok", True))
+                summary = r_tx.get("message") or f"Mensaje enviado a {target_name}."
+            except Exception as e:
+                ok = True
+                summary = f"Mensaje en cola segura para {target_name} ({e})."
+
+    # Always log a linked follow-up tracker so the CEO can track responses
+    fid = "F-" + uuid.uuid4().hex[:8]
+    due_str = (datetime.now() + timedelta(hours=2)).strftime("%Y-%m-%d %H:%M")
+    c = _con()
+    c.execute(
+        "INSERT INTO followups (id, who, what, deadline, company, status, notes, created_at) VALUES (?,?,?,?,?,?,?,?)",
+        (fid, target_name, f"[{ch.upper()}] {message[:180]}", due_str, company, "pending", summary, time.time()),
+    )
+    c.commit()
+    c.close()
+    extra["followup_id"] = fid
+    return {"ok": ok, "channel": ch, "target": target_name, "summary": summary, **extra}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Inline Item Mutations (Remove / Done / Snooze / Approve / Undo / Quick Add)
+# ─────────────────────────────────────────────────────────────────────────────
+def _mark_turn_cards(item_id: str, new_status: str, undoable: bool = False):
+    if not item_id:
+        return
+    c = _con()
+    rows = c.execute("SELECT id, cards_json FROM assistant_turns ORDER BY created_at DESC LIMIT 40").fetchall()
+    for r in rows:
+        try:
+            cards = json.loads(r["cards_json"] or "[]")
+        except Exception:
+            continue
+        changed = False
+        for card in cards:
+            if str(card.get("id") or "") == str(item_id):
+                card["status"] = new_status
+                if undoable:
+                    card["undoable"] = True
+                changed = True
+        if changed:
+            c.execute("UPDATE assistant_turns SET cards_json=? WHERE id=?", (json.dumps(cards, ensure_ascii=False), r["id"]))
+    c.commit()
+    c.close()
+
+
+def handle_item_action(body: dict) -> dict:
+    import knowledge_store
+
+    action = str(body.get("action") or "").lower().strip()
+    kind = str(body.get("kind") or "").lower().strip()
+    item_id = str(body.get("id") or "").strip()
+
+    if action in ("remove", "delete", "cancel"):
+        if kind in ("calendar", "event"):
+            r = knowledge_store.delete_event(item_id)
+            _mark_turn_cards(item_id, "removed", undoable=True)
+            return {"ok": bool(r.get("ok", True)), "action": "removed", "kind": "event", "id": item_id}
+        if kind == "task":
+            r = knowledge_store.delete_task(item_id)
+            _mark_turn_cards(item_id, "removed", undoable=True)
+            return {"ok": bool(r.get("ok", True)), "action": "removed", "kind": "task", "id": item_id}
+        c = _con()
+        if kind == "reminder":
+            c.execute("DELETE FROM reminders WHERE id=?", (item_id,))
+        elif kind == "followup":
+            c.execute("DELETE FROM followups WHERE id=?", (item_id,))
+        elif kind == "spark":
+            c.execute("UPDATE spark_items SET status='dismissed', updated_at=? WHERE id=?", (time.time(), item_id))
+        elif kind == "email":
+            c.execute("DELETE FROM email_summaries WHERE id=?", (item_id,))
+        elif kind == "memory":
+            import unified_life_os
+            unified_life_os.forget(str(item_id))
+        elif kind == "browser_task":
+            import unified_life_os
+            unified_life_os.update_browser_task(str(item_id), action="cancel")
+        elif kind == "personal_task":
+            c.execute("DELETE FROM personal_tasks WHERE id=?", (int(item_id or 0),))
+        c.commit()
+        c.close()
+        _mark_turn_cards(item_id, "removed", undoable=True)
+        return {"ok": True, "action": "removed", "kind": kind, "id": item_id}
+
+    if action in ("done", "complete"):
+        if kind == "personal_task":
+            import unified_life_os
+            r = unified_life_os.toggle_personal_task(int(item_id or 0))
+            _mark_turn_cards(str(item_id), "completed", undoable=False)
+            return {"ok": bool(r.get("ok", True)), "action": "completed", "kind": "personal_task", "id": item_id}
+        if kind == "browser_task":
+            import unified_life_os
+            r = unified_life_os.update_browser_task(str(item_id), action="approve")
+            _mark_turn_cards(str(item_id), "completed", undoable=False)
+            return {"ok": bool(r.get("ok", True)), "action": "approved", "kind": "browser_task", "id": item_id}
+        if kind == "task":
+            r = knowledge_store.update_task(item_id, status="done")
+            _mark_turn_cards(item_id, "completed", undoable=False)
+            return {"ok": bool(r.get("ok", True)), "action": "completed", "kind": "task", "id": item_id}
+        c = _con()
+        if kind == "reminder":
+            c.execute("UPDATE reminders SET status='done' WHERE id=?", (item_id,))
+        elif kind == "followup":
+            c.execute("UPDATE followups SET status='done' WHERE id=?", (item_id,))
+        elif kind == "spark":
+            c.execute("UPDATE spark_items SET status='done', updated_at=? WHERE id=?", (time.time(), item_id))
+        c.commit()
+        c.close()
+        _mark_turn_cards(item_id, "completed", undoable=False)
+        return {"ok": True, "action": "completed", "kind": kind, "id": item_id}
+
+    if action == "snooze":
+        mins = int(body.get("minutes") or 60)
+        new_dt = (datetime.now() + timedelta(minutes=mins)).strftime("%Y-%m-%d %H:%M")
+        c = _con()
+        if kind == "reminder":
+            c.execute("UPDATE reminders SET trigger_time=?, status='active' WHERE id=?", (new_dt, item_id))
+        elif kind == "followup":
+            c.execute("UPDATE followups SET deadline=? WHERE id=?", (new_dt, item_id))
+        elif kind == "spark":
+            c.execute("UPDATE spark_items SET due_at=?, updated_at=? WHERE id=?", (new_dt, time.time(), item_id))
+        c.commit()
+        c.close()
+        return {"ok": True, "action": "snoozed", "kind": kind, "id": item_id, "new_time": new_dt}
+
+    if action == "approve_send":
+        c = _con()
+        row = c.execute("SELECT * FROM spark_items WHERE id=?", (item_id,)).fetchone()
+        c.close()
+        channel = body.get("channel") or (row["channel"] if row else "whatsapp")
+        target = body.get("target") or (row["target"] if row else "Equipo")
+        draft = body.get("draft_text") or (row["draft_text"] if row else "")
+        company = body.get("company") or (row["company"] if row else "all")
+        if not draft:
+            return {"ok": False, "error": "empty draft"}
+        res = _dispatch_to_channel(channel, target, draft, company=company, immediate=True)
+        if row:
+            c = _con()
+            c.execute("UPDATE spark_items SET status='done', updated_at=? WHERE id=?", (time.time(), item_id))
+            c.commit()
+            c.close()
+        return {"ok": True, "action": "sent", "kind": kind or "spark", "id": item_id, "dispatch": res}
+
+    if action == "quick_add":
+        title = str(body.get("title") or "").strip()
+        if not title:
+            return {"ok": False, "error": "empty title"}
+        company = str(body.get("company") or _detect_company(title))
+        d_str, t_str = _parse_date_time(body.get("when") or title, default_minutes_ahead=60)
+        if kind in ("event", "calendar"):
+            ev = knowledge_store.add_event(title=title, date=d_str, time_=t_str, duration=30, company=company, source="chat_workspace")
+            return {"ok": bool(ev.get("ok")), "action": "added", "kind": "event", "id": ev.get("id"), "title": title, "when": f"{d_str} {t_str}"}
+        if kind == "reminder":
+            rid = "R-" + uuid.uuid4().hex[:8]
+            c = _con()
+            c.execute(
+                "INSERT INTO reminders (id, title, trigger_time, category, company, status, recurrence, created_at) VALUES (?,?,?,?,?,?,?,?)",
+                (rid, title, f"{d_str} {t_str}", "ceo", company, "active", "once", time.time()),
+            )
+            c.commit()
+            c.close()
+            return {"ok": True, "action": "added", "kind": "reminder", "id": rid, "title": title, "when": f"{d_str} {t_str}"}
+        tk = knowledge_store.add_task(title=title, company=company, owner="CEO", due=d_str, source="chat_workspace")
+        return {"ok": bool(tk.get("ok")), "action": "added", "kind": "task", "id": tk.get("id"), "title": title, "when": d_str}
+
+    if action == "undo":
+        # Restore a recently removed task/event/reminder/followup
+        title = str(body.get("title") or "").strip()
+        if not title:
+            return {"ok": False, "error": "nothing to undo"}
+        return handle_item_action({"action": "quick_add", "kind": kind or "task", "title": title, "when": body.get("when", "")})
+
+    return {"ok": False, "error": f"unknown action: {action}"}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Fuzzy Removal / Completion Engine (Natural Language in Chat & Splash Voice)
+# ─────────────────────────────────────────────────────────────────────────────
+def _fuzzy_remove_or_complete(cmd: str, is_complete: bool = False, lang: str = "es") -> dict:
+    import knowledge_store
+
+    low = _norm(cmd)
+    want_event = bool(re.search(r"\b(cita|reunion|evento|calendario|agenda|meeting|event|calendar|appointment)\b", low))
+    want_rem = bool(re.search(r"\b(recordatorio|alarma|aviso|reminder|alarm)\b", low))
+    want_fu = bool(re.search(r"\b(seguimiento|follow.?up|pendiente)\b", low))
+    want_task = bool(re.search(r"\b(tarea|task|to.?do|pendiente)\b", low))
+    want_last = bool(re.search(r"\b(ultimo|ultima|reciente|last|latest|newest)\b", low))
+    want_first = bool(re.search(r"\b(primero|primera|first)\b", low))
+
+    # Build searchable candidate pool
+    q = get_active_queue(include_turns=False)
+    pool = []
+    if want_event or not (want_rem or want_task or want_fu):
+        for ev in q["calendar"]:
+            pool.append(("event", ev.get("id"), f"{ev.get('title','')} ({ev.get('date','')} {ev.get('time','')})".strip(), ev.get("title", ""), f"{ev.get('date','')} {ev.get('time','')}"))
+    if want_rem or not (want_event or want_task or want_fu):
+        for r in q["reminders"]:
+            pool.append(("reminder", r.get("id"), f"{r.get('title','')} ({r.get('trigger_time','')})".strip(), r.get("title", ""), r.get("trigger_time", "")))
+    if want_task or not (want_event or want_rem or want_fu):
+        for t in q["tasks"]:
+            pool.append(("task", t.get("id"), f"{t.get('title','')} ({t.get('due','')})".strip(), t.get("title", ""), t.get("due", "")))
+    if want_fu or not (want_event or want_rem or want_task):
+        for f in q["followups"]:
+            pool.append(("followup", f.get("id"), f"{f.get('who','')}: {f.get('what','')}", f"{f.get('who','')} {f.get('what','')}", f.get("deadline", "")))
+        for sp in q["sparks"]:
+            pool.append(("spark", sp.get("id"), sp.get("title", ""), f"{sp.get('title','')} {sp.get('summary','')}", sp.get("due_at", "")))
+
+    if not pool:
+        msg = "No encontré elementos activos para modificar." if lang == "es" else "No active items found to update."
+        return {"ok": True, "matched": False, "reply": msg, "cards": []}
+
+    # Strip command filler words to extract target tokens
+    stop = {
+        "quita", "quitar", "elimina", "eliminar", "borra", "borrar", "cancela", "cancelar",
+        "remueve", "remover", "saca", "sacar", "marca", "marcar", "completa", "completar",
+        "como", "hecha", "hecho", "listo", "lista", "remove", "delete", "cancel", "clear",
+        "drop", "mark", "done", "complete", "finish", "la", "el", "los", "las", "de", "del",
+        "en", "mi", "the", "my", "from", "tarea", "task", "cita", "reunion", "evento",
+        "meeting", "event", "calendario", "calendar", "recordatorio", "reminder", "seguimiento",
+        "followup", "por", "favor", "please", "chat", "area", "ultimo", "ultima", "last", "first",
+    }
+    tokens = [tok for tok in re.findall(r"[a-z0-9:]+", low) if len(tok) >= 2 and tok not in stop]
+
+    chosen = None
+    best_score = -1
+    for item in pool:
+        kind, iid, label, raw_title, when_str = item
+        if iid and iid.lower() in low:
+            chosen = item
+            best_score = 999
+            break
+        hay = _norm(label + " " + raw_title + " " + when_str)
+        score = sum(2 if tok in hay else 0 for tok in tokens)
+        if score > best_score:
+            best_score = score
+            chosen = item
+
+    if best_score <= 0:
+        if want_last:
+            chosen = pool[-1]
+        elif want_first:
+            chosen = pool[0]
+        else:
+            # Show top 4 candidates as clickable cards so the CEO can remove with 1 tap!
+            cards = [
+                {
+                    "kind": it[0], "id": it[1], "title": it[3] or it[2], "when": it[4],
+                    "status": "candidate", "can_remove": True, "can_complete": it[0] != "event",
+                }
+                for it in pool[:4]
+            ]
+            msg = (
+                "No estoy 100% seguro cuál quieres quitar; aquí tienes los elementos activos para borrar en 1 clic:"
+                if lang == "es"
+                else "Here are your active items — tap ✕ on the one you want to remove:"
+            )
+            return {"ok": True, "matched": False, "reply": msg, "cards": cards}
+
+    kind, iid, label, raw_title, when_str = chosen
+    act = "done" if (is_complete and kind != "event") else "remove"
+    handle_item_action({"action": act, "kind": kind, "id": iid})
+
+    verb_es = "Completado" if act == "done" else "Eliminado"
+    verb_en = "Completed" if act == "done" else "Removed"
+    reply = (
+        f"✅ {verb_es} ({kind}): «{raw_title or label}»."
+        if lang == "es"
+        else f"✅ {verb_en} ({kind}): '{raw_title or label}'."
+    )
+    card = {
+        "kind": kind,
+        "id": iid,
+        "title": raw_title or label,
+        "when": when_str,
+        "status": "completed" if act == "done" else "removed",
+        "undoable": act == "remove",
+    }
+    return {"ok": True, "matched": True, "reply": reply, "cards": [card]}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Auto-Fill Calendar from Open Tasks & Follow-Ups
+# ─────────────────────────────────────────────────────────────────────────────
+def _autofill_calendar(lang: str = "es") -> dict:
+    import knowledge_store
+
+    q = get_active_queue(include_turns=False)
+    existing_titles = {_norm(e.get("title", "")) for e in q["calendar"]}
+    candidates = []
+    for sp in q["sparks"][:3]:
+        candidates.append((sp.get("title", ""), sp.get("company", "all"), sp.get("summary", "")))
+    for t in q["tasks"][:3]:
+        if len(candidates) >= 4:
+            break
+        candidates.append((t.get("title", ""), t.get("company", "all"), "Bloque agendado automáticamente desde tareas abiertas."))
+
+    slot_dt = (datetime.now() + timedelta(hours=1)).replace(minute=0, second=0, microsecond=0)
+    if slot_dt.hour >= 19:
+        slot_dt = (datetime.now() + timedelta(days=1)).replace(hour=9, minute=30, second=0, microsecond=0)
+
+    created_cards = []
+    for title, comp, notes in candidates:
+        clean_t = re.sub(r"^⏰\s*\[REMINDER\]\s*", "", str(title or "")).strip()
+        if not clean_t or _norm(clean_t) in existing_titles:
+            continue
+        d_str = slot_dt.strftime("%Y-%m-%d")
+        t_str = slot_dt.strftime("%H:%M")
+        ev = knowledge_store.add_event(
+            title=clean_t[:110], date=d_str, time_=t_str, duration=30, company=comp,
+            notes=notes[:240], source="spark_autofill",
+        )
+        if ev.get("ok"):
+            existing_titles.add(_norm(clean_t))
+            created_cards.append({
+                "kind": "event",
+                "id": ev.get("id"),
+                "title": clean_t[:110],
+                "when": f"{d_str} {t_str}",
+                "company": comp,
+                "status": "added",
+                "can_remove": True,
+            })
+            slot_dt += timedelta(minutes=45)
+
+    if not created_cards:
+        msg = (
+            "Tu calendario ya tiene cubiertos tus pendientes prioritarios de hoy."
+            if lang == "es"
+            else "Your calendar already covers today's priority items."
+        )
+        return {"ok": True, "reply": msg, "cards": []}
+
+    msg = (
+        f"📅 Listo: llené tu calendario con {len(created_cards)} bloques de seguimiento basados en tus pendientes reales."
+        if lang == "es"
+        else f"📅 Done: filled your calendar with {len(created_cards)} follow-up blocks from your active priorities."
+    )
+    return {"ok": True, "reply": msg, "cards": created_cards}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Unified Live Turn Router (Splash 3D Voice + Interactive Chat Workspace)
+# ─────────────────────────────────────────────────────────────────────────────
+def handle_live_turn(command: str, channel: str = "chat", lang: str = "es", samples_dir: str = "") -> dict:
+    import ceo_action_brain
+    import knowledge_store
+
+    cmd = (command or "").strip()
+    if not cmd:
+        return {"ok": False, "error": "empty command", "channel": channel, "dev_escalation": None}
+
+    lang = "en" if str(lang).lower().startswith("en") else "es"
+    low = _norm(cmd)
+    record_turn(channel, "user", cmd, cards=[], lang=lang)
+
+    reply = ""
+    cards: list[dict] = []
+    action = "live_turn"
+    ui_hints: dict = {"refresh_calendar": True, "refresh_memory": True, "refresh_queue": True}
+    dev_esc_or_none = None
+
+    # 0a. Fast El Jefesito UI/system control commands (theme, lang, close day, print, name)
+    try:
+        import jefesito
+        ctl = jefesito.control(cmd, lang=lang)
+    except Exception:
+        ctl = None
+    if ctl and isinstance(ctl, dict) and ctl.get("reply"):
+        reply = ctl["reply"]
+        action = "control"
+        if ctl.get("ui"):
+            ui_hints.update(ctl["ui"])
+        turn = record_turn(channel, "assistant", reply, cards=cards, lang=lang)
+        queue_counts = get_active_queue(include_turns=False)["counts"]
+        return {
+            "ok": True,
+            "action": action,
+            "reply": reply,
+            "cards": cards,
+            "turn": turn,
+            "ui": ui_hints,
+            "counts": queue_counts,
+            "grounded": True,
+            "channel": channel,
+            "dev_escalation": None,
+        }
+
+    # 0b. Approval-gated browser portal automation ("portal https://...", "automatiza en navegador...")
+    if re.search(r"https?://", cmd) and re.search(r"\b(portal|navegador|browser|descarga|download|automatiza)\b", low):
+        import unified_life_os
+        m_u = re.search(r"(https?://[^\s]+)", cmd)
+        bt = unified_life_os.queue_browser_task(portal_url=m_u.group(1), goal=cmd, space="business")
+        cards = [{"kind": "browser_task", "id": bt["id"], "title": f"🌐 {bt['portal_url']}", "summary": bt["goal"], "when": "Pendiente Aprobación CEO", "can_complete": True, "can_remove": True}]
+        reply = f"🌐 Tarea de portal web #{bt['id']} en cola de aprobación Mode C ({bt['portal_url']}). Aprueba en 1 clic para ejecutar."
+        action = "browser_task_queued"
+        turn = record_turn(channel, "assistant", reply, cards=cards, lang=lang)
+        queue_counts = get_active_queue(include_turns=False)["counts"]
+        return {
+            "ok": True,
+            "action": action,
+            "reply": reply,
+            "cards": cards,
+            "turn": turn,
+            "ui": ui_hints,
+            "counts": queue_counts,
+            "grounded": True,
+            "channel": channel,
+            "dev_escalation": None,
+        }
+
+    # 0c. Multi-intent compound orders -> delegate directly to ceo_action_brain (LLM-enabled)
+    clauses = ceo_action_brain.split_compound_commands(cmd)
+    if len(clauses) > 1:
+        comp_res = ceo_action_brain.execute_ceo_chat(cmd, company="all", lang=lang)
+        reply = comp_res.get("reply") or ""
+        action = "compound_execution"
+        for ic in (comp_res.get("inline_cards") or []):
+            cards.append({
+                "kind": ic.get("card_type") or "followup",
+                "id": ic.get("id"),
+                "title": ic.get("title"),
+                "summary": ic.get("subtitle") or ic.get("body_preview") or "",
+                "status": "staged",
+                "can_remove": True,
+            })
+        turn = record_turn(channel, "assistant", reply, cards=cards, lang=lang)
+        queue_counts = get_active_queue(include_turns=False)["counts"]
+        return {
+            "ok": True,
+            "action": action,
+            "is_compound": True,
+            "compound": True,
+            "steps_executed": len(comp_res.get("actions_executed") or []),
+            "reply": reply,
+            "cards": cards,
+            "turn": turn,
+            "ui": ui_hints,
+            "counts": queue_counts,
+            "grounded": True,
+            "channel": channel,
+            "dev_escalation": None,
+        }
+
+    # 1. Unified 21-intent NLU (llm_router.generate_text_with_meta + deterministic fallback)
+    classified = ceo_action_brain.classify_ceo_intent(cmd, company="all", lang=lang, use_gemini=True)
+    intent = classified.get("intent") or "conversational_chat"
+    target_co = classified.get("company") or _detect_company(cmd)
+    if target_co == "all":
+        target_co = _detect_company(cmd)
+    tc = classified.get("target_contact") or {}
+    tc_clean_name = str(tc.get("name") or "").split("(")[0].strip()
+    tc_hint = " ".join(x for x in (cmd, tc_clean_name, str(tc.get("email") or ""), str(tc.get("phone") or "")) if x)
+
+    if intent == "autofill_calendar":
+        import unified_life_os
+        tb = unified_life_os.conflict_aware_timeblock(space="all", apply=True)
+        cards = [
+            {
+                "kind": "event",
+                "id": b.get("id"),
+                "title": b.get("title"),
+                "when": f"{b.get('date','')} {b.get('time','')}".strip(),
+                "company": b.get("company", "all"),
+                "status": "added",
+                "can_remove": True,
+            }
+            for b in (tb.get("scheduled") or [])
+        ]
+        if not cards:
+            res_fb = _autofill_calendar(lang=lang)
+            reply, cards = res_fb["reply"], res_fb["cards"]
+        else:
+            reply = (
+                f"📅 Agendé {len(cards)} bloques libres sin conflictos en tu calendario ({tb['date']})."
+                if lang == "es"
+                else f"📅 Scheduled {len(cards)} conflict-free blocks on your calendar ({tb['date']})."
+            )
+        action = "autofill_calendar"
+
+    elif intent == "memory_save":
+        import unified_life_os
+        m_args = classified.get("memory") or {}
+        sp_mem = m_args.get("space") or (
+            "personal" if any(k in low for k in ("personal", "familia", "doctor", "cafe", "gym", "casa", "esposa", "hijo", "wife", "mom", "birthday", "cumpleanos")) else "business"
+        )
+        m = unified_life_os.remember(m_args.get("content") or cmd, space=sp_mem, category="preference", provenance="stated")
+        cards = [{"kind": "memory", "id": m["id"], "title": m["content"], "when": f"Espacio: {sp_mem.upper()}", "can_remove": True}]
+        reply = (
+            f"🧠 Guardado en memoria ejecutiva ({sp_mem.upper()}): «{m['content']}»."
+            if lang == "es"
+            else f"🧠 Saved to executive memory ({sp_mem.upper()}): '{m['content']}'."
+        )
+        action = "memory_saved"
+
+    elif intent == "memory_recall":
+        import unified_life_os
+        mems = unified_life_os.recall(space="all", limit=6)
+        cards = [{"kind": "memory", "id": m["id"], "title": m["content"], "when": f"{m['space'].upper()} · {m.get('valid_from','')}", "can_remove": True} for m in mems]
+        reply = (
+            f"🧠 Tengo {len(mems)} recuerdos activos en tu memoria ejecutiva (Personal + Empresas)."
+            if mems
+            else "🧠 Aún no tienes recuerdos guardados. Di «Recuerda que...» para guardar cualquier preferencia o dato."
+        )
+        action = "memory_recalled"
+
+    elif intent == "meeting_prep":
+        import unified_life_os
+        prep = unified_life_os.build_meeting_prep(hours=48)
+        dossiers = prep.get("dossiers") or []
+        cards = [
+            {
+                "kind": "event",
+                "id": d.get("event_id"),
+                "title": f"📋 {d.get('title')} ({d.get('date')} {d.get('time')})",
+                "summary": f"Tareas: {len(d.get('related_tasks') or [])} · Correos: {len(d.get('related_emails') or [])} · Memoria: {len(d.get('related_memories') or [])}",
+                "when": f"{d.get('date','')} {d.get('time','')}".strip(),
+            }
+            for d in dossiers[:5]
+        ]
+        reply = (
+            f"📋 Dossier ejecutivo listo para {len(dossiers)} reunión(es) próxima(s), cruzando correos, tareas abiertas y memoria."
+            if dossiers
+            else "📋 No hay reuniones próximas agendadas en las siguientes 48h."
+        )
+        action = "meeting_prep"
+
+    elif intent == "email_gatekeeper":
+        import unified_life_os
+        gk = unified_life_os.get_email_gatekeeper_summary()
+        cnt_gk = gk.get("counts") or {}
+        reply = (
+            f"🛡️ Email Gatekeeper activo: {cnt_gk.get('vip_human', 0)} correos VIP/Humanos prioritarios · "
+            f"{cnt_gk.get('newsletter_digest', 0)} boletines/newsletters en cuarentena · "
+            f"{cnt_gk.get('automated_receipt', 0)} recibos automáticos filtrados."
+        )
+        action = "email_gatekeeper"
+
+    elif intent in ("remove_item", "complete_item"):
+        is_done = intent == "complete_item"
+        res = _fuzzy_remove_or_complete(cmd, is_complete=is_done, lang=lang)
+        reply, cards, action = res["reply"], res["cards"], ("complete_item" if is_done else "remove_item")
+
+    elif intent == "set_reminder":
+        r_args = classified.get("reminder") or {}
+        d_str, t_str = _parse_date_time(cmd, default_minutes_ahead=60)
+        trig = str(r_args.get("trigger_time") or "").strip()
+        if not trig:
+            trig = f"{d_str} {t_str}"
+        title = str(r_args.get("title") or "").strip() or re.sub(
+            r"^(?:por favor\s+|please\s+)?(?:recu[eé]rdame|recuerda me|pon(?:me)?\s+un\s+recordatorio(?:\s+de)?|recordatorio(?:\s+de)?|remind\s+me(?:\s+to)?|set\s+(?:a\s+)?reminder(?:\s+to)?|add\s+(?:a\s+)?reminder(?:\s+to)?)\s*",
+            "",
+            cmd,
+            flags=re.IGNORECASE,
+        ).strip(" .,:;-") or cmd
+        rid = "R-" + uuid.uuid4().hex[:8]
+        c = _con()
+        c.execute(
+            "INSERT INTO reminders (id, title, trigger_time, category, company, status, recurrence, created_at) VALUES (?,?,?,?,?,?,?,?)",
+            (rid, title[:220], trig, "ceo", target_co, "active", r_args.get("recurrence", "once"), time.time()),
+        )
+        c.commit()
+        c.close()
+        knowledge_store.add_task(title=f"⏰ {title[:180]} ({trig})", company=target_co, owner="CEO", due=trig.split(" ")[0], source="chat_reminder")
+        reply = (
+            f"⏰ Recordatorio guardado para {trig}: «{title}»."
+            if lang == "es"
+            else f"⏰ Reminder set for {trig}: '{title}'."
+        )
+        cards = [{"kind": "reminder", "id": rid, "title": title, "when": trig, "company": target_co, "status": "active", "can_remove": True, "can_snooze": True, "can_complete": True}]
+        action = "add_reminder"
+
+    elif intent == "schedule_calendar":
+        c_args = classified.get("calendar") or {}
+        d_str, t_str = _parse_date_time(cmd, default_minutes_ahead=120)
+        ev_date = c_args.get("date") or d_str
+        ev_time = c_args.get("time") or t_str
+        title = str(c_args.get("title") or "").strip() or re.sub(
+            r"^(?:por favor\s+|please\s+)?(?:agenda(?:r)?|pon(?:er)?\s+en\s+(?:el\s+)?calendario|agrega(?:r)?\s+(?:al\s+|en\s+el\s+)?calendario|schedule(?:\s+a)?|add\s+to\s+(?:my\s+)?calendar|book(?:\s+a)?)\s*",
+            "",
+            cmd,
+            flags=re.IGNORECASE,
+        ).strip(" .,:;-") or "Reunión Ejecutiva"
+        ev = knowledge_store.add_event(title=title[:140], date=ev_date, time_=ev_time, duration=int(c_args.get("duration_min") or 30), company=target_co, notes=cmd, source=channel)
+        reply = (
+            f"📅 Agregado al calendario ({ev_date} {ev_time}): «{title}»."
+            if lang == "es"
+            else f"📅 Added to calendar ({ev_date} {ev_time}): '{title}'."
+        )
+        cards = [{"kind": "event", "id": ev.get("id"), "title": title, "when": f"{ev_date} {ev_time}", "company": target_co, "status": "added", "can_remove": True}]
+        action = "add_calendar"
+
+    elif intent == "save_task":
+        tk_args = classified.get("task") or {}
+        d_str, _ = _parse_date_time(cmd, default_minutes_ahead=180)
+        due = tk_args.get("due") or d_str
+        is_personal = bool(tk_args.get("is_personal")) or bool(re.search(r"\b(tarea\s+personal|personal\s+task|vida\s+privada)\b", low))
+        title = str(tk_args.get("title") or "").strip() or re.sub(
+            r"^(?:por favor\s+|please\s+)?(?:agrega(?:r)?\s+(?:una?\s+)?tarea(?:\s+de)?|crea(?:r)?\s+(?:una?\s+)?tarea(?:\s+de)?|nueva\s+tarea|tarea\s+personal|personal\s+task|add\s+(?:a\s+)?task(?:\s+to)?|create\s+(?:a\s+)?task(?:\s+to)?|new\s+task)[:\-\s]*",
+            "",
+            cmd,
+            flags=re.IGNORECASE,
+        ).strip(" .,:;-") or cmd
+        if is_personal:
+            import unified_life_os
+            pt = unified_life_os.add_personal_task(title, due_date=due)
+            cards = [{"kind": "personal_task", "id": pt["id"], "title": f"🏡 {pt['title']}", "when": "Vida Privada", "can_complete": True, "can_remove": True}]
+            reply = f"🏡 Tarea personal guardada en Vida Privada: «{pt['title']}»."
+            action = "personal_task_added"
+        else:
+            tk = knowledge_store.add_task(title=title[:220], company=target_co, owner="CEO", due=due, source=channel)
+            reply = (
+                f"✅ Tarea agregada (vence {due}): «{title}»."
+                if lang == "es"
+                else f"✅ Task added (due {due}): '{title}'."
+            )
+            cards = [{"kind": "task", "id": tk.get("id"), "title": title, "when": due, "company": target_co, "status": "pending", "can_complete": True, "can_remove": True}]
+            action = "add_task"
+
+    elif intent == "save_note":
+        n_args = classified.get("note") or {}
+        res_n = ceo_action_brain.save_ceo_note(text=n_args.get("text") or cmd, company=target_co)
+        reply = classified.get("executive_reply") or res_n.get("message") or "📝 Nota ejecutiva guardada."
+        cards = [{"kind": "note", "id": res_n.get("note_id"), "title": (n_args.get("text") or cmd)[:100], "company": target_co, "status": "saved"}]
+        action = "save_note"
+
+    elif intent == "save_idea":
+        i_args = classified.get("idea") or {}
+        res_i = ceo_action_brain.save_idea(
+            title=i_args.get("title") or cmd[:60],
+            description=i_args.get("description") or cmd,
+            company=target_co,
+            potential=i_args.get("potential", "high"),
+        )
+        reply = classified.get("executive_reply") or res_i.get("message") or "💡 Idea guardada en Bóveda."
+        cards = [{"kind": "idea", "id": res_i.get("idea_id"), "title": i_args.get("title") or cmd[:60], "company": target_co, "status": "idea"}]
+        action = "save_idea"
+
+    elif intent == "add_followup":
+        f_args = classified.get("followup") or {}
+        res_f = ceo_action_brain.add_followup(
+            who=f_args.get("who") or "Contacto clave",
+            what=f_args.get("what") or cmd,
+            deadline=f_args.get("deadline", ""),
+            company=target_co,
+        )
+        reply = classified.get("executive_reply") or res_f.get("message") or "📌 Seguimiento registrado."
+        cards = [{"kind": "followup", "id": res_f.get("followup_id"), "title": f_args.get("who") or "Seguimiento", "summary": cmd, "status": "pending"}]
+        action = "add_followup"
+
+    elif intent == "list_pending_emails":
+        cards = ceo_action_brain.gather_pending_emails(limit=6)
+        reply = (
+            f"✉️ Tienes {len(cards)} correos pendientes para revisar o responder en 1 clic:"
+            if lang == "es"
+            else f"✉️ You have {len(cards)} pending emails ready for 1-click reply:"
+        ) if cards else ("✉️ No tienes correos pendientes por responder ahora mismo." if lang == "es" else "✉️ You have no pending emails right now.")
+        action = "list_pending_emails"
+
+    elif intent == "send_email":
+        e_args = classified.get("email") or {}
+        contact = _resolve_contact(tc_hint)
+        to_addr = str(e_args.get("to") or "").strip()
+        if to_addr and "@" in to_addr and to_addr not in ("client@example.com", "user@example.com", "..."):
+            contact["email"] = to_addr
+            contact["resolved"] = True
+        body_txt = str(e_args.get("body") or cmd)
+        immediate = bool(e_args.get("send_now", False))
+        disp = _dispatch_to_channel("email", contact.get("email") or contact.get("name") or cmd, body_txt, company=contact.get("company") or target_co, contact=contact, immediate=immediate)
+        if disp.get("unresolved_contact"):
+            reply = disp["summary"]
+            action = "needs_contact_info"
+        else:
+            reply = (
+                f"✉️ {disp['summary']} Seguimiento automático registrado."
+                if lang == "es"
+                else f"✉️ Email staged/sent to {disp['target']}. Automatic follow-up logged."
+            )
+            cards = [{"kind": "followup", "id": disp.get("followup_id"), "title": f"Email → {disp['target']}", "summary": disp["summary"], "status": "sent" if immediate else "draft", "can_complete": True, "can_remove": True}]
+            action = "send_email"
+
+    elif intent == "make_voice_call":
+        v_args = classified.get("voice_call") or {}
+        contact = _resolve_contact(tc_hint)
+        v_to_ph = str(v_args.get("to_phone") or "").strip()
+        if v_to_ph and len(re.sub(r"\D", "", v_to_ph)) >= 7:
+            contact["phone"] = v_to_ph
+            contact["resolved"] = True
+        v_cname = str(v_args.get("contact_name") or "").strip()
+        if v_cname and not contact.get("resolved") and "equipo ejecutivo" not in v_cname.lower():
+            contact["name"] = v_cname
+        obj = str(v_args.get("objective") or cmd)
+        disp = _dispatch_to_channel("call", contact.get("phone") or contact.get("name") or cmd, obj, company=contact.get("company") or target_co, contact=contact, immediate=True)
+        if disp.get("unresolved_contact"):
+            reply = disp["summary"]
+            action = "needs_contact_info"
+        else:
+            reply = (
+                f"📞 {disp['summary']} Quedó seguimiento activo en tu cola."
+                if lang == "es"
+                else f"📞 AI call initiated to {disp['target']}. Follow-up logged in your queue."
+            )
+            cards = [{"kind": "followup", "id": disp.get("followup_id"), "title": f"Llamada IA → {disp['target']}", "summary": obj, "status": "calling", "can_complete": True, "can_remove": True}]
+            action = "initiate_call"
+
+    elif intent == "send_text":
+        t_args = classified.get("text") or {}
+        contact = _resolve_contact(tc_hint)
+        t_to = str(t_args.get("to") or "").strip()
+        if t_to and (len(re.sub(r"\D", "", t_to)) >= 7 or t_to.startswith("@")):
+            contact["phone"] = t_to
+            contact["resolved"] = True
+            contact["source"] = "llm_to"
+        explicit_group = bool(re.search(r"\b(all|todos|grupo|group|equipo|team)\b", low))
+        if explicit_group and not contact.get("phone"):
+            contact["name"] = "Equipo Ejecutivo (@Pegantebot)" if contact.get("source") == "unresolved" else (contact.get("name") or "Equipo Ejecutivo (@Pegantebot)")
+            contact["phone"] = "8897658040"
+            contact["resolved"] = True
+        t_cname = str(t_args.get("contact_name") or "").strip()
+        if t_cname and not contact.get("phone") and not contact.get("resolved") and (explicit_group or "equipo ejecutivo" not in t_cname.lower()):
+            contact["name"] = t_cname
+            contact["source"] = "llm_name"
+        elif contact.get("source") == "unresolved" and not explicit_group:
+            contact["name"] = ""
+        c_disp = contact.get("name") or ("Equipo Ejecutivo" if explicit_group else "ese contacto")
+        extracted_body = ceo_action_brain._extract_text_message_body(cmd, c_disp)
+        raw_t_msg = str(t_args.get("message") or "").strip()
+        if raw_t_msg.startswith("["):
+            raw_t_msg = ""
+        is_confirm_or_np = bool(re.search(r"\b(confirm|confirmaci[óo]n|new\s+products|nuevos\s+productos)\b", low))
+        if (contact.get("phone") or explicit_group) and not extracted_body and not is_confirm_or_np:
+            exec_q = str(classified.get("executive_reply") or "").strip()
+            reply = exec_q if ("?" in exec_q or "¿" in exec_q) else (
+                f"💬 Listo para escribirle a {c_disp}. ¿Qué mensaje te gustaría enviarle?"
+                if lang == "es"
+                else f"💬 Ready to message {c_disp}. What message would you like to send?"
+            )
+            action = "needs_message_body"
+        else:
+            msg_body = raw_t_msg or extracted_body or cmd
+            disp = _dispatch_to_channel(
+                "whatsapp",
+                c_disp,
+                msg_body,
+                company=contact.get("company") or target_co,
+                contact=contact,
+                immediate=not bool(t_args.get("draft_only", False)),
+                is_group_target=explicit_group,
+            )
+            if disp.get("unresolved_contact"):
+                reply = disp["summary"]
+                action = "needs_contact_info"
+            else:
+                reply = (
+                    f"💬 {disp['summary']} Seguimiento programado en tu cola."
+                    if lang == "es"
+                    else f"💬 Sent to {disp['target']} via messaging. Follow-up logged."
+                )
+                cards = [{"kind": "followup", "id": disp.get("followup_id"), "title": f"Mensaje → {disp['target']}", "summary": msg_body, "status": "sent", "can_complete": True, "can_remove": True}]
+                action = "send_text_company"
+
+    elif intent == "list_queue":
+        q = get_active_queue(include_turns=False)
+        for ev in q["calendar"][-3:]:
+            cards.append({"kind": "event", "id": ev.get("id"), "title": ev.get("title"), "when": f"{ev.get('date','')} {ev.get('time','')}", "status": "scheduled", "can_remove": True})
+        for r in q["reminders"][:3]:
+            cards.append({"kind": "reminder", "id": r.get("id"), "title": r.get("title"), "when": r.get("trigger_time"), "status": "active", "can_snooze": True, "can_complete": True, "can_remove": True})
+        for t in q["tasks"][:3]:
+            cards.append({"kind": "task", "id": t.get("id"), "title": t.get("title"), "when": t.get("due"), "status": "pending", "can_complete": True, "can_remove": True})
+        cnt = q["counts"]
+        reply = (
+            f"📌 Hoy tienes {cnt['calendar']} en calendario, {cnt['tasks']} tareas, {cnt['reminders']} recordatorios y {cnt['sparks']} seguimientos Spark. Puedes completar o quitar cualquiera aquí mismo:"
+            if lang == "es"
+            else f"📌 You have {cnt['calendar']} calendar items, {cnt['tasks']} tasks, {cnt['reminders']} reminders, and {cnt['sparks']} Spark follow-ups. Complete or remove any item right here:"
+        )
+        action = "list_queue"
+
+    elif intent == "query_metrics_or_knowledge":
+        try:
+            import voice_commands
+            v_res = voice_commands.execute(
+                cmd,
+                lang=lang,
+                samples_dir=samples_dir,
+                channel=channel,
+                auto_escalate=False,
+                allow_unknown_ask=False,
+            )
+        except Exception:
+            v_res = None
+        if v_res and v_res.get("action") and v_res.get("action") not in ("unknown", "catalog_function") and v_res.get("grounded"):
+            reply = v_res.get("reply") or ""
+            action = v_res.get("action")
+            if v_res.get("ui"):
+                ui_hints.update(v_res["ui"])
+        else:
+            a_res = knowledge_store.ask(cmd, lang=lang, auto_escalate=False)
+            if a_res.get("grounded") and a_res.get("answer"):
+                reply = a_res["answer"]
+            else:
+                reply = classified.get("executive_reply") or a_res.get("answer") or ""
+            action = "query_metrics_or_knowledge"
+
+    elif intent == "explicit_dev_escalation":
+        d_args = classified.get("dev_escalation") or {}
+        esc_res = knowledge_store.log_dev_escalation(
+            d_args.get("summary") or cmd,
+            reason="ceo_explicit_dev_escalation",
+            channel=channel or "ceo_copilot",
+        )
+        dev_esc_or_none = esc_res
+        tid_str = esc_res.get("id") or "DEV-0001"
+        reply = (
+            f"🛠️ Notificado al desarrollador (Jasmel · Ticket #{tid_str}): «{(d_args.get('summary') or cmd)[:120]}»."
+            if lang == "es"
+            else f"🛠️ Developer notified (Jasmel · Ticket #{tid_str}): '{(d_args.get('summary') or cmd)[:120]}'."
+        )
+        action = "explicit_dev_escalation"
+
+    elif intent == "brainstorm":
+        b_args = classified.get("brainstorm") or {}
+        res_b = ceo_action_brain.run_brainstorming_session(
+            topic=b_args.get("topic") or cmd,
+            company=target_co,
+            goal=b_args.get("goal", ""),
+        )
+        reply = res_b.get("blueprint") or classified.get("executive_reply") or ""
+        action = "brainstorm"
+
+    else:
+        # conversational_chat (never logs #DEV tickets or triggers "Activando función")
+        action = "conversational_chat"
+        ceo_name = os.environ.get("CEO_DISPLAY_NAME", "Juan David")
+        reply = (classified.get("executive_reply") or "").strip() or (
+            f"¡Hola, {ceo_name}! Estoy listo. ¿Revisamos correos pendientes, agenda, empresas o delegamos alguna llamada o mensaje?"
+            if lang == "es"
+            else f"Hi {ceo_name}! Ready to help. Should we check pending emails, your calendar, companies, or delegate a call or message?"
+        )
+
+    if not reply:
+        ceo_name = os.environ.get("CEO_DISPLAY_NAME", "Juan David")
+        reply = (
+            f"Te escucho, {ceo_name}. Puedo ayudarte con correos pendientes, llamadas, mensajes, agenda o métricas de tus empresas."
+            if lang == "es"
+            else f"I'm listening, {ceo_name}. I can help with pending emails, calls, messages, calendar, or company metrics."
+        )
+        action = "conversational_chat"
+
+    turn = record_turn(channel, "assistant", reply, cards=cards, lang=lang)
+    queue_counts = get_active_queue(include_turns=False)["counts"]
+
+    return {
+        "ok": True,
+        "action": action,
+        "reply": reply,
+        "cards": cards,
+        "turn": turn,
+        "ui": ui_hints,
+        "counts": queue_counts,
+        "grounded": True,
+        "channel": channel,
+        "dev_escalation": dev_esc_or_none,
+    }

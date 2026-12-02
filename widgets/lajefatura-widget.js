@@ -35,38 +35,38 @@
         fabBtn: "💬 CHATBOT · CONTROL",
         micFabBtn: "🎙️ HABLAR",
         chips: [
+          ["☀️ Resumen del Día", "resumen del día"],
+          ["🌆 Resumen 2da Parte (Al Minuto)", "resumen del día segunda parte"],
           ["📖 Todas las Funciones", "catálogo de funciones"],
           ["📹 55 Cámaras", "abrir cámaras"],
           ["🏢 UNITEC USA", "cambiar a unitec"],
           ["🏗️ BuildingApp", "cambiar a building"],
-          ["📝 + Nota", "nota: Revisar despacho de contenedores WPC en Miami"],
           ["📅 + Cita Google Cal", "agendar cita Revisión ejecutiva UNITEC y Building mañana a las 10:00"],
-          ["⏰ + Email Reminder", "recordatorio por correo Confirmar reporte de 55 cámaras mañana 09:00"],
           ["📰 Periódico PDF", "abrir periódico pdf"]
         ]
       },
       en: {
         title: "LA JEFATURA · MASTER VOICE & CHATBOT",
         sub: "Neural Voice · Full Menu, Link, Notes, Google Calendar & Email Control",
-        placeholder: "Speak or type (e.g. 'cam', 'uni', 'note:...', 'appointment tomorrow 3pm', 'email reminder...')…",
+        placeholder: "Speak or type (e.g. 'summary of the day', 'summary second part', 'cam', 'uni', 'note:...')…",
         listening: "🎙️ Listening live… speak now",
-        help: "Use full or close words: 'cameras / cam', 'unitec / uni', 'building / renders', 'espacios', 'nexus / crm', 'inbox', 'outcomes', 'newspaper pdf', 'note:...', 'schedule appointment tomorrow 3pm', or 'email reminder...'.",
-        unknown: "I couldn't match that exact item and I never guess. Try a close word like 'cam', 'uni', 'building', 'schedule appointment...', 'note:...', or 'functions catalog'.",
+        help: "Use full or close words: 'summary of the day', 'summary of the day second part', 'cameras / cam', 'unitec / uni', 'building / renders', 'espacios', 'nexus / crm', 'inbox', 'outcomes', 'newspaper pdf', 'note:...', 'schedule appointment tomorrow 3pm', or 'email reminder...'.",
+        unknown: "I couldn't match that exact item and I never guess. Try a close word like 'summary of the day', 'second part of the day', 'cam', 'uni', 'building', or 'functions catalog'.",
         offline: "Local brain mode active.",
-        open: "Ready, CEO. Click the microphone to talk or type below. I recognize close or partial words to open any menu, company, or link, save notes, sync appointments to Google Calendar in real time, and send email reminders.",
+        open: "Ready, CEO. Click the microphone to talk or type below. Ask for 'Summary of the day' or 'Summary of the day second part' (live up-to-the-minute data), or control any menu, company, note, or calendar appointment.",
         sendBtn: "SEND",
         micBtn: "🎙️ VOICE",
         stopBtn: "⏹️ DONE",
         fabBtn: "💬 CHATBOT · CONTROL",
         micFabBtn: "🎙️ SPEAK",
         chips: [
+          ["☀️ Summary of the Day", "summary of the day"],
+          ["🌆 Summary 2nd Part (Live Now)", "summary of the day second part"],
           ["📖 All Functions", "functions catalog"],
           ["📹 55 Cameras", "open cameras"],
           ["🏢 UNITEC USA", "switch to unitec"],
           ["🏗️ BuildingApp", "switch to building"],
-          ["📝 + Note", "note: Review WPC container dispatch in Miami"],
           ["📅 + Google Cal Event", "schedule appointment Executive review tomorrow at 10:00"],
-          ["⏰ + Email Reminder", "email reminder Confirm 55 cameras report tomorrow 09:00"],
           ["📰 Newspaper PDF", "open newspaper pdf"]
         ]
       }
@@ -196,6 +196,11 @@
         }
       } catch (_) {}
       try {
+        document.querySelectorAll("audio").forEach((el) => {
+          try { el.pause(); } catch (_) {}
+        });
+      } catch (_) {}
+      try {
         if ("speechSynthesis" in window) window.speechSynthesis.cancel();
       } catch (_) {}
       _setSpeakingUI(false);
@@ -238,6 +243,13 @@
       if (logIt) {
         state.log.push({ who: "lj", text, meta: extraMeta || null });
         renderLog();
+      }
+      // Single-Voice Rule: never auto-speak or collide while the 3D Splash is open
+      if (window._ljSplashSuppressesBgGreet || (window.CEOSplash3D && typeof window.CEOSplash3D.isOpen === "function" && window.CEOSplash3D.isOpen())) {
+        return;
+      }
+      if (window.CEOSplash3D && typeof window.CEOSplash3D.stopAll === "function") {
+        try { window.CEOSplash3D.stopAll(); } catch (_) {}
       }
       try {
         if (currentAudio) {
@@ -293,6 +305,7 @@
       const curLang = getLang();
       const T = getT();
       const ch = channelOverride || state.channel || "text";
+      const liveCh = ch === "voice" ? "voice" : "chat";
 
       state.log.push({ who: "user", text });
       renderLog();
@@ -301,14 +314,34 @@
         window.LJ_BEHAVIOR.track("voice_query", "master_command", { text, channel: ch });
       }
 
-      // Route ALL commands through the unified Server Voice & Close-Word Catalog Router (/api/voice/command)
-      fetch((CFG.api || "") + "/api/voice/command", {
+      if (window.LJCopilot && typeof window.LJCopilot.sendLiveTurn === "function") {
+        Promise.resolve(window.LJCopilot.sendLiveTurn(text, liveCh, true))
+          .then((res) => {
+            if (res && typeof window.updateMasterControlChatFeedback === "function") {
+              window.updateMasterControlChatFeedback(text, res);
+            }
+          })
+          .catch(() => {});
+        return { ok: true, delegated: true };
+      }
+
+      const headers = Object.assign({ "Content-Type": "application/json" }, CFG.token ? { "X-MC-Token": CFG.token } : {});
+      fetch((CFG.api || "") + "/api/assistant/live_turn", {
         method: "POST",
-        headers: Object.assign({ "Content-Type": "application/json" }, CFG.token ? { "X-MC-Token": CFG.token } : {}),
-        body: JSON.stringify({ command: text, tenant: CFG.tenant, lang: curLang, channel: ch }),
+        headers,
+        body: JSON.stringify({ command: text, channel: liveCh, lang: curLang }),
       })
-        .then(r => r.ok ? r.json() : Promise.reject(r.status))
-        .then(d => {
+        .then((r) => {
+          if (r.status === 404) {
+            return fetch((CFG.api || "") + "/api/voice/command", {
+              method: "POST",
+              headers,
+              body: JSON.stringify({ command: text, tenant: CFG.tenant, lang: curLang, channel: ch }),
+            }).then((r2) => (r2.ok ? r2.json() : Promise.reject(r2.status)));
+          }
+          return r.ok ? r.json() : Promise.reject(r.status);
+        })
+        .then((d) => {
           const replyLang = (d.ui && d.ui.set_lang) ? d.ui.set_lang : getLang();
           if (d.ui && typeof window.LJ_applyUi === "function") {
             window.LJ_applyUi(d.ui);
@@ -343,39 +376,42 @@
 
     /* ── Widget Styles & DOM ── */
     const css = `
-.lj-voice-touch{outline:2px solid #10b981 !important;box-shadow:0 0 0 6px rgba(16,185,129,.35) !important;transition:box-shadow .25s ease !important}
+.lj-voice-touch{outline:2px solid #18181b !important;box-shadow:0 0 0 6px rgba(24,24,27,.22) !important;transition:box-shadow .25s ease !important}
 #ljw{position:fixed;${CFG.position.includes("left") ? "left:20px" : "right:20px"};bottom:18px;z-index:9999;font-family:-apple-system,'SF Pro Display',Inter,Segoe UI,sans-serif}
 #ljw .fab-row{display:flex;align-items:center;gap:8px;justify-content:flex-end}
-#ljw .fab,#ljw .mic-fab,#ljw .stop-fab{padding:0 16px;height:44px;border-radius:999px;border:1px solid #cdb68c;cursor:pointer;font-size:11.5px;font-weight:800;letter-spacing:.06em;box-shadow:0 10px 28px rgba(0,0,0,.45);transition:.2s;display:inline-flex;align-items:center;justify-content:center;gap:7px}
-#ljw .fab{background:#ffffff;color:#12100d}
-#ljw .mic-fab{background:linear-gradient(135deg,#10b981,#059669);color:#ffffff;border-color:#10b981}
-#ljw .mic-fab.on{background:#EB5757;border-color:#EB5757;animation:ljpulse 1.1s infinite}
-#ljw .stop-fab{background:#EB5757;color:#ffffff;border-color:#EB5757;display:none}
+#ljw .fab,#ljw .mic-fab,#ljw .stop-fab{padding:0 16px;height:44px;border-radius:999px;border:1px solid #d4d4d8;cursor:pointer;font-size:11.5px;font-weight:800;letter-spacing:.06em;box-shadow:0 10px 28px rgba(0,0,0,.22);transition:.2s;display:inline-flex;align-items:center;justify-content:center;gap:7px}
+#ljw .fab{background:#ffffff !important;color:#111111 !important;border-color:#d4d4d8 !important}
+#ljw .fab *{color:#111111 !important}
+#ljw .mic-fab{background:#18181b !important;color:#ffffff !important;border-color:#18181b !important}
+#ljw .mic-fab *{color:#ffffff !important}
+#ljw .mic-fab.on{background:#27272a !important;border-color:#18181b !important;animation:ljpulse 1.1s infinite}
+#ljw .stop-fab{background:#18181b !important;color:#ffffff !important;border-color:#18181b !important;display:none}
+#ljw .stop-fab *{color:#ffffff !important}
 #ljw .fab:hover,#ljw .mic-fab:hover{transform:translateY(-1px)}
 #ljw .fab.on,#ljw.speaking .fab{animation:ljpulse 1.4s infinite}
-@keyframes ljpulse{50%{box-shadow:0 0 0 12px rgba(235,87,87,.32)}}
-#ljw .panel{position:absolute;bottom:56px;${CFG.position.includes("left") ? "left:0" : "right:0"};width:410px;max-width:94vw;max-height:580px;background:#ffffff;color:#18181b;border:1px solid #e5d8c0;border-radius:18px;box-shadow:0 22px 60px rgba(0,0,0,.55);display:none;flex-direction:column;overflow:hidden}
+@keyframes ljpulse{50%{box-shadow:0 0 0 12px rgba(24,24,27,.24)}}
+#ljw .panel{position:absolute;bottom:56px;${CFG.position.includes("left") ? "left:0" : "right:0"};width:410px;max-width:94vw;max-height:580px;background:#ffffff;color:#18181b;border:1px solid #d4d4d8;border-radius:18px;box-shadow:0 22px 60px rgba(0,0,0,.35);display:none;flex-direction:column;overflow:hidden}
 #ljw .panel.open{display:flex}
-#ljw .head{padding:12px 15px;background:#faf8f5;border-bottom:1px solid #ece7df;display:flex;justify-content:space-between;align-items:center;gap:8px}
-#ljw .head-title{color:#12100d;font-size:11.5px;font-weight:900;letter-spacing:.6px}
-#ljw .head-sub{color:#8e734b;font-size:10px;margin-top:2px;display:flex;align-items:center;gap:5px;font-weight:600}
+#ljw .head{padding:12px 15px;background:#f4f4f5;border-bottom:1px solid #e4e4e7;display:flex;justify-content:space-between;align-items:center;gap:8px}
+#ljw .head-title{color:#111111;font-size:11.5px;font-weight:900;letter-spacing:.6px}
+#ljw .head-sub{color:#52525b;font-size:10px;margin-top:2px;display:flex;align-items:center;gap:5px;font-weight:600}
 #ljw .wave{display:flex;gap:3px;align-items:center;height:16px}
-#ljw .wave span{width:3px;height:6px;background:#8e734b;border-radius:2px;transition:.2s}
+#ljw .wave span{width:3px;height:6px;background:#18181b;border-radius:2px;transition:.2s}
 #ljw.speaking .wave span{animation:ljwave .7s infinite ease-in-out}
 @keyframes ljwave{0%,100%{height:5px}50%{height:16px}}
-#ljw .chips{display:flex;flex-wrap:wrap;gap:5px;padding:8px 12px;border-bottom:1px solid #ece7df;background:#f8f6f2}
-#ljw .chip{background:#ffffff;border:1px solid #dcd5c7;color:#27272a;font-size:10.5px;font-weight:700;padding:4px 9px;border-radius:14px;cursor:pointer;transition:.15s}
-#ljw .chip:hover{background:#f5efe4;border-color:#8e734b;color:#12100d}
+#ljw .chips{display:flex;flex-wrap:wrap;gap:5px;padding:8px 12px;border-bottom:1px solid #e4e4e7;background:#fafafa}
+#ljw .chip{background:#ffffff;border:1px solid #d4d4d8;color:#18181b;font-size:10.5px;font-weight:700;padding:4px 9px;border-radius:14px;cursor:pointer;transition:.15s}
+#ljw .chip:hover{background:#18181b;border-color:#18181b;color:#ffffff}
 #ljw .log{flex:1;overflow-y:auto;padding:12px 14px;font-size:12.5px;min-height:190px;max-height:290px;background:#ffffff;color:#18181b}
 #ljw .msg{margin-bottom:9px;line-height:1.45;padding:8px 11px;border-radius:10px}
-#ljw .msg.user{background:#f5efe4;color:#12100d;border:1px solid #e5d8c0;margin-left:28px;text-align:right;font-weight:600}
-#ljw .msg.lj{background:#f8f6f2;color:#18181b;margin-right:12px;border-left:3px solid #8e734b}
-#ljw .fn-meta{margin-top:6px;padding:6px 8px;border-radius:8px;background:#ffffff;border:1px solid #e5d8c0;font-size:11px;line-height:1.4}
+#ljw .msg.user{background:#f4f4f5;color:#111111;border:1px solid #d4d4d8;margin-left:28px;text-align:right;font-weight:600}
+#ljw .msg.lj{background:#fafafa;color:#18181b;margin-right:12px;border-left:3px solid #18181b}
+#ljw .fn-meta{margin-top:6px;padding:6px 8px;border-radius:8px;background:#ffffff;border:1px solid #d4d4d8;font-size:11px;line-height:1.4}
 #ljw .fn-links{display:flex;gap:6px;flex-wrap:wrap;margin-top:5px}
-#ljw .fn-links a{display:inline-block;padding:3px 8px;border-radius:999px;background:#10b981;color:#fff;font-size:10px;font-weight:800;text-decoration:none}
-#ljw .input{display:flex;border-top:1px solid #ece7df;background:#ffffff;align-items:center}
+#ljw .fn-links a{display:inline-block;padding:3px 8px;border-radius:999px;background:#18181b;color:#ffffff !important;font-size:10px;font-weight:800;text-decoration:none}
+#ljw .input{display:flex;border-top:1px solid #e4e4e7;background:#ffffff;align-items:center}
 #ljw .input input{flex:1;background:none;border:0;color:#18181b;padding:12px 12px;font-size:12.5px;outline:none}
-#ljw .input button{background:none;border:0;color:#8e734b;font-size:12px;cursor:pointer;padding:0 10px;font-weight:800}`;
+#ljw .input button{background:none;border:0;color:#18181b;font-size:12px;cursor:pointer;padding:0 10px;font-weight:800}`;
 
     const style = document.createElement("style");
     style.textContent = css;
@@ -517,82 +553,235 @@
       }
     };
 
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const micRegistry = {};
+    window.LJVoice = window.LJVoice || {
+      activeOwner: null,
+      register(owner, stopFn) {
+        if (owner && typeof stopFn === "function") micRegistry[owner] = stopFn;
+      },
+      stopAllMics(exceptOwner) {
+        Object.keys(micRegistry).forEach((k) => {
+          if (k !== exceptOwner && typeof micRegistry[k] === "function") {
+            try { micRegistry[k](true); } catch (_) {}
+          }
+        });
+        if (exceptOwner !== "splash" && window.CEOSplash3D && typeof window.CEOSplash3D.stopAll === "function") {
+          try { window.CEOSplash3D.stopAll(); } catch (_) {}
+        }
+      },
+      acquire(owner) {
+        stopAudio();
+        this.stopAllMics(owner);
+        this.activeOwner = owner;
+      },
+      release(owner) {
+        if (this.activeOwner === owner) this.activeOwner = null;
+      },
+      formatSpeechError(code, langCode) {
+        const es = (langCode || "es") !== "en";
+        if (code === "not-allowed" || code === "service-not-allowed") {
+          return es
+            ? "Permiso de micrófono denegado o bloqueado por el navegador. Habilítalo en el ícono de la barra de dirección o escribe tu orden aquí."
+            : "Microphone permission denied or blocked. Enable it in the browser address bar or type your command here.";
+        }
+        if (code === "audio-capture") {
+          return es
+            ? "No se detectó micrófono disponible o está en uso por otra aplicación. Escribe tu orden en la caja de texto."
+            : "No microphone detected or it is busy. Type your command in the box.";
+        }
+        if (code === "network") {
+          return es
+            ? "El servicio de reconocimiento de voz del navegador no está disponible (error de red). Escribe tu orden directamente."
+            : "Browser speech recognition service unavailable (network error). Type your command directly.";
+        }
+        if (code === "no-speech") {
+          return es
+            ? "No se detectó voz. Intenta hablar más cerca o escribe tu orden aquí."
+            : "No speech detected. Try again or type your command here.";
+        }
+        if (code === "aborted") return "";
+        return es
+          ? `No se pudo iniciar el micrófono (${code}). Escribe tu orden aquí.`
+          : `Could not start microphone (${code}). Type your command here.`;
+      }
+    };
+
     let rec = null;
     let lastTranscript = "";
+    let silenceTimer = null;
+    let intentionalStop = false;
+
+    function surfaceMicNotice(msg, isError, focusEl) {
+      if (!msg) return;
+      state.log.push({ who: "lj", text: msg });
+      renderLog();
+      if (typeof window.updateMasterControlChatFeedback === "function") {
+        window.updateMasterControlChatFeedback("Micrófono", { action: isError ? "mic_error" : "mic_notice", reply: msg });
+      }
+      if (typeof window.showToast === "function") {
+        window.showToast(msg);
+      }
+      if (window.LJCopilot && typeof window.LJCopilot.showMicNotice === "function") {
+        window.LJCopilot.showMicNotice(msg, isError);
+      }
+      const target = focusEl || document.getElementById("masterControlChatInput") || input;
+      if (target && typeof target.focus === "function") {
+        try { target.focus(); } catch (_) {}
+      }
+    }
+
+    function resetMicUI() {
+      const curLang = getLang();
+      state.listening = false;
+      state.starting = false;
+      if (silenceTimer) { clearTimeout(silenceTimer); silenceTimer = null; }
+      fab.classList.remove("on");
+      if (micFab) { micFab.classList.remove("on"); micFab.textContent = getT().micFabBtn; }
+      $("#ljw-mic").textContent = getT().micBtn;
+      input.placeholder = getT().placeholder;
+      const mcBtn = document.getElementById("mcVoiceMicBtn");
+      if (mcBtn) {
+        mcBtn.classList.remove("is-listening");
+        mcBtn.textContent = curLang === "en" ? "🎙️ SPEAK" : "🎙️ HABLAR POR VOZ";
+      }
+    }
+
+    function stopMasterMic(silentAbort = false) {
+      intentionalStop = Boolean(silentAbort);
+      state.starting = false;
+      if (silenceTimer) { clearTimeout(silenceTimer); silenceTimer = null; }
+      if (rec) {
+        const r = rec;
+        rec = null;
+        try {
+          r.onstart = null;
+          r.onresult = null;
+          r.onend = null;
+          r.onerror = null;
+          r.stop();
+        } catch (_) {
+          try { if (typeof r.abort === "function") r.abort(); } catch (__) {}
+        }
+      }
+      if (silentAbort) lastTranscript = "";
+      resetMicUI();
+      window.LJVoice.release("master");
+    }
+    window.LJVoice.register("master", stopMasterMic);
 
     function startMic(targetInputEl = null) {
       const curLang = getLang();
       const T = getT();
-      stopAudio();
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+      if (state.listening || state.starting || rec) {
+        const toSend = lastTranscript.trim();
+        lastTranscript = "";
+        stopMasterMic(true);
+        if (toSend) {
+          input.value = "";
+          if (targetInputEl) targetInputEl.value = "";
+          const mcInp = document.getElementById("masterControlChatInput");
+          if (mcInp) mcInp.value = "";
+          state.channel = "voice";
+          execute(toSend, "voice");
+          state.channel = "text";
+        }
+        return;
+      }
+
+      state.starting = true;
+      window.LJVoice.acquire("master");
       const hasUnifiedBar = !!document.getElementById("mcVoiceChatBarSection");
       if (!hasUnifiedBar && !targetInputEl) {
         openPanelAndFocus(true);
       } else if (targetInputEl) {
         try { targetInputEl.focus(); } catch (_) {}
+      } else {
+        const mcInp = document.getElementById("masterControlChatInput");
+        if (mcInp) try { mcInp.focus(); } catch (_) {}
       }
 
       if (!SR) {
+        state.starting = false;
         const msgNoSr = curLang === "es"
-          ? "Tu navegador actual bloqueó el micrófono directo. Escribe tu orden en la caja de texto (reconozco palabras cercanas, notas, citas y recordatorios)."
-          : "Your browser blocked direct microphone access. Type your command in the box.";
-        state.log.push({ who: "lj", text: msgNoSr });
-        renderLog();
-        if (typeof window.updateMasterControlChatFeedback === "function") {
-          window.updateMasterControlChatFeedback("Micrófono", { action: "mic_notice", reply: msgNoSr });
-        }
-        if (targetInputEl) targetInputEl.focus();
-        else input.focus();
+          ? "Tu navegador no soporta reconocimiento de voz en vivo. Escribe tu orden en la caja de texto (reconozco palabras cercanas, notas, citas y recordatorios)."
+          : "Your browser does not support live speech recognition. Type your command in the box.";
+        surfaceMicNotice(msgNoSr, false, targetInputEl);
+        window.LJVoice.release("master");
         return;
       }
-      if (state.listening && rec) {
-        try { rec.stop(); } catch (_) {}
-        return;
+
+      if (rec) {
+        stopMasterMic(true);
+        state.starting = true;
+        window.LJVoice.acquire("master");
       }
+
       lastTranscript = "";
-      rec = new SR();
-      rec.lang = curLang === "en" ? "en-US" : "es-CO";
-      rec.interimResults = true;
-      rec.continuous = false;
-      rec.maxAlternatives = 1;
-      rec.onstart = () => {
+      intentionalStop = false;
+      const activeRec = new SR();
+      rec = activeRec;
+      activeRec.lang = curLang === "en" ? "en-US" : "es-CO";
+      activeRec.interimResults = true;
+      activeRec.continuous = true;
+      activeRec.maxAlternatives = 1;
+
+      function flushAndStop() {
+        if (silenceTimer) { clearTimeout(silenceTimer); silenceTimer = null; }
+        const toRun = lastTranscript.trim();
+        lastTranscript = "";
+        stopMasterMic(true);
+        if (toRun) {
+          input.value = "";
+          if (targetInputEl) targetInputEl.value = "";
+          const mcInp = document.getElementById("masterControlChatInput");
+          if (mcInp) mcInp.value = "";
+          state.channel = "voice";
+          execute(toRun, "voice");
+          state.channel = "text";
+        }
+      }
+
+      activeRec.onstart = () => {
+        state.starting = false;
         state.listening = true;
         fab.classList.add("on");
         if (micFab) { micFab.classList.add("on"); micFab.textContent = "⏹️ ESCUCHANDO…"; }
         $("#ljw-mic").textContent = T.stopBtn;
         input.placeholder = T.listening;
         const mcBtn = document.getElementById("mcVoiceMicBtn");
-        if (mcBtn) { mcBtn.textContent = "⏹️ ESCUCHANDO EN VIVO… (CLIC PARA ENVIAR)"; mcBtn.style.background = "#EB5757"; }
-      };
-      rec.onresult = (e) => {
-        let interim = "";
-        let finalTxt = "";
-        for (let i = e.resultIndex; i < e.results.length; i++) {
-          const tr = e.results[i][0].transcript;
-          if (e.results[i].isFinal) finalTxt += tr;
-          else interim += tr;
+        if (mcBtn) {
+          mcBtn.classList.add("is-listening");
+          mcBtn.textContent = curLang === "en" ? "⏹️ LISTENING…" : "⏹️ ESCUCHANDO…";
         }
-        const combined = (finalTxt || interim || "").trim();
+      };
+      activeRec.onresult = (e) => {
+        let combined = "";
+        for (let i = 0; i < e.results.length; i++) {
+          const tr = (e.results[i][0] && e.results[i][0].transcript) || "";
+          if (tr) combined += (combined ? " " : "") + tr.trim();
+        }
+        combined = combined.trim();
         if (combined) {
           lastTranscript = combined;
           input.value = combined;
           if (targetInputEl) targetInputEl.value = combined;
           const mcInp = document.getElementById("masterControlChatInput");
           if (mcInp) mcInp.value = combined;
+          if (silenceTimer) clearTimeout(silenceTimer);
+          silenceTimer = setTimeout(() => { flushAndStop(); }, 2400);
         }
       };
-      rec.onend = () => {
-        state.listening = false;
-        fab.classList.remove("on");
-        if (micFab) { micFab.classList.remove("on"); micFab.textContent = getT().micFabBtn; }
-        $("#ljw-mic").textContent = getT().micBtn;
-        input.placeholder = getT().placeholder;
-        const mcBtn = document.getElementById("mcVoiceMicBtn");
-        if (mcBtn) { mcBtn.textContent = "🎙️ HABLAR POR VOZ"; mcBtn.style.background = "#10B981"; }
-        if (lastTranscript.trim()) {
-          const toRun = lastTranscript.trim();
-          lastTranscript = "";
+      activeRec.onend = () => {
+        const toRun = (!intentionalStop && lastTranscript.trim()) ? lastTranscript.trim() : "";
+        lastTranscript = "";
+        if (rec === activeRec) rec = null;
+        resetMicUI();
+        window.LJVoice.release("master");
+        if (toRun) {
           input.value = "";
+          if (targetInputEl) targetInputEl.value = "";
           const mcInp = document.getElementById("masterControlChatInput");
           if (mcInp) mcInp.value = "";
           state.channel = "voice";
@@ -600,24 +789,30 @@
           state.channel = "text";
         }
       };
-      rec.onerror = (ev) => {
-        state.listening = false;
-        fab.classList.remove("on");
-        if (micFab) { micFab.classList.remove("on"); micFab.textContent = getT().micFabBtn; }
-        $("#ljw-mic").textContent = getT().micBtn;
-        const mcBtn = document.getElementById("mcVoiceMicBtn");
-        if (mcBtn) { mcBtn.textContent = "🎙️ HABLAR POR VOZ"; mcBtn.style.background = "#10B981"; }
-        if (ev && ev.error === "not-allowed") {
-          state.log.push({
-            who: "lj",
-            text: "Permiso de micrófono denegado en el navegador. Haz clic en el ícono de candado/micrófono de la barra de dirección para permitirlo, o escribe tu comando aquí abajo."
-          });
-          renderLog();
+      activeRec.onerror = (ev) => {
+        const code = (ev && ev.error) ? String(ev.error) : "unknown";
+        if (code === "no-speech" && lastTranscript.trim()) {
+          flushAndStop();
+          return;
+        }
+        if (rec === activeRec) rec = null;
+        resetMicUI();
+        window.LJVoice.release("master");
+        if (code !== "aborted" && !intentionalStop) {
+          surfaceMicNotice(window.LJVoice.formatSpeechError(code, curLang), code !== "no-speech", targetInputEl);
         }
       };
       try {
-        rec.start();
-      } catch (_) {}
+        activeRec.start();
+      } catch (err) {
+        if (rec === activeRec) rec = null;
+        resetMicUI();
+        window.LJVoice.release("master");
+        const errMsg = curLang === "es"
+          ? `No se pudo iniciar el micrófono (${(err && err.message) || "no disponible"}). Escribe tu orden aquí.`
+          : `Could not start microphone (${(err && err.message) || "unavailable"}). Type your command here.`;
+        surfaceMicNotice(errMsg, true, targetInputEl);
+      }
     }
 
     window.LJ.startMic = startMic;

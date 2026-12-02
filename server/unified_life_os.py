@@ -1,0 +1,746 @@
+"""Unified Private + Business CEO Operating System (`server/unified_life_os.py`).
+
+Brings together:
+1. Private Life + Business Portfolio compartment spaces (`space = personal | business | all | <company>`).
+2. Scoped persistent temporal memory (`executive_memory` — Mem0 / Graphiti pattern).
+3. Spark / Cora Email Gatekeeper & Noise Quarantine triage.
+4. 30-Minute Pre-Meeting Dossier generator (Granola / Chief-of-Staff pattern).
+5. Motion-style conflict-aware auto-timeblocking across personal + business calendars.
+6. RFC-5545 `/api/calendar.ics` live calendar feed export.
+7. Mobile "Walk-and-Talk" intake + approval-gated `browser-use` portal task queue.
+
+Zero fabricated telemetry: every record comes from `mc.db` or explicit user actions.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+import importlib.util
+import json
+import os
+import re
+import sqlite3
+import time
+import uuid
+from typing import Any
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+DB = os.environ.get("MC_DB_PATH") or os.path.join(ROOT, "data", "mc.db")
+os.makedirs(os.path.dirname(DB), exist_ok=True)
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS personal_tasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    category TEXT DEFAULT 'general',
+    due_date TEXT DEFAULT '',
+    priority TEXT DEFAULT 'medium',
+    status TEXT DEFAULT 'pending',
+    notes TEXT DEFAULT '',
+    ts REAL
+);
+
+CREATE TABLE IF NOT EXISTS personal_habits (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    slot TEXT DEFAULT 'morning',
+    streak_days INTEGER DEFAULT 0,
+    completed_today INTEGER DEFAULT 0,
+    target TEXT DEFAULT 'Daily',
+    icon TEXT DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS personal_contacts (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    relationship TEXT DEFAULT 'vip',
+    phone TEXT DEFAULT '',
+    email TEXT DEFAULT '',
+    birthday TEXT DEFAULT '',
+    preferences TEXT DEFAULT '',
+    notes TEXT DEFAULT '',
+    last_contact_at TEXT DEFAULT '',
+    created_at REAL
+);
+
+CREATE TABLE IF NOT EXISTS executive_memory (
+    id TEXT PRIMARY KEY,
+    space TEXT NOT NULL DEFAULT 'business',
+    category TEXT NOT NULL DEFAULT 'fact',
+    subject TEXT DEFAULT '',
+    content TEXT NOT NULL,
+    provenance TEXT NOT NULL DEFAULT 'stated',
+    valid_from TEXT DEFAULT '',
+    valid_until TEXT DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'active',
+    created_at REAL
+);
+CREATE INDEX IF NOT EXISTS ix_exec_mem_space ON executive_memory(space, status);
+
+CREATE TABLE IF NOT EXISTS browser_tasks (
+    id TEXT PRIMARY KEY,
+    space TEXT DEFAULT 'business',
+    portal_url TEXT NOT NULL,
+    goal TEXT NOT NULL,
+    status TEXT DEFAULT 'pending_approval',
+    result_summary TEXT DEFAULT '',
+    created_at REAL,
+    updated_at REAL
+);
+"""
+
+
+def _con(db_path: str | None = None) -> sqlite3.Connection:
+    target = str(db_path or DB)
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    c = sqlite3.connect(target, timeout=30.0)
+    c.row_factory = sqlite3.Row
+    c.execute("PRAGMA busy_timeout=30000")
+    try:
+        c.execute("PRAGMA journal_mode=WAL")
+    except Exception:
+        pass
+    c.executescript(SCHEMA)
+    return c
+
+
+# ── 1. Scoped Temporal Memory (Mem0 / Graphiti Pattern) ──────────────────────
+
+def remember(
+    content: str,
+    space: str = "business",
+    category: str = "fact",
+    subject: str = "",
+    provenance: str = "stated",
+    valid_until: str = "",
+    db_path: str | None = None,
+) -> dict[str, Any]:
+    text = (content or "").strip()
+    if not text:
+        return {"ok": False, "error": "content is required"}
+    mid = "MEM-" + uuid.uuid4().hex[:8]
+    now = time.time()
+    today = datetime.now().strftime("%Y-%m-%d")
+    sp = (space or "business").strip().lower()
+    cat = (category or "fact").strip().lower()
+    prov = provenance if provenance in ("stated", "verified", "observed", "ai") else "stated"
+    c = _con(db_path)
+    c.execute(
+        """INSERT INTO executive_memory
+           (id, space, category, subject, content, provenance, valid_from, valid_until, status, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)""",
+        (mid, sp, cat, (subject or "")[:120], text[:1000], prov, today, (valid_until or "")[:32], now),
+    )
+    c.commit()
+    c.close()
+    return {
+        "ok": True,
+        "id": mid,
+        "space": sp,
+        "category": cat,
+        "subject": subject,
+        "content": text,
+        "provenance": prov,
+        "valid_from": today,
+    }
+
+
+def recall(
+    query: str = "",
+    space: str = "all",
+    limit: int = 20,
+    db_path: str | None = None,
+) -> list[dict[str, Any]]:
+    c = _con(db_path)
+    sql = "SELECT * FROM executive_memory WHERE status='active'"
+    params: list[Any] = []
+    if space and space != "all":
+        sql += " AND space=?"
+        params.append(space.strip().lower())
+    if query and query.strip():
+        q = f"%{query.strip().lower()}%"
+        sql += " AND (lower(content) LIKE ? OR lower(subject) LIKE ? OR lower(category) LIKE ?)"
+        params.extend([q, q, q])
+    sql += " ORDER BY created_at DESC LIMIT ?"
+    params.append(int(limit))
+    rows = [dict(r) for r in c.execute(sql, params).fetchall()]
+    c.close()
+    return rows
+
+
+def forget(memory_id: str, db_path: str | None = None) -> dict[str, Any]:
+    c = _con(db_path)
+    cur = c.execute("UPDATE executive_memory SET status='archived' WHERE id=?", (str(memory_id).strip(),))
+    c.commit()
+    changed = cur.rowcount
+    c.close()
+    return {"ok": changed > 0, "id": memory_id, "archived": changed > 0}
+
+
+# ── 2. Private Life Tasks, Habits & Personal CRM Contacts ────────────────────
+
+def add_personal_task(
+    title: str,
+    category: str = "general",
+    priority: str = "medium",
+    due_date: str = "",
+    notes: str = "",
+    db_path: str | None = None,
+) -> dict[str, Any]:
+    clean = (title or "").strip()
+    if not clean:
+        return {"ok": False, "error": "title is required"}
+    c = _con(db_path)
+    cur = c.execute(
+        """INSERT INTO personal_tasks (title, category, due_date, priority, status, notes, ts)
+           VALUES (?, ?, ?, ?, 'pending', ?, ?)""",
+        (clean[:220], (category or "general").lower(), due_date or datetime.now().strftime("%Y-%m-%d"),
+         (priority or "medium").lower(), (notes or "")[:500], time.time()),
+    )
+    tid = cur.lastrowid
+    c.commit()
+    c.close()
+    return {"ok": True, "id": tid, "title": clean, "category": category, "space": "personal"}
+
+
+def toggle_personal_task(task_id: int, db_path: str | None = None) -> dict[str, Any]:
+    c = _con(db_path)
+    row = c.execute("SELECT status FROM personal_tasks WHERE id=?", (int(task_id),)).fetchone()
+    if not row:
+        c.close()
+        return {"ok": False, "error": "personal task not found"}
+    new_st = "completed" if row["status"] == "pending" else "pending"
+    c.execute("UPDATE personal_tasks SET status=? WHERE id=?", (new_st, int(task_id)))
+    c.commit()
+    c.close()
+    return {"ok": True, "id": int(task_id), "status": new_st}
+
+
+def upsert_personal_contact(
+    name: str,
+    relationship: str = "vip",
+    phone: str = "",
+    email: str = "",
+    birthday: str = "",
+    preferences: str = "",
+    notes: str = "",
+    db_path: str | None = None,
+) -> dict[str, Any]:
+    clean = (name or "").strip()
+    if not clean:
+        return {"ok": False, "error": "name is required"}
+    clean_phone = (phone or "").strip()[:40]
+    clean_email = (email or "").strip()[:120]
+    c = _con(db_path)
+    existing = c.execute(
+        """SELECT * FROM personal_contacts
+           WHERE lower(name)=lower(?)
+              OR (? != '' AND lower(email)=lower(?))
+              OR (? != '' AND phone=?)
+           ORDER BY created_at DESC LIMIT 1""",
+        (clean[:120], clean_email, clean_email, clean_phone, clean_phone),
+    ).fetchone()
+    now_ts = time.time()
+    today_s = datetime.now().strftime("%Y-%m-%d")
+    if existing:
+        cid = existing["id"]
+        c.execute(
+            """UPDATE personal_contacts
+               SET name=?, relationship=?, phone=?, email=?, birthday=?,
+                   preferences=?, notes=?, last_contact_at=?
+               WHERE id=?""",
+            (
+                clean[:120],
+                (relationship or existing["relationship"] or "vip")[:60],
+                clean_phone or existing["phone"] or "",
+                clean_email or existing["email"] or "",
+                (birthday or existing["birthday"] or "")[:32],
+                (preferences or existing["preferences"] or "")[:300],
+                (notes or existing["notes"] or "")[:500],
+                today_s,
+                cid,
+            ),
+        )
+        updated = True
+    else:
+        cid = "PC-" + uuid.uuid4().hex[:8]
+        c.execute(
+            """INSERT INTO personal_contacts
+               (id, name, relationship, phone, email, birthday, preferences, notes, last_contact_at, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (cid, clean[:120], (relationship or "vip")[:60], clean_phone, clean_email,
+             (birthday or "")[:32], (preferences or "")[:300], (notes or "")[:500], today_s, now_ts),
+        )
+        updated = False
+    c.commit()
+    c.close()
+    return {"ok": True, "id": cid, "name": clean, "updated": updated}
+
+
+def get_personal_space(db_path: str | None = None) -> dict[str, Any]:
+    c = _con(db_path)
+    tasks = [dict(r) for r in c.execute(
+        "SELECT * FROM personal_tasks ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, id DESC LIMIT 40"
+    ).fetchall()]
+    habits = [dict(r) for r in c.execute("SELECT * FROM personal_habits ORDER BY id ASC LIMIT 20").fetchall()]
+    contacts = [dict(r) for r in c.execute("SELECT * FROM personal_contacts ORDER BY created_at DESC LIMIT 30").fetchall()]
+    memories = [dict(r) for r in c.execute(
+        "SELECT * FROM executive_memory WHERE space='personal' AND status='active' ORDER BY created_at DESC LIMIT 20"
+    ).fetchall()]
+    c.close()
+    pending = sum(1 for t in tasks if t.get("status") == "pending")
+    return {
+        "ok": True,
+        "space": "personal",
+        "counts": {
+            "pending_tasks": pending,
+            "total_tasks": len(tasks),
+            "habits": len(habits),
+            "contacts": len(contacts),
+            "memories": len(memories),
+        },
+        "tasks": tasks,
+        "habits": habits,
+        "contacts": contacts,
+        "memories": memories,
+    }
+
+
+# ── 3. Spark / Cora Email Gatekeeper Summary ─────────────────────────────────
+
+def get_email_gatekeeper_summary(db_path: str | None = None) -> dict[str, Any]:
+    """Classify stored inbox emails into VIP/Human vs Newsletters & Receipts."""
+    import google_workspace
+    c = _con(db_path)
+    rows = []
+    try:
+        rows = [dict(r) for r in c.execute(
+            "SELECT * FROM email_summaries ORDER BY rowid DESC LIMIT 40"
+        ).fetchall()]
+    except Exception:
+        rows = []
+    c.close()
+
+    buckets: dict[str, list[dict[str, Any]]] = {
+        "vip_human": [],
+        "newsletter_digest": [],
+        "automated_receipt": [],
+    }
+    for r in rows:
+        sender = str(r.get("sender") or "")
+        subj = str(r.get("subject") or "")
+        summ = str(r.get("summary") or "")
+        tag = google_workspace.classify_email_gatekeeper(sender, subj, summ)
+        item = {
+            "id": r.get("id"),
+            "sender": sender,
+            "subject": subj,
+            "summary": summ[:200],
+            "company": r.get("company") or "general",
+            "triage": tag,
+        }
+        buckets.setdefault(tag, []).append(item)
+
+    return {
+        "ok": True,
+        "counts": {k: len(v) for k, v in buckets.items()},
+        "vip_human": buckets["vip_human"][:15],
+        "newsletter_digest": buckets["newsletter_digest"][:10],
+        "automated_receipt": buckets["automated_receipt"][:10],
+    }
+
+
+# ── 4. 30-Minute Pre-Meeting Dossier (Chief-of-Staff Pattern) ────────────────
+
+def build_meeting_prep(hours: int = 24, db_path: str | None = None) -> dict[str, Any]:
+    """Assemble grounded pre-meeting dossiers for upcoming scheduled events."""
+    c = _con(db_path)
+    now_dt = datetime.now()
+    today = now_dt.strftime("%Y-%m-%d")
+    max_date = (now_dt + timedelta(hours=max(1, int(hours or 24)))).strftime("%Y-%m-%d")
+    events = []
+    try:
+        events = [dict(r) for r in c.execute(
+            "SELECT * FROM events WHERE date >= ? AND date <= ? ORDER BY date ASC, time ASC LIMIT 12",
+            (today, max_date),
+        ).fetchall()]
+        if not events:
+            events = [dict(r) for r in c.execute(
+                "SELECT * FROM events WHERE date >= ? ORDER BY date ASC, time ASC LIMIT 8",
+                (today,),
+            ).fetchall()]
+    except Exception:
+        events = []
+
+    memories = [dict(r) for r in c.execute(
+        "SELECT space, category, subject, content FROM executive_memory WHERE status='active' ORDER BY created_at DESC LIMIT 40"
+    ).fetchall()]
+    open_tasks = []
+    try:
+        t_cols = {r[1] for r in c.execute("PRAGMA table_info(tasks)").fetchall()}
+        due_col = "due" if "due" in t_cols else ("due_date" if "due_date" in t_cols else "''")
+        open_tasks = [dict(r) for r in c.execute(
+            f"SELECT id, title, company, {due_col} AS due FROM tasks WHERE status!='done' ORDER BY rowid DESC LIMIT 30"
+        ).fetchall()]
+    except Exception:
+        pass
+    recent_emails = []
+    try:
+        recent_emails = [dict(r) for r in c.execute(
+            "SELECT sender, subject, summary, company FROM email_summaries ORDER BY rowid DESC LIMIT 25"
+        ).fetchall()]
+    except Exception:
+        pass
+    c.close()
+
+    dossiers = []
+    for ev in events:
+        title = str(ev.get("title") or "")
+        comp = str(ev.get("company") or "all").lower()
+        tokens = [w for w in re.findall(r"[a-zA-Z0-9áéíóúñ]{4,}", title.lower()) if w not in ("reunion", "meeting", "llamada", "call", "para", "with")]
+
+        def _matches(text: str, item_comp: str = "") -> bool:
+            low = (text or "").lower()
+            if comp not in ("all", "general", "") and comp == (item_comp or "").lower():
+                return True
+            return any(t in low for t in tokens[:5])
+
+        rel_tasks = [t for t in open_tasks if _matches(str(t.get("title", "")), str(t.get("company", "")))][:3]
+        rel_emails = [e for e in recent_emails if _matches(f"{e.get('sender','')} {e.get('subject','')}", str(e.get("company", "")))][:3]
+        rel_mem = [m for m in memories if _matches(f"{m.get('subject','')} {m.get('content','')}", str(m.get("space", "")))][:3]
+        dossiers.append({
+            "event_id": ev.get("id"),
+            "title": title,
+            "date": ev.get("date"),
+            "time": ev.get("time"),
+            "company": comp,
+            "notes": ev.get("notes") or "",
+            "related_tasks": rel_tasks,
+            "related_emails": rel_emails,
+            "related_memories": rel_mem,
+        })
+
+    return {
+        "ok": True,
+        "generated_at": now_dt.strftime("%Y-%m-%d %H:%M"),
+        "hours_window": int(hours or 24),
+        "count": len(dossiers),
+        "dossiers": dossiers,
+    }
+
+
+# ── 5. Motion-Style Conflict-Aware Auto-Timeblocking ─────────────────────────
+
+def _hm_to_min(hm: str) -> int | None:
+    m = re.match(r"^\s*(\d{1,2}):(\d{2})", str(hm or ""))
+    if not m:
+        return None
+    return int(m.group(1)) * 60 + int(m.group(2))
+
+
+def _min_to_hm(total: int) -> str:
+    return f"{total // 60:02d}:{total % 60:02d}"
+
+
+def conflict_aware_timeblock(
+    target_date: str = "",
+    space: str = "all",
+    max_blocks: int = 4,
+    block_minutes: int = 30,
+    apply: bool = True,
+    db_path: str | None = None,
+) -> dict[str, Any]:
+    """Find genuine non-overlapping free slots (09:00–18:30) and preview or schedule open tasks."""
+    import knowledge_store
+    day = target_date.strip() or datetime.now().strftime("%Y-%m-%d")
+    c = _con(db_path)
+
+    occupied: list[tuple[int, int]] = []
+    existing_titles: set[str] = set()
+    try:
+        for r in c.execute("SELECT title, time, duration FROM events WHERE date=?", (day,)).fetchall():
+            existing_titles.add(str(r["title"] or "").strip().lower())
+            s_min = _hm_to_min(r["time"])
+            if s_min is not None:
+                dur = int(r["duration"] or 30)
+                occupied.append((s_min, s_min + max(15, dur)))
+    except Exception:
+        pass
+
+    candidates: list[tuple[str, str]] = []
+    if space in ("all", "personal"):
+        for r in c.execute("SELECT title FROM personal_tasks WHERE status='pending' ORDER BY id ASC LIMIT 8").fetchall():
+            candidates.append((f"[Personal] {r['title']}", "personal"))
+    if space in ("all", "business") or space not in ("personal",):
+        try:
+            for r in c.execute("SELECT title, company FROM tasks WHERE status!='done' ORDER BY rowid DESC LIMIT 10").fetchall():
+                co = str(r["company"] or "general")
+                if space not in ("all", "business") and co.lower() != space.lower():
+                    continue
+                candidates.append((str(r["title"]), co))
+        except Exception:
+            pass
+    c.close()
+
+    def _is_free(start_m: int, end_m: int) -> bool:
+        for o_start, o_end in occupied:
+            if start_m < o_end and end_m > o_start:
+                return False
+        return True
+
+    now_dt = datetime.now()
+    cursor_m = 9 * 60
+    if day == now_dt.strftime("%Y-%m-%d"):
+        rounded = ((now_dt.hour * 60 + now_dt.minute + 29) // 30) * 30
+        cursor_m = max(cursor_m, rounded)
+
+    scheduled = []
+    for title, comp in candidates:
+        if len(scheduled) >= max_blocks:
+            break
+        if title.strip().lower() in existing_titles:
+            continue
+        placed = False
+        while cursor_m + block_minutes <= 18 * 60 + 30:
+            if _is_free(cursor_m, cursor_m + block_minutes):
+                hm = _min_to_hm(cursor_m)
+                if not apply:
+                    eid = "PREVIEW-" + uuid.uuid4().hex[:6]
+                elif db_path:
+                    c2 = _con(db_path)
+                    eid = "EV-" + uuid.uuid4().hex[:8]
+                    c2.execute(
+                        "INSERT INTO events (id, title, date, time, duration, company, notes, source, status, ts) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                        (eid, title[:120], day, hm, block_minutes, comp, "Motion-style conflict-aware timeblock", "unified_timeblock", "scheduled", time.time()),
+                    )
+                    c2.commit()
+                    c2.close()
+                else:
+                    ev = knowledge_store.add_event(
+                        title=title[:120], date=day, time_=hm, duration=block_minutes,
+                        company=comp, notes="Motion-style conflict-aware timeblock", source="unified_timeblock",
+                    )
+                    eid = ev.get("id")
+                occupied.append((cursor_m, cursor_m + block_minutes))
+                existing_titles.add(title.strip().lower())
+                scheduled.append({
+                    "id": eid,
+                    "title": title[:120],
+                    "date": day,
+                    "time": hm,
+                    "duration": block_minutes,
+                    "company": comp,
+                    "preview_only": not bool(apply),
+                })
+                cursor_m += block_minutes + 15
+                placed = True
+                break
+            cursor_m += 15
+        if not placed:
+            break
+
+    return {
+        "ok": True,
+        "date": day,
+        "space": space,
+        "applied": bool(apply),
+        "dry_run": not bool(apply),
+        "scheduled_count": len(scheduled),
+        "scheduled": scheduled,
+    }
+
+
+# ── 6. RFC-5545 Live Calendar ICS Export (`/api/calendar.ics`) ───────────────
+
+def export_calendar_ics(space: str = "all", db_path: str | None = None) -> str:
+    c = _con(db_path)
+    rows = []
+    try:
+        rows = [dict(r) for r in c.execute("SELECT * FROM events ORDER BY date ASC, time ASC LIMIT 100").fetchall()]
+    except Exception:
+        rows = []
+    c.close()
+
+    lines = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//La Jefatura//Unified CEO Mission Control//EN",
+        "X-WR-CALNAME:La Jefatura — CEO Unified Calendar",
+    ]
+    for r in rows:
+        co = str(r.get("company") or "all").lower()
+        if space == "personal" and co != "personal":
+            continue
+        if space == "business" and co == "personal":
+            continue
+        d_raw = str(r.get("date") or "").replace("-", "")
+        if len(d_raw) != 8 or not d_raw.isdigit():
+            continue
+        t_min = _hm_to_min(str(r.get("time") or "09:00")) or 540
+        dur = int(r.get("duration") or 30)
+        start_s = f"{d_raw}T{_min_to_hm(t_min).replace(':', '')}00"
+        end_s = f"{d_raw}T{_min_to_hm(min(23 * 60 + 55, t_min + dur)).replace(':', '')}00"
+        summary = str(r.get("title") or "Event").replace("\n", " ").replace(",", "\\,")
+        desc = str(r.get("notes") or "").replace("\n", " ").replace(",", "\\,")
+        uid = f"{r.get('id') or uuid.uuid4().hex[:8]}@lajefatura.local"
+        lines.extend([
+            "BEGIN:VEVENT",
+            f"UID:{uid}",
+            f"DTSTART:{start_s}",
+            f"DTEND:{end_s}",
+            f"SUMMARY:[{co.upper()}] {summary}",
+            f"DESCRIPTION:{desc}",
+            "END:VEVENT",
+        ])
+    lines.append("END:VCALENDAR")
+    return "\r\n".join(lines) + "\r\n"
+
+
+# ── 7. Approval-Gated `browser-use` Portal Task Queue ────────────────────────
+
+def queue_browser_task(
+    portal_url: str,
+    goal: str,
+    space: str = "business",
+    db_path: str | None = None,
+) -> dict[str, Any]:
+    url = (portal_url or "").strip()
+    g = (goal or "").strip()
+    if not (url and g):
+        return {"ok": False, "error": "portal_url and goal are required"}
+    tid = "BRW-" + uuid.uuid4().hex[:8]
+    now = time.time()
+    c = _con(db_path)
+    c.execute(
+        "INSERT INTO browser_tasks (id, space, portal_url, goal, status, result_summary, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
+        (tid, space, url[:300], g[:600], "pending_approval", "", now, now),
+    )
+    c.commit()
+    c.close()
+    has_bu = importlib.util.find_spec("browser_use") is not None
+    return {
+        "ok": True,
+        "id": tid,
+        "portal_url": url,
+        "goal": g,
+        "status": "pending_approval",
+        "browser_use_installed": has_bu,
+        "note": "Queued under Mode C approval. Install `pip install browser-use` to enable automated execution." if not has_bu else "Queued under Mode C approval; ready for browser-use execution.",
+    }
+
+
+def update_browser_task(
+    task_id: str,
+    action: str = "approve",
+    result_summary: str = "",
+    db_path: str | None = None,
+) -> dict[str, Any]:
+    tid = (task_id or "").strip()
+    if not tid:
+        return {"ok": False, "error": "task_id is required"}
+    act = (action or "approve").strip().lower()
+    st_map = {
+        "approve": "approved",
+        "approved": "approved",
+        "complete": "completed",
+        "done": "completed",
+        "cancel": "cancelled",
+        "remove": "cancelled",
+        "reject": "cancelled",
+    }
+    new_st = st_map.get(act, "approved")
+    c = _con(db_path)
+    cur = c.execute(
+        "UPDATE browser_tasks SET status=?, result_summary=CASE WHEN ?!='' THEN ? ELSE result_summary END, updated_at=? WHERE id=?",
+        (new_st, result_summary[:500], result_summary[:500], time.time(), tid),
+    )
+    c.commit()
+    changed = cur.rowcount
+    c.close()
+    return {"ok": changed > 0, "id": tid, "status": new_st}
+
+
+def list_browser_tasks(db_path: str | None = None) -> dict[str, Any]:
+    c = _con(db_path)
+    rows = [dict(r) for r in c.execute("SELECT * FROM browser_tasks WHERE status!='cancelled' ORDER BY created_at DESC LIMIT 25").fetchall()]
+    c.close()
+    return {
+        "ok": True,
+        "browser_use_installed": importlib.util.find_spec("browser_use") is not None,
+        "items": rows,
+    }
+
+
+# ── 8. Unified Space Overview + Walk-and-Talk Intake ─────────────────────────
+
+def get_space_overview(space: str = "all", db_path: str | None = None) -> dict[str, Any]:
+    sp = (space or "all").strip().lower()
+    personal = get_personal_space(db_path=db_path)
+    gatekeeper = get_email_gatekeeper_summary(db_path=db_path)
+    prep = build_meeting_prep(db_path=db_path)
+    memories = recall(space=sp, limit=15, db_path=db_path)
+    browser = list_browser_tasks(db_path=db_path)
+    return {
+        "ok": True,
+        "active_space": sp,
+        "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "personal": personal,
+        "email_gatekeeper": gatekeeper,
+        "meeting_prep": prep,
+        "memories": memories,
+        "browser_tasks": browser,
+    }
+
+
+def handle_walk_and_talk(
+    transcript_text: str,
+    channel: str = "telegram_voice",
+    space: str = "all",
+    lang: str = "es",
+    db_path: str | None = None,
+) -> dict[str, Any]:
+    """Handle mobile voice-note or chat executive commands with memory + personal/business routing."""
+    txt = (transcript_text or "").strip()
+    if not txt:
+        return {"ok": False, "error": "empty transcript_text"}
+    low = txt.lower()
+
+    # 1. Explicit memory command ("recuerda que...", "remember that...")
+    if re.search(r"^(?:por favor\s+|please\s+)?(recuerda\s+que|remember\s+that|memoriza|guarda\s+en\s+memoria)\b", low):
+        sp = "personal" if any(k in low for k in ("personal", "familia", "doctor", "cafe", "café", "gym", "casa", "esposa", "hijo", "wife", "mom", "birthday", "cumpleaños")) else (space if space != "all" else "business")
+        m = remember(txt, space=sp, category="preference", provenance="stated", db_path=db_path)
+        return {"ok": True, "action": "memory_saved", "space": sp, "memory": m, "reply": f"🧠 Guardado en memoria ({sp}): «{txt}»."}
+
+    # 1b. Memory recall ("qué recuerdas", "what do you remember")
+    if re.search(r"\b(qu[eé]\s+recuerdas|what\s+do\s+you\s+remember|consultar?\s+memoria|mi\s+memoria)\b", low):
+        items = recall(space=space, limit=8, db_path=db_path)
+        if not items:
+            return {"ok": True, "action": "memory_recalled", "items": [], "reply": "🧠 Aún no hay recuerdos guardados en ese espacio."}
+        bullets = " · ".join(f"[{x['space']}] {x['content']}" for x in items[:5])
+        return {"ok": True, "action": "memory_recalled", "items": items, "reply": f"🧠 Memoria activa ({len(items)}): {bullets}"}
+
+    # 2. Conflict-aware timeblocking ("organiza mi día", "timeblock")
+    if re.search(r"\b(timeblock|bloques\s+libres|organiza\s+mi\s+d[ií]a|schedule\s+my\s+day)\b", low):
+        tb = conflict_aware_timeblock(space=space, apply=True, db_path=db_path)
+        return {"ok": True, "action": "timeblocked", **tb, "reply": f"📅 Agendé {tb['scheduled_count']} bloques libres sin conflictos para {tb['date']}."}
+
+    # 3. Pre-meeting dossier ("prepárame para la reunión", "meeting prep")
+    if re.search(r"\b(prep[aá]rame|meeting\s+prep|dossier|pr[oó]xima\s+reuni[oó]n)\b", low):
+        prep = build_meeting_prep(db_path=db_path)
+        return {"ok": True, "action": "meeting_prep", **prep, "reply": f"📋 Preparé {prep['count']} dossiers de reuniones próximas con correos, tareas y memoria vinculada."}
+
+    # 4. Personal task ("tarea personal: ...")
+    if space == "personal" or re.search(r"\b(tarea\s+personal|personal\s+task|vida\s+privada)\b", low):
+        clean_t = re.sub(r"^(?:tarea\s+personal|personal\s+task)[:\-\s]*", "", txt, flags=re.I).strip()
+        pt = add_personal_task(clean_t or txt, db_path=db_path)
+        return {"ok": True, "action": "personal_task_added", "task": pt, "reply": f"🏡 Tarea personal guardada: «{pt['title']}»."}
+
+    # 5. Browser portal automation queue ("portal https://... para ...")
+    m_url = re.search(r"(https?://[^\s]+)", txt)
+    if m_url and re.search(r"\b(portal|navegador|browser|descarga|download|revisa|automatiza)\b", low):
+        bt = queue_browser_task(portal_url=m_url.group(1), goal=txt, space=(space if space != "all" else "business"), db_path=db_path)
+        return {"ok": True, "action": "browser_task_queued", "browser_task": bt, "reply": f"🌐 Tarea de portal en cola de aprobación (#{bt['id']}): {bt['portal_url']}."}
+
+    # 6. Delegate to Spark unified live turn
+    import spark_followup_engine
+    return spark_followup_engine.handle_live_turn(txt, channel=channel, lang=lang)

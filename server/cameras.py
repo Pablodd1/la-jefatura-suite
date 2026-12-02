@@ -350,6 +350,8 @@ def sync_hikconnect(force: bool = False) -> dict:
                 cached = json.load(open(CACHE_FILE, encoding="utf-8"))
                 cached["cached_fallback"] = True
                 cached["last_sync_error"] = str(e)
+                _HIK_CACHE["data"] = cached
+                _HIK_CACHE["ts"] = now - 240
                 return cached
             except Exception:
                 pass

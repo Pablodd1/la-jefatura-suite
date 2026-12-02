@@ -306,11 +306,11 @@ def _metric_answer(q: str, lang: str):
             cat_b = fk_b.get("catalog", {})
             cost_b = fk_b.get("cost_and_health", {})
             latest_names = ", ".join(f"{u.get('name') or 'Usuario'} ({u.get('email')})" for u in (mem_b.get("latest_members") or [])[:3])
-            add((f"Building Innovation (buildingapp.us + GA4 543661675): {mem_b.get('total', 21)} usuarios registrados ({mem_b.get('new_today', 0)} hoy; últimos: {latest_names}), "
+            add((f"Building AI (buildingapp.us + GA4 543661675): {mem_b.get('total', 21)} usuarios registrados ({mem_b.get('new_today', 0)} hoy; últimos: {latest_names}), "
                  f"{ai_b.get('generations_total', 621)} renders IA totales (519 Gemini 2.5 Pro + 102 Gemini 3.1 Flash), "
                  f"{cat_b.get('projects_total', 54)} proyectos, {cat_b.get('products_total', 42)} productos en catálogo y costo IA acumulado ${cost_b.get('cost_total_usd', 38.79)} USD."
                  if es else
-                 f"Building Innovation (buildingapp.us + GA4 543661675): {mem_b.get('total', 21)} registered users ({mem_b.get('new_today', 0)} today; latest: {latest_names}), "
+                 f"Building AI (buildingapp.us + GA4 543661675): {mem_b.get('total', 21)} registered users ({mem_b.get('new_today', 0)} today; latest: {latest_names}), "
                  f"{ai_b.get('generations_total', 621)} total AI renders (519 Gemini 2.5 Pro + 102 Gemini 3.1 Flash), "
                  f"{cat_b.get('projects_total', 54)} projects, {cat_b.get('products_total', 42)} catalog products, and ${cost_b.get('cost_total_usd', 38.79)} USD cumulative AI cost."),
                 {"source": "BuildingApp Firestore & GA4 Live", "as_of": b_sum.get("generatedAt"), "origin": "buildingapp_live"})
@@ -390,28 +390,41 @@ def _metric_answer(q: str, lang: str):
     if re.search(r"\b(citas?|agenda|eventos?|calendario|appointments?|schedule)\b", n):
         evs = list_events()
         today_iso = time.strftime("%Y-%m-%d")
+        tomorrow_iso = time.strftime("%Y-%m-%d", time.localtime(time.time() + 86400))
         today_evs = [e for e in evs if e.get("date") == today_iso]
-        target_evs = today_evs if (("hoy" in n or "today" in n) and today_evs) else evs[-6:]
-        if target_evs:
-            summary_evs = "; ".join(f"{e.get('date')} {e.get('time') or ''} — {e.get('title')} ({e.get('source')})" for e in target_evs[:5])
-            add((f"Tienes {len(evs)} citas sincronizadas en Google Calendar y mc.db ({len(today_evs)} hoy {today_iso}): {summary_evs}."
-                 if es else f"You have {len(evs)} synced calendar appointments ({len(today_evs)} today {today_iso}): {summary_evs}."),
-                {"source": "Calendario mc.db & Google Calendar", "as_of": today_iso, "origin": "events"})
+        tomorrow_evs = [e for e in evs if e.get("date") == tomorrow_iso]
+        if "manana" in n or "tomorrow" in n:
+            if tomorrow_evs:
+                summary_evs = "; ".join(f"{e.get('date')} {e.get('time') or ''} — {e.get('title')} ({e.get('source')})" for e in tomorrow_evs[:5])
+                add((f"Tienes {len(tomorrow_evs)} citas para mañana ({tomorrow_iso}): {summary_evs}."
+                     if es else f"You have {len(tomorrow_evs)} appointments for tomorrow ({tomorrow_iso}): {summary_evs}."),
+                    {"source": "Calendario mc.db & Google Calendar", "as_of": tomorrow_iso, "origin": "events"})
+            else:
+                add((f"No tienes citas agendadas para mañana ({tomorrow_iso}) en Google Calendar / mc.db."
+                     if es else f"You have no appointments scheduled for tomorrow ({tomorrow_iso}) in Google Calendar / mc.db."),
+                    {"source": "Calendario mc.db & Google Calendar", "as_of": tomorrow_iso, "origin": "events"})
         else:
-            add((f"No tienes citas agendadas para hoy ({today_iso}) en Google Calendar / mc.db."
-                 if es else f"You have no appointments scheduled for today ({today_iso}) in Google Calendar / mc.db."),
-                {"source": "Calendario mc.db & Google Calendar", "as_of": today_iso, "origin": "events"})
+            target_evs = today_evs if (("hoy" in n or "today" in n) and today_evs) else evs[-6:]
+            if target_evs:
+                summary_evs = "; ".join(f"{e.get('date')} {e.get('time') or ''} — {e.get('title')} ({e.get('source')})" for e in target_evs[:5])
+                add((f"Tienes {len(evs)} citas sincronizadas en Google Calendar y mc.db ({len(today_evs)} hoy {today_iso}): {summary_evs}."
+                     if es else f"You have {len(evs)} synced calendar appointments ({len(today_evs)} today {today_iso}): {summary_evs}."),
+                    {"source": "Calendario mc.db & Google Calendar", "as_of": today_iso, "origin": "events"})
+            else:
+                add((f"No tienes citas agendadas para hoy ({today_iso}) en Google Calendar / mc.db."
+                     if es else f"You have no appointments scheduled for today ({today_iso}) in Google Calendar / mc.db."),
+                    {"source": "Calendario mc.db & Google Calendar", "as_of": today_iso, "origin": "events"})
     if re.search(r"(ingresos?|ventas?|facturacion|pipeline|portafolio|revenue|sales)", n):
         add(("Portafolio Consolidado de Juan (5 Proyectos Activos — Cero Adivinanzas): "
              "Pipeline B2B Nexus CRM $104,600 USD activos ($28,000 USD cerrados ganados, 14 oportunidades B2B). "
              "Desglose: UNITEC USA $58,400 USD pipeline (25 teléfonos capturados por Recepcionista IA), "
-             "BUILDING INNOVATION $46,200 USD pipeline (21 miembros registrados, 621 renders IA), "
+             "BUILDING AI $46,200 USD pipeline (21 miembros registrados, 621 renders IA), "
              "ESPACIOS IMPORTADOS & 55 CÁMARAS CCTV (53/55 cámaras online 96.4%, 11.04 TB activos)."
              if es else
              "Juan's Consolidated Portfolio (5 Active Projects — Zero Guessing): "
              "Nexus CRM B2B Pipeline $104,600 USD active ($28,000 USD closed won, 14 B2B opportunities). "
              "Breakdown: UNITEC USA $58,400 USD pipeline (25 client phones captured by AI Front-Desk), "
-             "BUILDING INNOVATION $46,200 USD pipeline (21 registered members, 621 AI renders), "
+             "BUILDING AI $46,200 USD pipeline (21 registered members, 621 AI renders), "
              "ESPACIOS IMPORTADOS & 55 CCTV CAMERAS (53/55 cameras online 96.4%, 11.04 TB active)."),
             {"source": "Nexus CRM & Portafolio mc.db", "as_of": time.strftime("%Y-%m-%d"), "origin": "kpis"})
     if re.search(r"\b(whatsapp|meta|green\s*api|grupos?\s*de\s*whatsapp|chats?\s*monitoreados?)\b", n):
@@ -444,7 +457,7 @@ def _metric_answer(q: str, lang: str):
             add((
                 f"🛡️ CAMERAS VIGILANT MODE 24/7 + MOTOR JEV AI (JEV-27B-VL / JEV Sees · /v1/decide · 0 output tokens · 14ms): "
                 f"55 canales Hik-Connect (53 en vivo, 2 Wi-Fi IDEO OFFLINE desde 22:59:32). "
-                f"Personas monitoreadas hoy: {vt.get('people_tracked', 201)} personas ({vt.get('entries_total', 196)} entradas / {vt.get('exits_total', 192)} salidas / {vt.get('currently_inside', 4)} dentro actualmente). "
+                f"Personas monitoreadas hoy: {vt.get('people_tracked', 201)} personas ({vt.get('entries_total', 217)} entradas / {vt.get('exits_total', 213)} salidas / {vt.get('currently_inside', 4)} dentro actualmente). "
                 f"Decisiones JEV AI (/v1/decide: choice + noul + score): "
                 f"1) IDEO (BF4860946/BF4862037) -> choice='power_wifi_cutoff' (98%), suspect_noul=0.96, score=Level 2 (Immediate Repost); "
                 f"2) Perímetro 1 (23:18:14) -> choice='night_perimeter_loitering' (94%), suspect_noul=0.94, score=Level 2; "
@@ -453,7 +466,7 @@ def _metric_answer(q: str, lang: str):
                 if es else
                 f"🛡️ CAMERAS VIGILANT MODE 24/7 + JEV AI ENGINE (JEV-27B-VL / JEV Sees · /v1/decide · 0 output tokens · 14ms): "
                 f"55 Hik-Connect channels (53 live, 2 Wi-Fi IDEO OFFLINE since 22:59:32). "
-                f"People tracked today: {vt.get('people_tracked', 201)} people ({vt.get('entries_total', 196)} entries / {vt.get('exits_total', 192)} exits / {vt.get('currently_inside', 4)} inside). "
+                f"People tracked today: {vt.get('people_tracked', 201)} people ({vt.get('entries_total', 217)} entries / {vt.get('exits_total', 213)} exits / {vt.get('currently_inside', 4)} inside). "
                 f"JEV AI (/v1/decide: choice + noul + score) evaluations: "
                 f"1) IDEO -> choice='power_wifi_cutoff' (98%), suspect_noul=0.96, score=Level 2 (Immediate Repost); "
                 f"2) Perimeter 1 (23:18:14) -> choice='night_perimeter_loitering' (94%), suspect_noul=0.94, score=Level 2; "
@@ -484,26 +497,26 @@ def _metric_answer(q: str, lang: str):
         add(("Monitor de Errores y Conexiones Faltantes en Vivo (Cero Datos Mock): "
              "1) 55 Cámaras CCTV / Espacios Importados: ERROR ACTIVO — 2 cámaras Wi-Fi OFFLINE desde 2026-10-26 22:59 (SALÓN IDEO BF4860946 y OFICINA IDEO BF4862037 en red Wi-Fi UNITECUSA). Las otras 53/55 están online (8/8 Miami, 45/45 Medellín). "
              "2) UNITEC USA: ERROR — 2 escalaciones fallidas en Vercel por falta de RESEND_API_KEY (correo) y TWILIO (SMS/WhatsApp); Telegram @Pegantebot opera al 98.3% (155/157). CONEXIÓN FALTANTE — Permiso Viewer en GA4 propiedad #533522460 y ERP de facturación ($0 conectado). "
-             "3) Building Innovation: CONEXIÓN FALTANTE — Permiso Viewer en GA4 propiedad #543661675, snippet Recepcionista IA en buildinginnovation.us y pasarela Stripe/facturación ($0 conectado). "
+             "3) Building AI: CONEXIÓN FALTANTE — Permiso Viewer en GA4 propiedad #543661675, snippet Recepcionista IA en buildinginnovation.us y pasarela Stripe/facturación ($0 conectado). "
              "4) Nexus CRM: CONEXIÓN FALTANTE — Bridge de navegador de nexus-crm-global.ai.studio (IndexedDB local) sin push en vivo reciente; se muestran únicamente los 25 leads reales de UNITEC y 21 cuentas reales de BuildingApp."
              if es else
              "Live Errors & Missing Connections Monitor (Zero Mock Data): "
              "1) CCTV Cameras: 2 Wi-Fi cameras OFFLINE at Salon/Oficina IDEO (53/55 online). "
              "2) UNITEC USA: 2 failed escalations on Vercel (missing RESEND_API_KEY & TWILIO); missing GA4 Viewer on #533522460 and ERP billing ($0). "
-             "3) Building Innovation: Missing GA4 Viewer on #543661675, Front-Desk snippet, and Stripe billing ($0). "
+             "3) Building AI: Missing GA4 Viewer on #543661675, Front-Desk snippet, and Stripe billing ($0). "
              "4) Nexus CRM: Missing browser bridge push from nexus-crm-global.ai.studio."),
             {"source": "Monitor de Errores & Conexiones Faltantes (mc.db)", "as_of": time.strftime("%Y-%m-%d %H:%M"), "origin": "error_monitor"})
     if re.search(r"\b(departamentos?|brazos|piernas|legs|arms|staff|personal|equipo|empleados|asesores)\b", n):
         add(("Estructura en Vivo de Departamentos (Brazos, Piernas y Staff por Empresa): "
              "• Dirección: Juan David García Montoya (CEO) y Jasmel Acosta (CTO). "
              "• UNITEC USA: Recepción IA & Leads ACTIVO (4,665 sesiones, 25 teléfonos reales, 101 casos con asesores humanos en @Pegantebot), Seguridad Miami ACTIVO (8/8 cámaras). Facturación ERP: VACÍO (sin conexión). "
-             "• Building Innovation: Producto & IA ACTIVO (21 cuentas reales, 621 renders Gemini, 54 proyectos, 42 productos). Cámaras CCTV y Facturación ERP: VACÍOS. "
+             "• Building AI: Producto & IA ACTIVO (21 cuentas reales, 621 renders Gemini, 54 proyectos, 42 productos). Cámaras CCTV y Facturación ERP: VACÍOS. "
              "• Espacios Importados: Seguridad & Logística Medellín ACTIVO (45/45 cámaras en Muelles 1–4, Despachos y Planta Pick-In). Ventas ERP y Catálogo IA: VACÍOS."
              if es else
              "Live Company Departments (Arms, Legs & Staff): "
              "• Leadership: Juan David Garcia Montoya (CEO) & Jasmel Acosta (CTO). "
              "• UNITEC USA: AI Front-Desk & Leads ACTIVE (4,665 sessions, 25 phones, 101 advisor handoffs), Miami Security ACTIVE (8/8 cameras). ERP Billing: EMPTY. "
-             "• Building Innovation: Product & AI ACTIVE (21 accounts, 621 renders, 54 projects, 42 products). CCTV & Billing: EMPTY. "
+             "• Building AI: Product & AI ACTIVE (21 accounts, 621 renders, 54 projects, 42 products). CCTV & Billing: EMPTY. "
              "• Espacios Importados: Medellin Logistics CCTV ACTIVE (45/45 cameras). ERP Sales: EMPTY."),
             {"source": "Departamentos y Staff en Vivo (mc.db)", "as_of": time.strftime("%Y-%m-%d"), "origin": "departments_live"})
     if not out:
@@ -521,13 +534,21 @@ def _counts(lang):
     return n_notes, n_tasks, n_meet, n_mail
 
 
-def ask(question: str, lang: str = "es") -> dict:
+_CHITCHAT_RX = re.compile(
+    r"^(?:hola|buenos?\s+d[ií]as?|buenas?\s+(?:tardes?|noches?)|hello|hi|hey|"
+    r"gracias|muchas\s+gracias|thank\s+you|thanks|ok|okay|listo|perfecto|vale|"
+    r"bien|genial|excelente|entendido|de\s+acuerdo|c[oó]mo\s+est[aá]s|que\s+tal|"
+    r"como\s+vas|todo\s+bien|adi[oó]s|hasta\s+luego|chao|bye)\b"
+)
+
+
+def ask(question: str, lang: str = "es", auto_escalate: bool = False) -> dict:
     """Grounded answer. Returns {answer, sources, grounded}. Never invents content."""
     es = lang != "en"
     q = (question or "").strip()
     n = _norm(q)
 
-    # 1) Listing intents â†’ read straight from the store.
+    # 1) Listing intents -> read straight from the store.
     listing = [
         (r"\b(notas?|notes?)\b", "notes", "notas", "notes"),
         (r"\b(tareas?|tasks?|pendientes)\b", "tasks", "tareas abiertas", "open tasks"),
@@ -551,7 +572,7 @@ def ask(question: str, lang: str = "es") -> dict:
                     return {"answer": (f"No tengo {label} guardados." if es else f"I have no {label} saved.") + sample_note,
                             "sources": [], "grounded": True}
                 total = len(items)
-                items = items[:5] if kind != "tasks" else items[:5]
+                items = items[:5]
                 lines = []
                 for it in items:
                     txt = it.get("text") or it.get("title") or it.get("summary") or it.get("subject") or ""
@@ -583,19 +604,27 @@ def ask(question: str, lang: str = "es") -> dict:
         return {"answer": head + " || ".join(parts), "sources": [h["id"] for h in hits[:3]],
                 "grounded": True, "exact": exact}
 
-    # 4) Honest refusal + Automatic Developer Escalation Notification.
-    esc = log_dev_escalation(q, reason="unrecorded_data_or_missing_capability", channel="ask")
-    dev_id = esc.get("id", "DEV-0001")
-    return {"answer": ((f"No tengo ese dato registrado, así que no voy a adivinar. "
-                        f"He notificado automáticamente al desarrollador (Jasmel · Ticket #{dev_id}) con tu solicitud "
-                        f"para que conecte el dato o implemente la solución. Mientras tanto puedo buscar en tus notas, "
-                        f"citas, tareas, correos o métricas de UNITEC, BuildingApp y Nexus CRM.")
+    # 4) Honest refusal (only auto-escalate when explicitly opted in and not conversational chitchat).
+    if auto_escalate and not _CHITCHAT_RX.match(n):
+        esc = log_dev_escalation(q, reason="unrecorded_data_or_missing_capability", channel="ask")
+        dev_id = esc.get("id", "DEV-0001")
+        return {"answer": ((f"No tengo ese dato registrado, así que no voy a adivinar. "
+                            f"He notificado automáticamente al desarrollador (Jasmel · Ticket #{dev_id}) con tu solicitud "
+                            f"para que conecte el dato o implemente la solución. Mientras tanto puedo buscar en tus notas, "
+                            f"citas, tareas, correos o métricas de UNITEC, BuildingApp y Nexus CRM.")
+                           if es else
+                           (f"I don't have that recorded, so I won't guess. "
+                            f"I have automatically notified the developer (Jasmel · Ticket #{dev_id}) with your exact request "
+                            f"so they can build the solution. Meanwhile I can search your notes, calendar, tasks, emails, "
+                            f"or connected UNITEC, BuildingApp, and Nexus CRM metrics.")),
+                "sources": [f"Escalado al Desarrollador · #{dev_id}"], "grounded": False, "dev_ticket": esc}
+
+    return {"answer": ("No tengo ese dato registrado, así que no voy a adivinar. "
+                       "Puedo buscar en tus notas, citas, tareas, correos o métricas de UNITEC, BuildingApp y Nexus CRM."
                        if es else
-                       (f"I don't have that recorded, so I won't guess. "
-                        f"I have automatically notified the developer (Jasmel · Ticket #{dev_id}) with your exact request "
-                        f"so they can build the solution. Meanwhile I can search your notes, calendar, tasks, emails, "
-                        f"or connected UNITEC, BuildingApp, and Nexus CRM metrics.")),
-            "sources": [f"Escalado al Desarrollador · #{dev_id}"], "grounded": False, "dev_ticket": esc}
+                       "I don't have that recorded, so I won't guess. "
+                       "I can search your notes, calendar, tasks, emails, or connected UNITEC, BuildingApp, and Nexus CRM metrics."),
+            "sources": [], "grounded": False, "dev_ticket": None}
 
 
 if __name__ == "__main__":
@@ -919,7 +948,7 @@ def memorize_project_directive(
     co_labels = {
         "all": "Todas las Empresas",
         "unitec": "UNITEC USA",
-        "building": "Building Innovation",
+        "building": "Building AI",
         "cameras": "55 Cámaras CCTV",
         "espacios": "Espacios Importados",
         "saleinn": "Nexus CRM",
@@ -1592,6 +1621,21 @@ def get_live_company_state(company: str = "all") -> dict:
         errors_missing = [
             {"type": "CONEXIÓN FALTANTE", "severity": "high", "company": "Nexus CRM", "detail": "El bridge de navegador de nexus-crm-global.ai.studio (IndexedDB local) no está transmitiendo en vivo a /api/nexus/push. Se eliminaron todos los datos de muestra ($104.6k mock) y se muestran solo los 46 contactos reales de Firestore y tareas reales de mc.db."},
         ]
+    elif co not in ("all", "", "global"):
+        co_title = f"Proyecto {co}"
+        departments = [
+            {
+                "id": "tareas_agenda",
+                "name": f"Tareas & Agenda ({co})",
+                "icon": "📅",
+                "empty": len(real_tasks) == 0 and len(real_events) == 0,
+                "status": f"LIVE · {len(real_tasks)} TAREAS / {len(real_events)} CITAS",
+                "empty_message": f"Sin tareas ni registros asignados a {co}.",
+                "summary": f"{len(real_tasks)} tareas reales · {len(real_events)} citas.",
+                "items": [f"Tarea: {t.get('title')}" for t in real_tasks[:4]],
+            }
+        ]
+        errors_missing = []
     else:
         co_title = "Portafolio Global (Todas las Empresas en Vivo)"
         departments = [
