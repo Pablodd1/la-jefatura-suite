@@ -19,9 +19,11 @@ data/hikconnect_cache.json
 data/camera_reports/
 
 node_modules/
-package.json
-package-lock.json
+data/cv_models/
 data/wa_multidevice_auth/
 data/wa_multidevice_state.json
+data/wa_outbound_queue.jsonl
+data/wa_bridge_config.json
+data/wa_bridge.pid
 data/ga4_cache.json
 data/daily_report_recipients.json
