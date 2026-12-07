@@ -87,6 +87,11 @@ def _con(db_path: str | None = None) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA busy_timeout=30000")
     conn.executescript(SCHEMA)
+    try:
+        conn.execute("DELETE FROM web_research_log WHERE lower(sources_json) LIKE '%pornhub%'")
+        conn.commit()
+    except Exception:
+        pass
     return conn
 
 
@@ -135,6 +140,19 @@ def _load_gemini_key() -> str:
     return os.environ.get("GEMINI_API_KEY", "").strip()
 
 
+NSFW_BLOCK_RE = re.compile(r"\b(pornhub|xvideos|xnxx|nsfw|onlyfans|xxx|adult\s+video|sex\s+cams?)\b", re.I)
+
+
+def _is_relevant_and_safe(query: str, title: str, url: str, snippet: str) -> bool:
+    blob = f"{title} {url} {snippet}".lower()
+    if NSFW_BLOCK_RE.search(blob):
+        return False
+    q_tokens = [t for t in re.findall(r"[a-z0-9áéíóúñ]{3,}", (query or "").lower()) if t not in {"the", "and", "for", "with", "para", "con", "los", "las", "una", "como", "que", "del", "por"}]
+    if not q_tokens:
+        return True
+    return any(tok in blob for tok in q_tokens)
+
+
 def _search_ddgs(query: str, max_results: int = 6) -> list[dict[str, str]]:
     if DDGS is None:
         return []
@@ -143,20 +161,22 @@ def _search_ddgs(query: str, max_results: int = 6) -> list[dict[str, str]]:
         try:
             client = DDGS()
             try:
-                hits = list(client.text(query, max_results=max_results))
+                hits = list(client.text(query, region="us-en", safesearch="on", max_results=max_results + 4))
             except TypeError:
-                hits = list(client.text(keywords=query, max_results=max_results))
+                hits = list(client.text(query, max_results=max_results + 4))
             for h in hits:
                 href = str(h.get("href") or h.get("url") or "").strip()
                 title = str(h.get("title") or "").strip()
                 body = str(h.get("body") or h.get("snippet") or "").strip()
-                if href.startswith(("http://", "https://")):
+                if href.startswith(("http://", "https://")) and _is_relevant_and_safe(query, title, href, body):
                     out.append({
                         "title": title or href,
                         "url": href,
                         "snippet": body[:360],
                         "engine": "ddgs_opensource",
                     })
+                if len(out) >= max_results:
+                    break
             if out:
                 return out
         except Exception:
@@ -167,20 +187,20 @@ def _search_ddgs(query: str, max_results: int = 6) -> list[dict[str, str]]:
 
 
 def _search_google_grounded(query: str, lang: str = "es") -> tuple[str, list[dict[str, str]]]:
-    """Use Gemini live Google Search Grounding (`google_search` tool) when GEMINI_API_KEY is available."""
+    """Use Gemini 3 live Google Search Grounding (`google_search` tool) when GEMINI_API_KEY is available."""
     api_key = _load_gemini_key()
     if not api_key:
         return "", []
-    models = ("gemini-2.5-flash", "gemini-2.0-flash")
+    models = ("gemini-3-flash-preview", "gemini-3.1-flash-lite")
     prompt = (
-        f"Investiga en Google y responde con hechos verificados y actuales ({'español' if lang != 'en' else 'English'}): {query}"
+        f"Investiga en Google y responde con hechos verificados, cifras y enlaces oficiales ({'español' if lang != 'en' else 'English'}): {query}"
     )
     for model in models:
         endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
         payload = {
             "contents": [{"role": "user", "parts": [{"text": prompt}]}],
             "tools": [{"google_search": {}}],
-            "generationConfig": {"temperature": 0.2, "maxOutputTokens": 700},
+            "generationConfig": {"temperature": 0.15, "maxOutputTokens": 1800},
         }
         req = urllib.request.Request(
             endpoint,
@@ -189,14 +209,15 @@ def _search_google_grounded(query: str, lang: str = "es") -> tuple[str, list[dic
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=11.0) as resp:
+            with urllib.request.urlopen(req, timeout=16.0) as resp:
                 data = json.loads(resp.read().decode("utf-8", errors="replace"))
             cands = data.get("candidates") or []
             if not cands:
                 continue
             cand = cands[0]
             parts = (cand.get("content") or {}).get("parts") or []
-            summary = "".join(str(p.get("text") or "") for p in parts if isinstance(p, dict)).strip()
+            non_thought = [str(p.get("text") or "") for p in parts if isinstance(p, dict) and not p.get("thought") and p.get("text")]
+            summary = "".join(non_thought).strip()
             chunks = ((cand.get("groundingMetadata") or {}).get("groundingChunks")) or []
             sources: list[dict[str, str]] = []
             for ch in chunks:
@@ -314,13 +335,15 @@ def search_online(query: str, max_results: int = 6, lang: str = "es") -> dict[st
             if eng and eng not in engines_used:
                 engines_used.append(eng)
 
-    ddg_hits = _search_ddgs(q, max_results=max_results)
-    _append_items(ddg_hits)
-
+    # 1. Primary: Live Google Search Grounding (authoritative, zero datacenter scraper spam)
     grounded_summary, g_hits = _search_google_grounded(q, lang=lang)
     if grounded_summary and "google_search_grounding" not in engines_used:
         engines_used.append("google_search_grounding")
     _append_items(g_hits)
+
+    # 2. Secondary: Open-source DDGS with SafeSearch + strict query-token relevance filter
+    ddg_hits = _search_ddgs(q, max_results=max_results)
+    _append_items(ddg_hits)
 
     if len(merged) < 3:
         _append_items(_search_ddg_html_and_wiki(q, max_results=max_results))
