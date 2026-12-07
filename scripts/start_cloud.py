@@ -8,6 +8,7 @@ La Jefatura Suite — 24/7 Cloud Container & VPS Supervisor (`scripts/start_clou
 """
 
 import base64
+import gzip
 import json
 import os
 import subprocess
@@ -18,6 +19,31 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_DIR = os.path.join(ROOT, "data")
 PORT = str(os.environ.get("PORT", "8931")).strip() or "8931"
+
+
+def _decode_bundle_b64(b64_val):
+    raw_bytes = base64.b64decode(b64_val)
+    if raw_bytes[:2] == b"\x1f\x8b":
+        raw_bytes = gzip.decompress(raw_bytes)
+    data = json.loads(raw_bytes.decode("utf-8"))
+    return data if isinstance(data, dict) else {}
+
+
+def _write_bundle_entries(bundle):
+    for rel_name, content in bundle.items():
+        safe_name = os.path.basename(rel_name)
+        if not safe_name:
+            continue
+        dest = os.path.join(DATA_DIR, safe_name)
+        # Preserve newer runtime edits on persistent volume (e.g. live cache sync or /conectar edits)
+        if os.path.isfile(dest) and os.path.getsize(dest) > 2:
+            continue
+        with open(dest, "w", encoding="utf-8") as f:
+            if isinstance(content, (dict, list)):
+                json.dump(content, f, indent=2, ensure_ascii=False)
+            else:
+                f.write(str(content))
+        print(f"[start_cloud] Materialized {safe_name}", flush=True)
 
 
 def materialize_secrets_bundle():
@@ -36,30 +62,14 @@ def materialize_secrets_bundle():
             if os.path.isfile(src) and not os.path.isfile(dst):
                 shutil.copy2(src, dst)
 
-    b64 = os.environ.get("LAJEFATURA_SECRETS_BUNDLE_B64", "").strip()
-    if not b64:
-        return
-    try:
-        raw = base64.b64decode(b64).decode("utf-8")
-        bundle = json.loads(raw)
-        if not isinstance(bundle, dict):
-            return
-        for rel_name, content in bundle.items():
-            safe_name = os.path.basename(rel_name)
-            if not safe_name:
-                continue
-            dest = os.path.join(DATA_DIR, safe_name)
-            # Preserve newer runtime edits on persistent volume (e.g. Juan saving iCal URL in /conectar)
-            if os.path.isfile(dest) and os.path.getsize(dest) > 2:
-                continue
-            with open(dest, "w", encoding="utf-8") as f:
-                if isinstance(content, (dict, list)):
-                    json.dump(content, f, indent=2, ensure_ascii=False)
-                else:
-                    f.write(str(content))
-            print(f"[start_cloud] Materialized {safe_name}", flush=True)
-    except Exception as exc:
-        print(f"[start_cloud] Warning materializing secrets bundle: {exc}", flush=True)
+    for env_key in ("LAJEFATURA_SECRETS_BUNDLE_B64", "LAJEFATURA_CACHE_SEED_GZ_B64"):
+        b64 = os.environ.get(env_key, "").strip()
+        if not b64:
+            continue
+        try:
+            _write_bundle_entries(_decode_bundle_b64(b64))
+        except Exception as exc:
+            print(f"[start_cloud] Warning materializing {env_key}: {exc}", flush=True)
 
 
 def supervise_whatsapp_bridge():

@@ -571,6 +571,10 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             pdf_bytes = camera_report.build_camera_pdf(day=day, mode=mode, lang=lang_q)
             ctype = "application/pdf" if pdf_bytes[:4] == b"%PDF" else "text/markdown; charset=utf-8"
             self._send(200, pdf_bytes, ctype)
+        elif path == "/api/cameras/minimal_kpis":
+            day = (qs.get("date") or [None])[0]
+            demo_q = (qs.get("demo") or ["0"])[0] == "1"
+            self._send(200, camera_report.build_minimal_kpis(day=day, include_demo=demo_q))
         elif path in ("/api/cameras/status", "/api/cameras/hikconnect"):
             force = (qs.get("refresh") or ["0"])[0] == "1"
             st = cameras.status(os.path.join(SAMPLES, "cameras.json"), force=force)

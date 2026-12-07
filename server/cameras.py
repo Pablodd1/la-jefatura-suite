@@ -32,6 +32,8 @@ DB = os.environ.get("MC_DB_PATH") or (
 SNAP_DIR = os.path.join(os.path.dirname(DB), "snapshots")
 SECRET_FILE = os.path.join(ROOT_DIR, "data", "hikconnect.secret.json")
 CACHE_FILE = os.path.join(ROOT_DIR, "data", "hikconnect_cache.json")
+COOLDOWN_FILE = os.path.join(ROOT_DIR, "data", "hikconnect_auth_cooldown.json")
+AUTH_COOLDOWN_SECONDS = 7200  # 2h backoff after Hik-Connect lock/error codes (1015/1226/1013)
 os.makedirs(SNAP_DIR, exist_ok=True)
 
 SCHEMA = """
@@ -125,25 +127,62 @@ def _http_req(url: str, method: str = "GET", data: dict | None = None, headers: 
         return json.loads(raw)
 
 
+def _read_auth_cooldown() -> dict | None:
+    if not os.path.isfile(COOLDOWN_FILE):
+        return None
+    try:
+        info = json.load(open(COOLDOWN_FILE, encoding="utf-8"))
+        if float(info.get("until_ts") or 0) > time.time():
+            return info
+    except Exception:
+        pass
+    return None
+
+
+def _write_auth_cooldown(code: int | str, message: str) -> None:
+    try:
+        os.makedirs(os.path.dirname(COOLDOWN_FILE), exist_ok=True)
+        with open(COOLDOWN_FILE, "w", encoding="utf-8") as cf:
+            json.dump({
+                "code": str(code),
+                "message": str(message or ""),
+                "until_ts": time.time() + AUTH_COOLDOWN_SECONDS,
+                "recorded_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            }, cf, indent=2, ensure_ascii=False)
+    except Exception:
+        pass
+
+
+def _fallback_from_cache(err_msg: str, now: float) -> dict:
+    if os.path.isfile(CACHE_FILE):
+        try:
+            cached = json.load(open(CACHE_FILE, encoding="utf-8"))
+            cached["cached_fallback"] = True
+            cached["last_sync_error"] = err_msg
+            _HIK_CACHE["data"] = cached
+            _HIK_CACHE["ts"] = now - 240
+            return cached
+        except Exception:
+            pass
+    return {"ok": False, "error": err_msg}
+
+
 def sync_hikconnect(force: bool = False) -> dict:
     """Authenticate against Hik-Connect Cloud API (using git-ignored hikconnect.secret.json)
-    and return the complete structured inventory of NVRs, DVRs, IP cameras, and channels."""
+    with session reuse, lockout cooldown (codes 1015/1226/1013), and cache fallback."""
     now = time.time()
     if not force and _HIK_CACHE["data"] and (now - _HIK_CACHE["ts"] < 300):
         return _HIK_CACHE["data"]
 
+    cooldown = _read_auth_cooldown()
+    if cooldown and not _HIK_CACHE.get("session_id"):
+        msg = f"Hik-Connect en espera tras código {cooldown.get('code')} (hasta {time.strftime('%H:%M', time.localtime(cooldown['until_ts']))})"
+        return _fallback_from_cache(msg, now)
+
     env_account = os.environ.get("HIKCONNECT_ACCOUNT", "").strip()
     env_password = os.environ.get("HIKCONNECT_PASSWORD", "")
     if not os.path.isfile(SECRET_FILE) and not (env_account and env_password):
-        if os.path.isfile(CACHE_FILE):
-            try:
-                cached = json.load(open(CACHE_FILE, encoding="utf-8"))
-                _HIK_CACHE["data"] = cached
-                _HIK_CACHE["ts"] = now
-                return cached
-            except Exception:
-                pass
-        return {"ok": False, "error": "hikconnect.secret.json or HIKCONNECT_ACCOUNT env not found"}
+        return _fallback_from_cache("hikconnect.secret.json or HIKCONNECT_ACCOUNT env not found", now)
 
     try:
         secret = json.load(open(SECRET_FILE, encoding="utf-8")) if os.path.isfile(SECRET_FILE) else {}
@@ -151,38 +190,71 @@ def sync_hikconnect(force: bool = False) -> dict:
         password = secret.get("password") or env_password
         pwd_hash = hashlib.md5(password.encode("utf-8")).hexdigest()
 
-        base_url = _HIK_CACHE.get("base_url") or "https://api.hik-connect.com"
-        login_res = _http_req(
-            f"{base_url}/v3/users/login/v2",
-            method="POST",
-            data={"account": account, "password": pwd_hash},
-        )
-        if login_res.get("meta", {}).get("code") == 1100 or login_res.get("loginArea", {}).get("apiDomain"):
-            domain = login_res["loginArea"]["apiDomain"]
-            base_url = f"https://{domain}"
-            _HIK_CACHE["base_url"] = base_url
-            login_res = _http_req(
-                f"{base_url}/v3/users/login/v2",
-                method="POST",
-                data={"account": account, "password": pwd_hash},
-            )
+        base_url = _HIK_CACHE.get("base_url") or "https://apiisa.hik-connect.com"
+        session_id = _HIK_CACHE.get("session_id")
+        login_user: dict = {}
+        login_area: dict = {"apiDomain": urllib.parse.urlparse(base_url).netloc or "apiisa.hik-connect.com"}
+        dev_res = None
 
-        if login_res.get("meta", {}).get("code") != 200 or "loginSession" not in login_res:
-            raise RuntimeError(f"Hik-Connect login returned code {login_res.get('meta', {}).get('code')}")
-
-        session_id = login_res["loginSession"]["sessionId"]
-        _HIK_CACHE["session_id"] = session_id
-        auth_headers = {"sessionId": session_id}
-
-        login_user = login_res.get("loginUser") or {}
-        login_area = login_res.get("loginArea") or {}
-
-        pagelist_url = (
-            f"{base_url}/v3/userdevices/v1/devices/pagelist"
+        pagelist_path = (
+            "/v3/userdevices/v1/devices/pagelist"
             "?groupId=-1&limit=50&offset=0"
             "&filter=TIME_PLAN,CONNECTION,SWITCH,STATUS,STATUS_EXT,WIFI,NODISTURB,P2P,KMS,HIDDNS"
         )
-        dev_res = _http_req(pagelist_url, headers=auth_headers)
+
+        # Reuse active sessionId first to avoid redundant login calls that trigger rate locks
+        if session_id:
+            try:
+                probe_res = _http_req(f"{base_url}{pagelist_path}", headers={"sessionId": session_id})
+                if (probe_res.get("meta") or {}).get("code") == 200 or "deviceInfos" in probe_res:
+                    dev_res = probe_res
+                else:
+                    session_id = None
+                    _HIK_CACHE["session_id"] = None
+            except Exception:
+                session_id = None
+                _HIK_CACHE["session_id"] = None
+
+        if dev_res is None:
+            if cooldown:
+                msg = f"Hik-Connect en espera tras código {cooldown.get('code')}"
+                return _fallback_from_cache(msg, now)
+
+            login_base = "https://api.hik-connect.com"
+            login_res = _http_req(
+                f"{login_base}/v3/users/login/v2",
+                method="POST",
+                data={"account": account, "password": pwd_hash},
+            )
+            if login_res.get("meta", {}).get("code") == 1100 or login_res.get("loginArea", {}).get("apiDomain"):
+                domain = login_res["loginArea"]["apiDomain"]
+                base_url = f"https://{domain}"
+                _HIK_CACHE["base_url"] = base_url
+                login_res = _http_req(
+                    f"{base_url}/v3/users/login/v2",
+                    method="POST",
+                    data={"account": account, "password": pwd_hash},
+                )
+
+            meta = login_res.get("meta") or {}
+            code = meta.get("code")
+            if code != 200 or "loginSession" not in login_res:
+                if str(code) in ("1015", "1226", "1013"):
+                    _write_auth_cooldown(code, meta.get("message") or "")
+                raise RuntimeError(f"Hik-Connect login returned code {code}")
+
+            if os.path.isfile(COOLDOWN_FILE):
+                try:
+                    os.remove(COOLDOWN_FILE)
+                except OSError:
+                    pass
+            session_id = login_res["loginSession"]["sessionId"]
+            _HIK_CACHE["session_id"] = session_id
+            login_user = login_res.get("loginUser") or {}
+            login_area = login_res.get("loginArea") or login_area
+            dev_res = _http_req(f"{base_url}{pagelist_path}", headers={"sessionId": session_id})
+
+        auth_headers = {"sessionId": session_id}
 
         device_infos = dev_res.get("deviceInfos") or []
         conn_infos = dev_res.get("connectionInfos") or {}
@@ -345,17 +417,7 @@ def sync_hikconnect(force: bool = False) -> dict:
             pass
         return payload
     except Exception as e:
-        if os.path.isfile(CACHE_FILE):
-            try:
-                cached = json.load(open(CACHE_FILE, encoding="utf-8"))
-                cached["cached_fallback"] = True
-                cached["last_sync_error"] = str(e)
-                _HIK_CACHE["data"] = cached
-                _HIK_CACHE["ts"] = now - 240
-                return cached
-            except Exception:
-                pass
-        return {"ok": False, "error": str(e)}
+        return _fallback_from_cache(str(e), now)
 
 
 # ── 1. Discovery (ONVIF WS-Discovery) ───────────────────────────────────────

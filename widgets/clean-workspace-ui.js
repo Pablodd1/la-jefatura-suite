@@ -34,8 +34,11 @@
     textsCache: [],
     waStatus: null,
     plannerSubTab: "all", // "all" | "tasks" | "calendar" | "meetings" | "reminders"
+    cameraSubTab: "minimal", // "minimal" | "fleet" | "cv" | "ops" | "alerts"
     intelCache: null,
     camerasCache: null,
+    camDeepCvCache: null,
+    camMinKpiCache: null,
   };
 
   function esc(s) {
@@ -807,6 +810,84 @@
       flex-direction: column;
       gap: 6px;
     }
+    /* Minimalist Executive KPI Cards & Calm Dashboard */
+    .lj-mkpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+    }
+    .lj-mkpi-card {
+      background: var(--panel);
+      border: 1px solid var(--hair);
+      border-radius: 16px;
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 6px;
+      box-shadow: 0 2px 10px rgba(28, 25, 23, 0.03);
+    }
+    .lj-mkpi-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      font-size: 11px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--txt2);
+    }
+    .lj-mkpi-val {
+      font-size: 27px;
+      font-weight: 900;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      color: var(--txt);
+    }
+    .lj-mkpi-sub {
+      font-size: 12px;
+      color: var(--txt2);
+      line-height: 1.4;
+    }
+    .lj-mkpi-bar {
+      height: 5px;
+      border-radius: 999px;
+      background: var(--inset);
+      overflow: hidden;
+      margin-top: 4px;
+    }
+    .lj-mkpi-bar > span {
+      display: block;
+      height: 100%;
+      border-radius: 999px;
+      background: var(--ok, #15803d);
+    }
+    .lj-site-row {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(215px, 1fr));
+      gap: 10px;
+    }
+    .lj-site-pill {
+      background: var(--panel);
+      border: 1px solid var(--hair);
+      border-radius: 13px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .lj-prio-item {
+      background: var(--panel);
+      border: 1px solid var(--hair);
+      border-radius: 12px;
+      padding: 11px 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
   `;
   document.head.appendChild(css);
 
@@ -1130,6 +1211,13 @@
       },
     ];
 
+    const camUptimePct = (hcSum.total_channels > 0 && hcSum.live_signal_channels != null)
+      ? Math.round((Number(hcSum.live_signal_channels) / Number(hcSum.total_channels)) * 1000) / 10
+      : null;
+    const camIsCache = !!(cam && (cam.cached_fallback || (cam.hikconnect && cam.hikconnect.cached_fallback)));
+    const pendingMailCnt = (em && em.emails || []).filter((e) => e.status !== "sent").length;
+    const totalAlertsCnt = (hcSum.offline_devices ?? 0) + (qc.due_reminders ?? 0);
+
     const cardHtml = (it) => `
       <div class="lj-ext-card">
         <div>
@@ -1141,18 +1229,51 @@
           <div class="lj-ext-sub" style="margin-top:4px">${esc(it.status)}</div>
         </div>
         <div class="lj-ext-btns">
-          <button type="button" class="lj-mini-btn pri" onclick="ljSetWorkspaceView('${esc(it.view)}')">Abrir Pane →</button>
-          <button type="button" class="lj-mini-btn" onclick="ljDelegateToCopilot('${esc(it.cmd)}')">✨ CEO Copilot</button>
+          <button type="button" class="lj-mini-btn pri" onclick="ljSetWorkspaceView('${esc(it.view)}')">Abrir →</button>
+          <button type="button" class="lj-mini-btn" onclick="ljDelegateToCopilot('${esc(it.cmd)}')">✨ Copilot</button>
         </div>
       </div>`;
 
+    const homeMinimalPulseHtml = `
+      <div style="margin-bottom:6px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+          <div class="lj-ext-sec-lbl" style="margin:0">✨ Pulso Ejecutivo Minimalista (KPIs Clave)</div>
+          <button type="button" class="lj-mini-btn" style="background:#fef08a;color:#422006;border-color:#ca8a04;font-weight:800" onclick="window.LJYellowNote && window.LJYellowNote.openForTask()">📒 Abrir Nota Amarilla</button>
+        </div>
+        <div class="lj-mkpi-grid">
+          <div class="lj-mkpi-card" style="cursor:pointer" onclick="ljSetWorkspaceView('co:saleinn')">
+            <div class="lj-mkpi-top"><span>💼 Pipeline Ponderado</span><span class="lj-sem warn">${crm.leads_activos ?? 0} leads</span></div>
+            <div class="lj-mkpi-val">${fmtMoney(cfo.nexus_weighted_ev_usd ?? 0)}</div>
+            <div class="lj-mkpi-sub">Bruto ${fmtMoney(cfo.nexus_raw_pipeline_usd ?? 0)} · UNITEC ${uf.contacts_phone_all_time ?? 0} tel. (${uf.contacts_phone_today ?? 0} hoy)</div>
+          </div>
+          <div class="lj-mkpi-card" style="cursor:pointer" onclick="ljSetWorkspaceView('co:building')">
+            <div class="lj-mkpi-top"><span>🤖 BuildingApp IA</span><span class="lj-sem ok">${ba.success_rate_pct ?? 100}% éxito</span></div>
+            <div class="lj-mkpi-val">${ba.generations_total ?? 0} Renders</div>
+            <div class="lj-mkpi-sub">${ba.members_total ?? 0} miembros · Costo API $${Number(ba.cost_total_usd ?? 0).toFixed(2)}</div>
+          </div>
+          <div class="lj-mkpi-card" style="cursor:pointer" onclick="ljSetWorkspaceView('co:cameras')">
+            <div class="lj-mkpi-top"><span>📹 Uptime Cámaras</span><span class="lj-sem ${(hcSum.offline_devices ?? 0) > 0 ? "crit" : "ok"}">${camIsCache ? "CACHÉ" : "HIK-CONNECT"}</span></div>
+            <div class="lj-mkpi-val">${camUptimePct != null ? camUptimePct + "%" : "—"}</div>
+            <div class="lj-mkpi-sub">${hcSum.live_signal_channels ?? 0}/${hcSum.total_channels ?? 0} canales · ${hcSum.offline_devices ?? 0} nodos offline · ${sumStorageTb(camDevs)}</div>
+            ${camUptimePct != null ? `<div class="lj-mkpi-bar"><span style="width:${camUptimePct}%;background:${camUptimePct >= 95 ? "#15803d" : "#b45309"}"></span></div>` : ""}
+          </div>
+          <div class="lj-mkpi-card" style="cursor:pointer" onclick="ljSetWorkspaceView('tab:tasks_cal')">
+            <div class="lj-mkpi-top"><span>⚡ Atención CEO Hoy</span><span class="lj-sem ${totalAlertsCnt > 0 ? "warn" : "ok"}">${totalAlertsCnt > 0 ? totalAlertsCnt + " alertas" : "Al día"}</span></div>
+            <div class="lj-mkpi-val">${(qc.tasks ?? 0) + pendingMailCnt + pendingTx} Pend.</div>
+            <div class="lj-mkpi-sub">${qc.tasks ?? 0} tareas · ${pendingMailCnt} correos · ${pendingTx} textos · ${qc.calendar ?? 0} citas</div>
+          </div>
+        </div>
+      </div>
+    `;
+
     wrap.innerHTML = `
+      ${homeMinimalPulseHtml}
       <div>
-        <div class="lj-ext-sec-lbl">🏢 Extremidades por Empresa (Haz clic para abrir su Pane o delegar al CEO Copilot)</div>
+        <div class="lj-ext-sec-lbl">🏢 Empresas &amp; Sistemas (Acceso Directo)</div>
         <div class="lj-ext-grid">${companies.map(cardHtml).join("")}</div>
       </div>
       <div>
-        <div class="lj-ext-sec-lbl">⚡ Extremidades por Tarea &amp; Canal (Resultados reales verificados)</div>
+        <div class="lj-ext-sec-lbl">⚡ Canales &amp; Operación Diaria</div>
         <div class="lj-ext-grid">${tasksExt.map(cardHtml).join("")}</div>
       </div>
     `;
@@ -1186,11 +1307,11 @@
   function provBadge(kind, labelOverride) {
     const labels = {
       live: "TELEMETRÍA NVR EN VIVO",
-      cache: "CACHÉ HIK-CONNECT (FALLBACK)",
-      sim: "EN VIVO · CERO MOCKS",
-      sqlite: "SQLITE LOG (mc.db)",
+      cache: "CACHÉ HIK-CONNECT",
+      sim: "SIMULACIÓN IA",
+      sqlite: "SQLITE (mc.db)",
       target: "META / LÍMITE RECOMENDADO",
-      crit: "ALERTA SEGURIDAD",
+      crit: "ALERTA CRÍTICA",
     };
     return `<span class="lj-prov-badge ${esc(kind)}">${esc(labelOverride || labels[kind] || String(kind).toUpperCase())}</span>`;
   }
@@ -1284,18 +1405,22 @@
 
   function renderCamerasFullPane(host) {
     const expectedView = "co:cameras";
-    host.innerHTML = `<div class="lj-focus-shell"><div class="muted">Cargando telemetría completa de 55 cámaras, NVR/DVR, JEV AI, SAM 3.1 y control de pausas…</div></div>`;
+    host.innerHTML = `<div class="lj-focus-shell"><div class="muted">Cargando tablero minimalista de cámaras, KPIs en vivo y Visión IA…</div></div>`;
     Promise.all([
       fetch("/api/cameras/status").then((r) => r.json()).catch(() => ({})),
       fetch("/api/cameras/vigilant").then((r) => r.json()).catch(() => ({})),
       fetch("/api/cameras/people_breaks").then((r) => r.json()).catch(() => ({})),
       fetch("/api/cameras/sam3").then((r) => r.json()).catch(() => ({})),
       fetch("/api/cameras/report").then((r) => r.json()).catch(() => ({})),
-    ]).then(([st, vig, pb, sam3Raw, rep]) => {
+      fetch("/api/cameras/minimal_kpis").then((r) => r.json()).catch(() => ({})),
+      fetch("/api/cameras/ceo_deep_report?site=all&lang=es").then((r) => r.json()).catch(() => ({})),
+    ]).then(([st, vig, pb, sam3Raw, rep, minKpi, cvDeep]) => {
       UI_STATE.camerasCache = st;
+      UI_STATE.camMinKpiCache = minKpi;
+      UI_STATE.camDeepCvCache = cvDeep;
       if (UI_STATE.activeView !== expectedView) return;
       const n = normalizeCameraPayloads(st, vig, pb, sam3Raw, rep);
-      const liveProv = n.isCachedFallback ? "cache" : "live";
+      const liveProv = n.isCachedFallback ? "cache" : (n.devices.length ? "live" : "crit");
       const recentEvs = (st && st.eventos_recientes) || [];
       const digestTxt = (st && st.digest_ia) || n.hik.expert_diagnosis_es || "Sin diagnóstico IA disponible.";
       const offlineListTxt = n.offlineDevs.length
@@ -1304,6 +1429,36 @@
       const unencListTxt = n.unencryptedDevs.length
         ? n.unencryptedDevs.map((d) => d.serial || d.name).join(", ")
         : "0";
+
+      const fleetKpi = (minKpi && minKpi.fleet) || {};
+      const secRisk = (minKpi && minKpi.security_risk) || {};
+      const cvVis = (minKpi && minKpi.vision_cv) || {};
+      const cvCounts = (cvDeep && cvDeep.counts) || {};
+      const cvRepeats = [].concat((cvDeep && cvDeep.repeat_people) || [], (cvDeep && cvDeep.repeat_vehicles) || [], (cvDeep && cvDeep.repeat_objects) || []);
+      const cvAlerts = (cvDeep && cvDeep.behavior_alerts) || [];
+      const siteCards = (minKpi && Array.isArray(minKpi.sites) && minKpi.sites.length) ? minKpi.sites : n.devices.map((d) => ({
+        serial: d.serial,
+        name: d.name,
+        site: d.site || d.company_label || d.name,
+        online: !!d.online,
+        channels_online: d.online ? (d.channels || []).filter((c) => c.signal_status === "OK").length : 0,
+        channels_total: d.active_channels_count ?? (d.channels || []).length,
+        uptime_pct: d.online ? 100 : 0,
+        storage: d.disks_summary || "—",
+        encrypted: d.is_encrypted !== false,
+        offline_time: d.offline_time || "",
+      }));
+      const priorities = (minKpi && Array.isArray(minKpi.priorities)) ? minKpi.priorities : [];
+
+      const uptimePct = fleetKpi.channel_availability_pct != null
+        ? fleetKpi.channel_availability_pct
+        : (n.totCh ? Math.round((Number(n.liveCh || 0) / Number(n.totCh)) * 1000) / 10 : null);
+      const dockAvgUtil = n.docksSummary.length
+        ? Math.round(n.docksSummary.reduce((acc, x) => acc + Number(x.utilization_pct || 0), 0) / n.docksSummary.length)
+        : 0;
+      const slaOkCount = n.timeChecks.filter((t) => t.status_code === "ok").length;
+      const riskLvl = secRisk.risk_level || (n.offlineDevs.length ? "CRITICAL" : (n.unencryptedDevs.length ? "MEDIUM" : "LOW"));
+      const curTab = UI_STATE.cameraSubTab || "minimal";
 
       const devCardsHtml = n.devices.length ? n.devices.map((dv) => {
         const chs = dv.channels || [];
@@ -1636,236 +1791,334 @@
           ${lp.detail_es ? `<div style="font-size:11px;color:var(--txt2)">${esc(lp.detail_es)}</div>` : ""}
         </div>`).join("") : `<div class="muted" style="font-size:12px">Sin patrones aprendidos reportados.</div>`;
 
+      const minimalTabHtml = `
+        <div class="lj-mkpi-grid">
+          <div class="lj-mkpi-card">
+            <div class="lj-mkpi-top"><span>Disponibilidad Flota</span>${provBadge(liveProv, n.isCachedFallback ? "CACHÉ" : (n.devices.length ? "EN VIVO" : "SIN SYNC"))}</div>
+            <div class="lj-mkpi-val">${uptimePct != null ? esc(uptimePct + "%") : "—"}</div>
+            <div class="lj-mkpi-sub"><b>${n.liveCh ?? 0}/${n.totCh ?? 0}</b> canales activos · ${n.onDev ?? 0}/${n.totDev ?? 0} NVRs · ${esc(n.storageTb || "0 TB")} HDD</div>
+            ${uptimePct != null ? `<div class="lj-mkpi-bar"><span style="width:${Math.min(100, Math.max(4, uptimePct))}%;background:${uptimePct >= 95 ? "#15803d" : "#b45309"}"></span></div>` : ""}
+          </div>
+          <div class="lj-mkpi-card">
+            <div class="lj-mkpi-top"><span>Riesgo &amp; Puntos Ciegos</span><span class="lj-sem ${riskLvl === "CRITICAL" ? "crit" : (riskLvl === "MEDIUM" ? "warn" : "ok")}">${esc(riskLvl)}</span></div>
+            <div class="lj-mkpi-val" style="color:${n.offlineDevs.length ? "var(--crit)" : "var(--txt)"}">${n.offDev ?? 0} Offline</div>
+            <div class="lj-mkpi-sub">${esc(offlineListTxt)} · Sin cifrar: <b>${n.unencryptedDevs.length}</b></div>
+          </div>
+          <div class="lj-mkpi-card">
+            <div class="lj-mkpi-top"><span>Visión IA En Vivo (CV)</span>${provBadge((cvCounts.frames_analyzed || 0) > 0 ? "live" : "sqlite", (cvCounts.frames_analyzed || 0) > 0 ? "CV MEDIDO" : "LISTO CV")}</div>
+            <div class="lj-mkpi-val">${cvCounts.frames_analyzed ?? 0} <span style="font-size:13px;font-weight:700;color:var(--txt2)">frames</span></div>
+            <div class="lj-mkpi-sub">Únicas: <b>${cvCounts.unique_people ?? 0}</b> pers. (Rep. ${cvCounts.repeat_people_entities ?? 0}) · <b>${cvCounts.unique_vehicles ?? 0}</b> carros · <b>${cvAlerts.length}</b> alertas</div>
+          </div>
+          <div class="lj-mkpi-card">
+            <div class="lj-mkpi-top"><span>SLA &amp; Eficiencia Demo</span>${provBadge("sim", "EJEMPLO IA")}</div>
+            <div class="lj-mkpi-val">${n.timeChecks.length ? Math.round((slaOkCount / n.timeChecks.length) * 100) + "%" : "—"}</div>
+            <div class="lj-mkpi-sub">Metas OK: <b>${slaOkCount}/${n.timeChecks.length}</b> · Uso muelles prom: <b>${dockAvgUtil}%</b> · Pausas: <b>${n.pbTot.all_break_minutes_total}m</b></div>
+          </div>
+        </div>
+
+        <div class="lj-subcard">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <h4>📍 Salud por Sede y NVR (${siteCards.length})</h4>
+            ${provBadge(liveProv)}
+          </div>
+          ${siteCards.length ? `
+            <div class="lj-site-row">
+              ${siteCards.map((sc) => `
+                <div class="lj-site-pill" style="border-left:3px solid ${sc.online ? "var(--ok)" : "var(--crit)"}">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+                    <b style="font-size:13px;color:var(--txt)">${esc(sc.name || sc.serial)}</b>
+                    <span class="lj-sem ${sc.online ? "ok" : "crit"}" style="font-size:9px">${sc.online ? "ONLINE" : "OFFLINE"}</span>
+                  </div>
+                  <div style="font-size:20px;font-weight:900;color:var(--txt)">${sc.channels_online}/${sc.channels_total} <span style="font-size:11.5px;font-weight:700;color:var(--txt2)">(${sc.uptime_pct}%)</span></div>
+                  <div class="muted" style="font-size:11px">${esc(sc.site)} · HDD ${esc(sc.storage)} · ${sc.encrypted ? "🔒 Cifrado" : "⚠️ Sin cifrar"}</div>
+                  ${!sc.online && sc.offline_time ? `<div style="font-size:10.5px;color:var(--crit);font-weight:700">Caída: ${esc(sc.offline_time)}</div>` : ""}
+                </div>
+              `).join("")}
+            </div>
+          ` : `<div class="muted" style="font-size:12.5px">Sin equipos cacheados ni sincronizados todavía en esta instancia. Usa <b>Sincronizar Hik-Connect</b> o revisa prioridades abajo.</div>`}
+        </div>
+
+        <div class="lj-subcard">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <h4>⚡ Prioridades Accionables del CEO (${priorities.length})</h4>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <input type="file" id="ljCamFocusPhotoIn" accept="image/*" style="display:none">
+              <button type="button" class="lj-mini-btn pri" id="ljCamUploadCvBtn">📸 Analizar Captura con YOLO11/Re-ID</button>
+            </div>
+          </div>
+          ${priorities.length ? priorities.map((pr, idx) => `
+            <div class="lj-prio-item" style="border-left:3px solid ${pr.severity === "critical" ? "var(--crit)" : (pr.severity === "high" || pr.severity === "medium" ? "var(--warn)" : "var(--acc)")}">
+              <div style="min-width:220px;flex:1">
+                <div style="font-weight:800;font-size:13px;color:var(--txt)">${esc(pr.title)}</div>
+                <div class="muted" style="font-size:11.5px;margin-top:2px">${esc(pr.detail)}</div>
+              </div>
+              <button type="button" class="lj-mini-btn" style="background:#fef08a;color:#422006;border-color:#ca8a04;font-weight:800" data-cam-ytnote="${idx}">📒 Fijar en Nota Amarilla</button>
+            </div>
+          `).join("") : `<div class="muted" style="font-size:12.5px">Todo en orden: sin acciones críticas pendientes.</div>`}
+        </div>
+      `;
+
+      const cvDeepTabHtml = `
+        <div class="lj-subcard">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <div>
+              <h4>🎯 Visión por Computadora Open-Source en Vivo (YOLO11 + ByteTrack + OpenCV Re-ID)</h4>
+              <div class="muted" style="font-size:11.5px">${esc((cvDeep && cvDeep.provenance_note) || "Sin fotogramas analizados hoy.")}</div>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <button type="button" class="lj-mini-btn pri" id="ljCamUploadCvBtn2">📸 Subir y Analizar Foto</button>
+              <button type="button" class="lj-mini-btn" id="ljCamSpeakCvBtn">🔊 Escuchar Resumen CV</button>
+            </div>
+          </div>
+          <div class="lj-mkpi-grid">
+            <div class="lj-mkpi-card"><div class="lj-mkpi-top"><span>Fotogramas Hoy</span>${provBadge("sqlite")}</div><div class="lj-mkpi-val">${cvCounts.frames_analyzed ?? 0}</div><div class="lj-mkpi-sub">${esc((cvVis.cv_stack && cvVis.cv_stack.reid_method) || "OpenCV Re-ID")}</div></div>
+            <div class="lj-mkpi-card"><div class="lj-mkpi-top"><span>Personas Reales</span></div><div class="lj-mkpi-val">${cvCounts.unique_people ?? 0}</div><div class="lj-mkpi-sub">${cvCounts.people_detections ?? 0} det. · <b>${cvCounts.repeat_people_entities ?? 0}</b> repetidas</div></div>
+            <div class="lj-mkpi-card"><div class="lj-mkpi-top"><span>Vehículos Reales</span></div><div class="lj-mkpi-val">${cvCounts.unique_vehicles ?? 0}</div><div class="lj-mkpi-sub">${cvCounts.vehicle_detections ?? 0} det. · <b>${cvCounts.repeat_vehicle_entities ?? 0}</b> repetidos</div></div>
+            <div class="lj-mkpi-card"><div class="lj-mkpi-top"><span>Objetos &amp; Alertas</span></div><div class="lj-mkpi-val">${cvCounts.object_detections ?? 0}</div><div class="lj-mkpi-sub"><b>${cvAlerts.length}</b> alertas de comportamiento</div></div>
+          </div>
+          <div class="lj-two-col">
+            <div class="lj-cam-dev">
+              <b style="font-size:12.5px">🔁 Entidades Repetidas Detectadas (${cvRepeats.length})</b>
+              ${cvRepeats.length ? cvRepeats.slice(0, 8).map((e) => `<div style="font-size:11.5px;border-top:1px solid var(--hair);padding-top:4px"><b>${esc(e.entity_id)}</b> (${esc(e.label)}) — <b>${e.visit_count} visitas</b> · ${Math.round(e.total_dwell_sec || 0)}s</div>`).join("") : `<div class="muted" style="font-size:11.5px">Sin entidades repetidas aún. Sube una captura arriba o envía fotogramas a <code>/api/cameras/cv_analyze</code>.</div>`}
+            </div>
+            <div class="lj-cam-dev">
+              <b style="font-size:12.5px">⚠️ Alertas CV Reales (${cvAlerts.length})</b>
+              ${cvAlerts.length ? cvAlerts.slice(0, 8).map((a) => `<div style="font-size:11.5px;border-top:1px solid var(--hair);padding-top:4px"><b>${esc(a.time || "")}</b> [${esc((a.severity || "info").toUpperCase())}] · ${esc(a.summary || "")}</div>`).join("") : `<div class="muted" style="font-size:11.5px">Sin alertas de merodeo, aforo o fuera de horario en capturas reales.</div>`}
+            </div>
+          </div>
+        </div>
+      `;
+
       host.innerHTML = `
         <div class="lj-focus-shell">
           <div class="lj-focus-head">
             <div>
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-                <h2 style="margin:0;font-size:19px;font-weight:900;color:var(--txt)">📹 Camera Surveillance · ${n.liveCh ?? "—"}/${n.totCh ?? "—"} Cámaras, JEV AI &amp; SAM 3.1</h2>
+                <h2 style="margin:0;font-size:19px;font-weight:900;color:var(--txt)">📹 Cámaras &amp; KPIs · ${n.liveCh ?? 0}/${n.totCh ?? 0} Canales</h2>
                 ${provBadge(liveProv)}
               </div>
               <div class="muted" style="font-size:12px;margin-top:4px">
-                Cuenta Hik-Connect: <b>${esc(n.acct.email_masked || "—")}</b> (${esc(n.acct.area_name || "Colombia/USA")}) · Última sincronización: <b>${esc(n.hik.synced_at || "En vivo")}</b>
-                ${n.isCachedFallback && n.lastSyncErr ? ` · <span style="color:var(--warn);font-weight:700">Fallback caché: ${esc(n.lastSyncErr)}</span>` : ""}
+                Cuenta Hik-Connect: <b>${esc(n.acct.email_masked || "il6usm")}</b> · Última sincronización: <b>${esc(n.hik.synced_at || "En espera")}</b>
+                ${n.isCachedFallback && n.lastSyncErr ? ` · <span style="color:var(--warn);font-weight:700">${esc(n.lastSyncErr)}</span>` : ""}
               </div>
             </div>
             <div style="display:flex;gap:7px;flex-wrap:wrap">
-              <button type="button" class="lj-mini-btn pri" id="ljCamSyncNowBtn">🔄 Sincronizar Hik-Connect (En Vivo)</button>
-              <button type="button" class="lj-mini-btn" id="ljCamPollNowBtn">⏱️ Registrar Poll SQLite</button>
-              <button type="button" class="lj-mini-btn" id="ljCamRepostNowBtn">📡 Repostear Alerta Ahora (TG + Email + PDF)</button>
-              <a href="/api/cameras/report.pdf?mode=example&lang=es" target="_blank" class="lj-mini-btn" style="text-decoration:none">📄 Reporte PDF</a>
-              <button type="button" class="lj-mini-btn" id="ljCamAlertTechBtn">💬 Alertar Técnico</button>
+              <button type="button" class="lj-mini-btn pri" id="ljCamSyncNowBtn">🔄 Sincronizar</button>
+              <button type="button" class="lj-mini-btn" id="ljCamPollNowBtn">⏱️ Poll SQLite</button>
+              <button type="button" class="lj-mini-btn" id="ljCamRepostNowBtn">📡 Repostear (TG/Email)</button>
+              <a href="/api/cameras/report.pdf?mode=example&lang=es" target="_blank" class="lj-mini-btn" style="text-decoration:none">📄 PDF</a>
+              <button type="button" class="lj-mini-btn" id="ljCamAlertTechBtn">💬 Técnico</button>
               <button type="button" class="lj-mini-btn" id="ljCamBackHomeBtn">← Home</button>
             </div>
           </div>
 
           <div id="ljCamActionStatus" style="display:none;padding:9px 12px;border-radius:10px;background:var(--inset);border:1px solid var(--acc);font-size:12px;font-weight:700;color:var(--txt)"></div>
 
-          <div class="lj-prov-legend">
-            <b style="color:var(--txt)">Procedencia de Datos:</b>
-            ${provBadge("live")} <span>Estado real de NVRs/cámaras desde Hik-Connect</span>
-            ${provBadge("cache")} <span>Última lectura guardada en caché local</span>
-            ${provBadge("sim")} <span>Analítica visual de ejemplo / demostración IA</span>
-            ${provBadge("sqlite")} <span>Registros persistentes en mc.db</span>
-            ${provBadge("target")} <span>Umbral o meta recomendada</span>
-            ${n.ex.provenance_notice_es ? `<div style="width:100%;font-size:11px;color:var(--txt2)">ℹ️ ${esc(n.ex.provenance_notice_es)}</div>` : ""}
+          <div class="lj-filter-row">
+            <button type="button" class="lj-fpill ${curTab === "minimal" ? "active" : ""}" data-camtab="minimal">✨ KPIs Minimalistas</button>
+            <button type="button" class="lj-fpill ${curTab === "fleet" ? "active" : ""}" data-camtab="fleet">📡 Flota (${n.totDev ?? n.devices.length} Equipos / ${n.totCh ?? 0} Canales)</button>
+            <button type="button" class="lj-fpill ${curTab === "cv" ? "active" : ""}" data-camtab="cv">🎯 Visión IA &amp; Captura (${cvCounts.frames_analyzed ?? 0})</button>
+            <button type="button" class="lj-fpill ${curTab === "ops" ? "active" : ""}" data-camtab="ops">👷 Personal &amp; Muelles</button>
+            <button type="button" class="lj-fpill ${curTab === "alerts" ? "active" : ""}" data-camtab="alerts">🚨 Alertas &amp; Reportes (${n.suspects.length})</button>
           </div>
 
-          <div class="lj-kpi-strip">
-            <div class="lj-kpi-box">
-              <div class="k-lbl" style="display:flex;justify-content:space-between;align-items:center;gap:4px"><span>Flota En Vivo</span>${provBadge(liveProv, n.isCachedFallback ? "CACHÉ" : "EN VIVO")}</div>
-              <div class="k-val">${n.liveCh ?? "—"} / ${n.totCh ?? "—"}</div>
-              <div class="k-sub">${n.onDev ?? "—"}/${n.totDev ?? "—"} NVRs · ${esc(n.storageTb)} HDD · Cloud alarms 7d: ${n.hSum.cloud_alarm_events_7d ?? 0}</div>
-            </div>
-            <div class="lj-kpi-box">
-              <div class="k-lbl" style="display:flex;justify-content:space-between;align-items:center;gap:4px"><span>Nodos Offline &amp; Cifrado</span>${provBadge(liveProv, n.isCachedFallback ? "CACHÉ" : "EN VIVO")}</div>
-              <div class="k-val" style="color:var(--crit)">${(() => {
-                const offIdeo = n.offlineDevs.filter((d) => /IDEO/i.test(d.name || "")).length;
-                return (offIdeo > 0 && offIdeo === Number(n.offDev)) ? `${n.offDev} IDEO Offline` : `${n.offDev} Offline`;
-              })()}</div>
-              <div class="k-sub">${esc(offlineListTxt)} · Sin cifrado: ${n.unencryptedDevs.length} (${esc(unencListTxt)})</div>
-            </div>
-            <div class="lj-kpi-box">
-              <div class="k-lbl" style="display:flex;justify-content:space-between;align-items:center;gap:4px"><span>Personas &amp; Vehículos</span>${provBadge("sim", "IA EJEMPLO")}</div>
-              <div class="k-val">${n.vTot.people_tracked ?? n.kpis.people_detections_example ?? 0} pers.</div>
-              <div class="k-sub">Ent ${n.vTot.entries_total ?? n.kpis.entries_total ?? 0} / Sal ${n.vTot.exits_total ?? n.kpis.exits_total ?? 0} · ${n.kpis.vehicle_detections_example ?? 0} veh · ${n.kpis.perimeter_crossings_example ?? 0} cruces</div>
-            </div>
-            <div class="lj-kpi-box">
-              <div class="k-lbl" style="display:flex;justify-content:space-between;align-items:center;gap:4px"><span>Permanencia vs Meta</span>${provBadge("target", "META")}</div>
-              <div class="k-val">${n.vTot.avg_dwell_minutes ?? n.kpis.avg_dwell_minutes ?? 0}m prom</div>
-              <div class="k-sub">Máx ${n.vTot.max_dwell_minutes ?? n.kpis.max_dwell_minutes ?? 0}m · Muelle &lt;=${n.vTot.recommended_dock_max_minutes ?? 45}m · Pausa &lt;=${n.vTot.recommended_break_max_minutes ?? 20}m</div>
-            </div>
-            <div class="lj-kpi-box">
-              <div class="k-lbl" style="display:flex;justify-content:space-between;align-items:center;gap:4px"><span>Personal &amp; Pausas Hoy</span>${(() => {
-                const pbProv = (n.pbObj && n.pbObj.data_provenance) || {};
-                const pbSrc = pbProv.source || pbProv.telemetry_source || "";
-                if (pbSrc === "simulated_ai_example") return provBadge("sim", "SIMULACIÓN + SQLITE");
-                if (pbSrc === "mixed") return provBadge("sqlite", "MIXTO + SQLITE");
-                return provBadge("sqlite", "SQLITE");
-              })()}</div>
-              <div class="k-val">${n.pbTot.individuals_tracked} pers.</div>
-              <div class="k-sub">${n.pbTot.identified_count} ID / ${n.pbTot.pending_id_count} pend. · ${n.pbTot.all_break_minutes_total}m (Baño ${n.pbTot.bathroom_trips_total}/${n.pbTot.bathroom_minutes_total}m · Fumar ${n.pbTot.smoke_trips_total}/${n.pbTot.smoke_minutes_total}m · Alm. ${n.pbTot.lunch_trips_total}/${n.pbTot.lunch_minutes_total}m)</div>
-            </div>
-            <div class="lj-kpi-box">
-              <div class="k-lbl" style="display:flex;justify-content:space-between;align-items:center;gap:4px"><span>Vigilancia JEV + SAM 3.1</span>${provBadge("sim", "JEV + SAM3")}</div>
-              <div class="k-val">${n.vTot.suspect_alerts_total ?? n.suspects.length} alertas</div>
-              <div class="k-sub">${n.sam3Sum.total_instances_segmented ?? n.vTot.sam3_instances_segmented ?? 0} inst. (${n.sam3Sum.traces_count ?? n.sam3Traces.length} trazas) · JEV L2:${n.jevSum.level_2_immediate_repost_count ?? 0} L1:${n.jevSum.level_1_supervisor_warn_count ?? 0}</div>
-            </div>
-          </div>
-
-          <div class="lj-subcard">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-              <h4>📡 A. Salud de 55 Cámaras · NVRs / DVRs / HDD / Cifrado</h4>
-              ${provBadge(liveProv)}
-            </div>
-            <div class="lj-cam-fleet">${devCardsHtml}</div>
-          </div>
-
-          <div class="lj-subcard" id="ljCamEntriesCard">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-              <h4>🚶 B. Entradas, Salidas, JEV AI (/v1/decide) &amp; Distribución 24h</h4>
-              <div style="display:flex;gap:5px;flex-wrap:wrap">${provBadge("sqlite", "EN VIVO · CERO MOCKS")}${provBadge("target")}</div>
-            </div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0 8px">
-              <input id="ljCamEntriesSearch" class="lj-search-in" style="flex:1;min-width:190px" placeholder="🔍 Filtrar entradas (cámara, sede, persona, vehículo, alerta)..." oninput="window.ljFilterCamEntries && window.ljFilterCamEntries()">
-              <select id="ljCamEntriesSiteFilter" class="lj-search-in" style="width:auto" onchange="window.ljFilterCamEntries && window.ljFilterCamEntries()">
-                <option value="ALL">Todas las sedes</option>
-                <option value="miami">Miami / UNITEC USA</option>
-                <option value="espacios">Medellín / Espacios</option>
-                <option value="pick">Planta Pick-In</option>
-                <option value="ideo">Sede IDEO</option>
-              </select>
-              <select id="ljCamEntriesSortSel" class="lj-search-in" style="width:auto" onchange="window.ljFilterCamEntries && window.ljFilterCamEntries()">
-                <option value="recent">🕒 Más recientes primero</option>
-                <option value="oldest">🕒 Más antiguos primero</option>
-              </select>
-            </div>
-            <div class="lj-prov-legend" style="padding:7px 10px">
-              <span><b>Motor JEV:</b> ${esc(n.jevAi.model || n.vTot.jev_engine_model || "JEV-Qwen3-30B-A3B")}</span>
-              <span>· Latencia prom: <b>${n.jevSum.avg_latency_ms ?? n.vTot.jev_avg_latency_ms ?? 0} ms</b></span>
-              <span>· Output tokens: <b>${n.jevSum.total_output_tokens ?? 0}</b></span>
-              <span>· L2 Repost: <b>${n.jevSum.level_2_immediate_repost_count ?? 0}</b> · L1 Warn: <b>${n.jevSum.level_1_supervisor_warn_count ?? 0}</b> · L0 Normal: <b>${n.jevSum.level_0_normal_count ?? 0}</b></span>
-            </div>
-            <div id="ljCamEntriesTableWrap">${entriesTableHtml}</div>
-            <div class="lj-two-col">
-              <div style="display:flex;flex-direction:column;gap:8px">
-                <div class="lj-ext-sec-lbl">🕒 Horarios por Sede (4 Sedes)</div>
-                ${siteScheduleHtml}
-              </div>
-              <div style="display:flex;flex-direction:column;gap:8px">
-                <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">
-                  <span class="lj-ext-sec-lbl" style="margin:0">📊 Eventos por Hora (24h · Pico: ${esc(n.kpis.peak_hour || "—")})</span>
-                  ${provBadge(n.hourlyIsLive ? liveProv : "sim", n.hourlyIsLive ? "ACTIVIDAD EN VIVO" : "CURVA EJEMPLO 24H")}
-                </div>
-                ${hourGridHtml}
-                <div style="font-size:11px;color:var(--txt2)">
-                  Totales 24h: <b>${n.kpis.total_events_example ?? 0}</b> eventos · Personas: <b>${n.kpis.people_detections_example ?? 0}</b> · Vehículos: <b>${n.kpis.vehicle_detections_example ?? 0}</b> · Cruces perímetro: <b>${n.kpis.perimeter_crossings_example ?? 0}</b>
-                </div>
-                <div class="lj-ext-sec-lbl" style="margin-top:4px">🎯 Top Cámaras por Actividad</div>
-                <div class="lj-ch-grid">${topCamHtml}</div>
-              </div>
-            </div>
-          </div>
-
-          <div class="lj-subcard">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-              <h4>👷 C. Personal en Planta, Pausas Individuales (Baño / Fumar / Almuerzo) &amp; Metas</h4>
-              <div style="display:flex;gap:5px;flex-wrap:wrap">${provBadge("sim")}${provBadge("sqlite")}${provBadge("target")}</div>
-            </div>
-            <div style="font-size:11.5px;color:var(--txt2)">
-              Cámaras vinculadas: <span class="lj-cam-code">L12154607-CH10/CH11/CH28/CH29/CH17</span> <span class="lj-cam-code">AF5246237-CH03/CH15</span> ·
-              Identificados: <b>${n.pbTot.identified_count}</b> / Pendientes: <b>${n.pbTot.pending_id_count}</b> ·
-              Baño: <b>${n.pbTot.bathroom_trips_total}</b> (${n.pbTot.bathroom_minutes_total}m) ·
-              Fumar: <b>${n.pbTot.smoke_trips_total}</b> (${n.pbTot.smoke_minutes_total}m) ·
-              Almuerzo: <b>${n.pbTot.lunch_trips_total}</b> (${n.pbTot.lunch_minutes_total}m)
-            </div>
-            <div class="lj-cam-toolbar" style="grid-template-columns:135px 1fr 1fr 1fr auto">
-              <select id="ljPbCodeSelect" class="lj-search-in">
-                ${(n.pbRoster.length ? n.pbRoster : [1, 2, 3, 4, 5, 6].map((i) => ({ person_code: "PER-00" + i }))).map((p) => `<option value="${esc(p.person_code)}">${esc(p.person_code)}</option>`).join("")}
-              </select>
-              <input id="ljPbNameInput" class="lj-search-in" placeholder="Nombre completo (ej. Carlos Restrepo)…">
-              <input id="ljPbRoleInput" class="lj-search-in" placeholder="Cargo (ej. Operario WPC)…">
-              <input id="ljPbCueInput" class="lj-search-in" placeholder="Seña visual (ej. Casco azul)…">
-              <button type="button" class="lj-mini-btn pri" id="ljPbIdentifyBtn">🏷️ Identificar y Guardar</button>
-            </div>
-            ${rosterTableHtml}
-            <div>
-              <div class="lj-ext-sec-lbl">⏱️ 6 Controles de Horario &amp; Permanencia vs Meta Recomendada</div>
-              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:8px">${checksHtml}</div>
-            </div>
-          </div>
-
-          <div class="lj-subcard">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-              <h4>🚛 D. Muelles de Carga (Docks) &amp; Trazas Multi-Objeto Meta SAM 3.1</h4>
-              <div style="display:flex;gap:5px;flex-wrap:wrap">${provBadge("sim")}${provBadge("sqlite")}</div>
-            </div>
-            ${docksTableHtml}
-            <div class="lj-prov-legend" style="padding:8px 10px">
-              <span><b>Modelo:</b> ${esc(n.sam3Meta.model_name || "Meta SAM 3.1 (PCS)")}</span>
-              <span>· <b>Trazas:</b> ${n.sam3Sum.traces_count ?? n.sam3Traces.length}</span>
-              <span>· <b>Instancias:</b> ${n.sam3Sum.total_instances_segmented ?? n.sam3Sum.total_objects_segmented ?? 0}</span>
-              <span>· <b>Presencia prom:</b> ${n.sam3Sum.avg_presence_confidence_pct ?? 0}%</span>
-              <span>· <b>Mask IoU prom:</b> ${n.sam3Sum.avg_mask_iou_pct ?? 0}%</span>
-              <span>· <b>Speedup:</b> ${esc(n.sam3Sum.multiplex_speedup || "—")}</span>
-            </div>
-            <div class="lj-cam-toolbar" style="grid-template-columns:1fr 160px 140px 95px auto">
-              <input id="ljSam3PromptIn" class="lj-search-in" placeholder="Concepto PCS a rastrear (ej. WPC pallets, forklift, cargo truck)…">
-              <select id="ljSam3SiteSel" class="lj-search-in">
-                <option value="Medellín · Espacios">Medellín · Espacios</option>
-                <option value="Planta Pick-In">Planta Pick-In</option>
-                <option value="Miami · UNITEC USA">Miami · UNITEC USA</option>
-              </select>
-              <input id="ljSam3CamIn" class="lj-search-in" value="L12154607-CH04" placeholder="Cámara ID…">
-              <input id="ljSam3DwellIn" class="lj-search-in" type="number" min="1" value="18" placeholder="Min">
-              <button type="button" class="lj-mini-btn pri" id="ljSam3TrackBtn">🎯 Rastrear y Guardar en SQLite</button>
-            </div>
-            ${sam3TracesHtml}
-            <div class="lj-ext-sec-lbl" style="margin-top:4px">📜 Audit Log Persistente SAM 3.1 (mc.db)</div>
-            ${sam3AuditHtml}
-          </div>
-
-          <div class="lj-two-col">
+          ${curTab === "minimal" ? minimalTabHtml : ""}
+          ${curTab === "fleet" ? `
             <div class="lj-subcard">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
-                <h4>🚨 E1. Vigilancia, Perímetro &amp; Fuera de Horario</h4>
-                ${provBadge("sim", "MIXTO VIVO + IA")}
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                <h4>📡 A. Salud de Cámaras · NVRs / DVRs / HDD / Cifrado</h4>
+                ${provBadge(liveProv)}
               </div>
-              ${vigHtml}
-              <div class="lj-ext-sec-lbl" style="margin-top:6px">🌙 Eventos Fuera de Horario (19:00–06:30)</div>
-              ${afterHoursHtml}
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px">
-                <span class="lj-ext-sec-lbl" style="margin:0">📡 Historial de Reposts</span>
-                <button type="button" class="lj-mini-btn pri" id="ljCamRepostInlineBtn">📡 Repostear Ahora</button>
+              <div class="lj-cam-fleet">${devCardsHtml}</div>
+            </div>` : ""}
+          ${curTab === "cv" ? cvDeepTabHtml : ""}
+
+          ${curTab === "ops" ? `
+            <div class="lj-subcard" id="ljCamEntriesCard">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                <h4>🚶 B. Entradas, Salidas, JEV AI (/v1/decide) &amp; Distribución 24h</h4>
+                <div style="display:flex;gap:5px;flex-wrap:wrap">${provBadge("sim")}${provBadge("target")}</div>
               </div>
-              ${repostHtml}
-            </div>
-            <div class="lj-subcard">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
-                <h4>🧠 E2. Patrones Aprendidos &amp; Diagnóstico Técnico</h4>
-                ${provBadge("sqlite")}
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0 8px">
+                <input id="ljCamEntriesSearch" class="lj-search-in" style="flex:1;min-width:190px" placeholder="🔍 Filtrar entradas (cámara, sede, persona, vehículo, alerta)..." oninput="window.ljFilterCamEntries && window.ljFilterCamEntries()">
+                <select id="ljCamEntriesSiteFilter" class="lj-search-in" style="width:auto" onchange="window.ljFilterCamEntries && window.ljFilterCamEntries()">
+                  <option value="ALL">Todas las sedes</option>
+                  <option value="miami">Miami / UNITEC USA</option>
+                  <option value="espacios">Medellín / Espacios</option>
+                  <option value="pick">Planta Pick-In</option>
+                  <option value="ideo">Sede IDEO</option>
+                </select>
+                <select id="ljCamEntriesSortSel" class="lj-search-in" style="width:auto" onchange="window.ljFilterCamEntries && window.ljFilterCamEntries()">
+                  <option value="recent">🕒 Más recientes primero</option>
+                  <option value="oldest">🕒 Más antiguos primero</option>
+                </select>
               </div>
-              ${learnedHtml}
-              <div style="margin-top:6px">
-                <div class="muted" style="font-size:10.5px;font-weight:800;text-transform:uppercase;margin-bottom:4px">Diagnóstico Técnico Hik-Connect</div>
-                <div class="lj-msg-bubble" style="font-size:12px">${esc(digestTxt)}</div>
-              </div>
-              <div style="margin-top:4px">
-                <div class="muted" style="font-size:10.5px;font-weight:800;text-transform:uppercase;margin-bottom:4px">Reporte Determinístico Diario (${esc(rep.day || "Hoy")})</div>
-                <div class="lj-msg-bubble" style="font-size:11.5px">${esc(rep.text_es || "Sin mediciones continuas registradas hoy.")}</div>
-                <div class="muted" style="font-size:10.5px;margin-top:4px">Fuentes SQLite: polls=${n.repLiveSources.cloud_polls ?? 0} · activity=${n.repLiveSources.activity_events ?? 0} · site_agent=${n.repLiveSources.site_agent_events ?? 0}</div>
-              </div>
-              ${recentEvs.length ? `
-                <details class="lj-details-clean">
-                  <summary>📜 Últimas ${recentEvs.length} Transiciones de Señal / Eventos</summary>
-                  <div style="display:flex;flex-direction:column;gap:4px;margin-top:6px">
-                    ${recentEvs.slice(0, 8).map((ev) => `<div style="font-size:11px"><b>${esc(ev.cam)}</b> · ${esc(ev.tipo)} (${esc(ev.zona)}) — ${fmtDateTs(ev.ts)}</div>`).join("")}
+              <div id="ljCamEntriesTableWrap">${entriesTableHtml}</div>
+              <div class="lj-two-col">
+                <div style="display:flex;flex-direction:column;gap:8px">
+                  <div class="lj-ext-sec-lbl">🕒 Horarios por Sede</div>
+                  ${siteScheduleHtml}
+                </div>
+                <div style="display:flex;flex-direction:column;gap:8px">
+                  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">
+                    <span class="lj-ext-sec-lbl" style="margin:0">📊 Eventos por Hora (24h · Pico: ${esc(n.kpis.peak_hour || "—")})</span>
+                    ${provBadge(n.hourlyIsLive ? liveProv : "sim", n.hourlyIsLive ? "ACTIVIDAD EN VIVO" : "CURVA EJEMPLO 24H")}
                   </div>
-                </details>` : ""}
+                  ${hourGridHtml}
+                  <div class="lj-ext-sec-lbl" style="margin-top:4px">🎯 Top Cámaras por Actividad</div>
+                  <div class="lj-ch-grid">${topCamHtml}</div>
+                </div>
+              </div>
             </div>
-          </div>
+
+            <div class="lj-subcard">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                <h4>👷 C. Personal en Planta, Pausas Individuales (Baño / Fumar / Almuerzo) &amp; Metas</h4>
+                <div style="display:flex;gap:5px;flex-wrap:wrap">${provBadge("sqlite")}${provBadge("target")}</div>
+              </div>
+              <div class="lj-cam-toolbar" style="grid-template-columns:135px 1fr 1fr 1fr auto">
+                <select id="ljPbCodeSelect" class="lj-search-in">
+                  ${(n.pbRoster.length ? n.pbRoster : [1, 2, 3, 4, 5, 6].map((i) => ({ person_code: "PER-00" + i }))).map((p) => `<option value="${esc(p.person_code)}">${esc(p.person_code)}</option>`).join("")}
+                </select>
+                <input id="ljPbNameInput" class="lj-search-in" placeholder="Nombre completo…">
+                <input id="ljPbRoleInput" class="lj-search-in" placeholder="Cargo…">
+                <input id="ljPbCueInput" class="lj-search-in" placeholder="Seña visual…">
+                <button type="button" class="lj-mini-btn pri" id="ljPbIdentifyBtn">🏷️ Identificar</button>
+              </div>
+              ${rosterTableHtml}
+              <div>
+                <div class="lj-ext-sec-lbl">⏱️ Controles de Horario vs Meta Recomendada</div>
+                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:8px">${checksHtml}</div>
+              </div>
+            </div>
+
+            <div class="lj-subcard">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                <h4>🚛 D. Muelles de Carga &amp; Trazas Meta SAM 3.1</h4>
+                <div style="display:flex;gap:5px;flex-wrap:wrap">${provBadge("sim")}${provBadge("sqlite")}</div>
+              </div>
+              ${docksTableHtml}
+              <div class="lj-cam-toolbar" style="grid-template-columns:1fr 160px 140px 95px auto">
+                <input id="ljSam3PromptIn" class="lj-search-in" placeholder="Concepto PCS a rastrear (ej. WPC pallets, forklift)…">
+                <select id="ljSam3SiteSel" class="lj-search-in">
+                  <option value="Medellín · Espacios">Medellín · Espacios</option>
+                  <option value="Planta Pick-In">Planta Pick-In</option>
+                  <option value="Miami · UNITEC USA">Miami · UNITEC USA</option>
+                </select>
+                <input id="ljSam3CamIn" class="lj-search-in" value="L12154607-CH04" placeholder="Cámara ID…">
+                <input id="ljSam3DwellIn" class="lj-search-in" type="number" min="1" value="18" placeholder="Min">
+                <button type="button" class="lj-mini-btn pri" id="ljSam3TrackBtn">🎯 Rastrear</button>
+              </div>
+              ${sam3TracesHtml}
+              ${sam3AuditHtml}
+            </div>` : ""}
+
+          ${curTab === "alerts" ? `
+            <div class="lj-two-col">
+              <div class="lj-subcard">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
+                  <h4>🚨 E1. Vigilancia, Perímetro &amp; Fuera de Horario</h4>
+                  ${provBadge("sim", "MIXTO HIK + IA")}
+                </div>
+                ${vigHtml}
+                <div class="lj-ext-sec-lbl" style="margin-top:6px">🌙 Eventos Fuera de Horario (19:00–06:30)</div>
+                ${afterHoursHtml}
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px">
+                  <span class="lj-ext-sec-lbl" style="margin:0">📡 Historial de Reposts</span>
+                  <button type="button" class="lj-mini-btn pri" id="ljCamRepostInlineBtn">📡 Repostear Ahora</button>
+                </div>
+                ${repostHtml}
+              </div>
+              <div class="lj-subcard">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
+                  <h4>🧠 E2. Patrones Aprendidos &amp; Reporte Determinístico</h4>
+                  ${provBadge("sqlite")}
+                </div>
+                ${learnedHtml}
+                <div style="margin-top:6px">
+                  <div class="muted" style="font-size:10.5px;font-weight:800;text-transform:uppercase;margin-bottom:4px">Diagnóstico Técnico Hik-Connect</div>
+                  <div class="lj-msg-bubble" style="font-size:12px">${esc(digestTxt)}</div>
+                </div>
+                <div style="margin-top:4px">
+                  <div class="muted" style="font-size:10.5px;font-weight:800;text-transform:uppercase;margin-bottom:4px">Reporte Determinístico (${esc(rep.day || "Hoy")})</div>
+                  <div class="lj-msg-bubble" style="font-size:11.5px">${esc(rep.text_es || "Sin mediciones continuas registradas hoy.")}</div>
+                  <div class="muted" style="font-size:10.5px;margin-top:4px">Fuentes SQLite: polls=${n.repLiveSources.cloud_polls ?? 0} · activity=${n.repLiveSources.activity_events ?? 0} · site_agent=${n.repLiveSources.site_agent_events ?? 0}</div>
+                </div>
+                ${recentEvs.length ? `
+                  <details class="lj-details-clean">
+                    <summary>📜 Últimas ${recentEvs.length} Transiciones de Señal / Eventos</summary>
+                    <div style="display:flex;flex-direction:column;gap:4px;margin-top:6px">
+                      ${recentEvs.slice(0, 8).map((ev) => `<div style="font-size:11px"><b>${esc(ev.cam)}</b> · ${esc(ev.tipo)} (${esc(ev.zona)}) — ${fmtDateTs(ev.ts)}</div>`).join("")}
+                    </div>
+                  </details>` : ""}
+              </div>
+            </div>` : ""}
         </div>
       `;
+
+      host.querySelectorAll("[data-camtab]").forEach((btn) => {
+        btn.onclick = () => {
+          UI_STATE.cameraSubTab = btn.dataset.camtab || "minimal";
+          renderCamerasFullPane(host);
+        };
+      });
+
+      host.querySelectorAll("[data-cam-ytnote]").forEach((btn) => {
+        btn.onclick = () => {
+          const pItem = priorities[Number(btn.dataset.camYtnote)];
+          if (!pItem) return;
+          fetch("/api/tasks/checklist/item", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              task_id: "PINNED-MASTER",
+              text: pItem.yellow_note || pItem.title,
+              channel_tag: "urgent",
+              pin_on_screen: true,
+            }),
+          }).then((r) => r.json()).then((res) => {
+            if (window.LJYellowNote && res && res.task_id) window.LJYellowNote.openForTask(res.task_id);
+          });
+        };
+      });
+
+      const wireUploadBtn = (btnId) => {
+        const upBtn = document.getElementById(btnId);
+        let fIn = document.getElementById("ljCamFocusPhotoIn");
+        if (!fIn) {
+          fIn = document.createElement("input");
+          fIn.type = "file";
+          fIn.accept = "image/*";
+          fIn.id = "ljCamFocusPhotoIn";
+          fIn.style.display = "none";
+          host.appendChild(fIn);
+        }
+        fIn.onchange = () => {
+          const file = fIn.files && fIn.files[0];
+          if (!file) return;
+          const rd = new FileReader();
+          rd.onload = () => {
+            fetch("/api/cameras/cv_analyze", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ camera_id: "UPLOAD-CEO", site: "espacios", zone: "Revisión CEO", image_base64: String(rd.result || "") }),
+            }).then((r) => r.json()).then(() => {
+              UI_STATE.cameraSubTab = "cv";
+              renderCamerasFullPane(host);
+            });
+          };
+          rd.readAsDataURL(file);
+        };
+        if (upBtn) upBtn.onclick = () => fIn.click();
+      };
+      wireUploadBtn("ljCamUploadCvBtn");
+      wireUploadBtn("ljCamUploadCvBtn2");
+      const spkCv = document.getElementById("ljCamSpeakCvBtn");
+      if (spkCv) spkCv.onclick = () => {
+        if (cvDeep && cvDeep.ceo_summary_text && typeof window.speakSpanishClean === "function") {
+          window.speakSpanishClean(cvDeep.ceo_summary_text.replace(/[📹•⚠️🔁📸🚗👥📦]/g, " "));
+        }
+      };
 
       const showCamStatus = (msg) => {
         const el = document.getElementById("ljCamActionStatus");

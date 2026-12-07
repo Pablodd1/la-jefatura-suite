@@ -320,13 +320,19 @@ def build_report(day: str | None = None, save: bool = True, include_demo: bool =
     }
     data["text_es"] = _text(data, "es")
     data["text_en"] = _text(data, "en")
-    # Attach the rich executive example preview so the UI and CEO can inspect both live-measured & example activity
-    example = build_example_report(day, base_live=data, include_demo=include_demo)
-    data["example_report"] = example
-    data["vigilant_mode"] = example.get("vigilant_mode", {})
-    data["cached_fallback"] = bool(example.get("cached_fallback", False))
+    if include_demo:
+        example = build_example_report(day, base_live=data, include_demo=True)
+        data["example_report"] = example
+        data["vigilant_mode"] = example.get("vigilant_mode", {})
+        data["cached_fallback"] = bool(example.get("cached_fallback", False))
+    else:
+        vig_live = build_vigilant_mode_telemetry(day, include_demo=False)
+        data["vigilant_mode"] = vig_live
+        data["cached_fallback"] = bool(vig_live.get("cached_fallback", False))
+        data["example_report"] = None
+    example_prov = (example.get("data_provenance") or {}) if include_demo else {"source": "omitted_demo_0"}
     data["data_provenance"] = {
-        "source": "mixed",
+        "source": "mixed" if include_demo else ("hik_cached_fallback" if data["cached_fallback"] else "live_nvr_telemetry"),
         "cached_fallback": data["cached_fallback"],
         "sections": {
             "devices": {"telemetry_source": "hik_cached_fallback" if data["cached_fallback"] else "live_nvr_telemetry"},
@@ -334,11 +340,11 @@ def build_report(day: str | None = None, save: bool = True, include_demo: bool =
             "events_by_kind": {"telemetry_source": "sqlite_log"},
             "health_events": {"telemetry_source": "sqlite_log"},
             "sources": {"telemetry_source": "sqlite_log"},
-            "example_report": example.get("data_provenance") or {},
+            "example_report": example_prov,
             "vigilant_mode": (data["vigilant_mode"] or {}).get("data_provenance") or {},
         },
-        "label_es": "Telemetría NVR Hik-Connect + bitácora SQLite + secciones de ejemplo/simulación IA etiquetadas",
-        "label_en": "Hik-Connect NVR telemetry + SQLite logs + labeled AI simulation/example sections",
+        "label_es": "Telemetría NVR Hik-Connect + bitácora SQLite" + (" + secciones de ejemplo IA" if include_demo else " (Cero simulación)"),
+        "label_en": "Hik-Connect NVR telemetry + SQLite logs" + (" + labeled AI simulation" if include_demo else " (Zero simulation)"),
     }
     if save:
         c = _db()
@@ -349,8 +355,10 @@ def build_report(day: str | None = None, save: bool = True, include_demo: bool =
         os.makedirs(REPORT_DIR, exist_ok=True)
         with open(os.path.join(REPORT_DIR, f"camaras_{day}.md"), "w", encoding="utf-8") as f:
             f.write(data["text_es"] + "\n\n---\n\n" + data["text_en"])
-        with open(os.path.join(REPORT_DIR, f"camaras_{day}_ejemplo_ejecutivo.md"), "w", encoding="utf-8") as f:
-            f.write(example["text_es"] + "\n\n---\n\n" + example["text_en"])
+        if include_demo and data.get("example_report"):
+            ex_rep = data["example_report"]
+            with open(os.path.join(REPORT_DIR, f"camaras_{day}_ejemplo_ejecutivo.md"), "w", encoding="utf-8") as f:
+                f.write(ex_rep["text_es"] + "\n\n---\n\n" + ex_rep["text_en"])
     return data
 
 
@@ -734,10 +742,10 @@ def build_example_report(day: str | None = None, base_live: dict | None = None, 
 
     text_es = _format_example_markdown(day, kpis, site_schedule, docks_summary, top_cameras_example,
                                        hourly_curve, after_hours_digest, learned_patterns, polls_count, "es",
-                                       vigilant_mode=vigilant_mode)
+                                       vigilant_mode=vigilant_mode, live_devices=(hik.get("devices") or live_devs))
     text_en = _format_example_markdown(day, kpis, site_schedule, docks_summary, top_cameras_example,
                                        hourly_curve, after_hours_digest, learned_patterns, polls_count, "en",
-                                       vigilant_mode=vigilant_mode)
+                                       vigilant_mode=vigilant_mode, live_devices=(hik.get("devices") or live_devs))
 
     return {
         "day": day,
@@ -1206,7 +1214,48 @@ def build_vigilant_mode_telemetry(day: str | None = None, hik: dict | None = Non
         rc_item["telemetry_source"] = "target_threshold"
         rc_item["measured_source"] = hik_src if "IDEO" in str(rc_item.get("measured_time", "")) else "simulated_ai_example"
 
-    all_entries_exits = custom_events + people_entries_exits
+    if not include_demo:
+        # Strict zero-simulation path: only real SQLite cam_vigilant_log + real Hik-Connect device alerts
+        real_suspects = []
+        for d in (hik.get("devices") or []):
+            if not d.get("online"):
+                real_suspects.append({
+                    "id": f"REAL-OFF-{d.get('serial')}",
+                    "time": str(d.get("offline_time") or "OFFLINE"),
+                    "severity": "CRITICAL",
+                    "provenance": "TELEMETRÍA HIK-CONNECT",
+                    "site": d.get("site") or d.get("name"),
+                    "cam": f"{d.get('serial')} ({d.get('name')})",
+                    "people_involved": "Equipo desconectado",
+                    "dwell_vs_recommended": "OFFLINE",
+                    "what_happened_es": f"Equipo {d.get('name')} ({d.get('model')}) fuera de línea.",
+                    "what_happened_en": f"Device {d.get('name')} ({d.get('model')}) offline.",
+                    "action_taken_es": "Revisar energía / red en sede.",
+                    "action_taken_en": "Check site power / network.",
+                    "telemetry_source": hik_src,
+                })
+            elif d.get("is_encrypted") is False:
+                real_suspects.append({
+                    "id": f"REAL-ENC-{d.get('serial')}",
+                    "time": "24/7",
+                    "severity": "MEDIUM",
+                    "provenance": "AUDITORÍA HIK-CONNECT",
+                    "site": d.get("site") or d.get("name"),
+                    "cam": f"{d.get('serial')} · {d.get('name')}",
+                    "people_involved": "Seguridad de red",
+                    "dwell_vs_recommended": "isEncrypt=0 (Recomendado: Cifrado ON)",
+                    "what_happened_es": f"{d.get('name')} transmite sin cifrado de stream (isEncrypt: 0).",
+                    "what_happened_en": f"{d.get('name')} streams without encryption (isEncrypt: 0).",
+                    "action_taken_es": "Activar Stream Encryption en el grabador.",
+                    "action_taken_en": "Enable Stream Encryption on NVR/DVR.",
+                    "telemetry_source": hik_src,
+                })
+        all_entries_exits = custom_events
+        suspect_activities = real_suspects
+        recommended_times_check = []
+    else:
+        all_entries_exits = custom_events + people_entries_exits
+
     tot_people = sum(int(x.get("people_count") or 0) for x in all_entries_exits)
     tot_entries = sum(int(x.get("entries") or 0) for x in all_entries_exits)
     tot_exits = sum(int(x.get("exits") or 0) for x in all_entries_exits)
@@ -1437,33 +1486,39 @@ def trigger_vigilant_repost(reason: str = "manual_or_auto_trigger", to_emails: l
 
 def _format_example_markdown(day, kpis, site_schedule, docks_summary, top_cameras,
                              hourly_curve, after_hours, learned_patterns, polls_count, lang="es",
-                             vigilant_mode=None) -> str:
+                             vigilant_mode=None, live_devices=None) -> str:
     es = lang == "es"
     vig = vigilant_mode or {}
     pee = vig.get("people_entries_exits") or []
     susp = vig.get("suspect_activities") or []
     rchecks = vig.get("recommended_times_check") or []
+    devs_list = list(live_devices or [])
     if not es:
         lines = [
             f"# DAILY EXECUTIVE CAMERA REPORT & VIGILANT MODE 24/7 — LA JEFATURA ({day})",
             f"**Account:** `il6usm` (`apiisa.hik-connect.com`) · **Cut-off:** 07:30 AM · **Cloud Polls:** {polls_count} measurements",
             "",
-            "> **PROVENANCE & ZERO-GUESSING NOTE:** **Section 1** is **100% LIVE MEASURED TELEMETRY** from your Hik-Connect Cloud account today ({devices_total} devices, {channels_online}/{channels_total} live channels, {total_storage_tb} TB storage, exact offline timestamp of Salon & Oficina IDEO). **Sections 2–8** provide the **VIGILANT MODE 24/7 BREAKDOWN** of People, Entries, Exits, Time Spent vs. Recommended Time, Behavior (What They Did), Suspect Activity, and Automatic Trigger Reposts.".format(**kpis),
+            "> **PROVENANCE & ZERO-GUESSING NOTE:** **Section 1** reflects **HIK-CONNECT TELEMETRY** ({devices_total} devices, {channels_online}/{channels_total} live channels, {total_storage_tb} TB storage). **Sections 2–8** provide the **VIGILANT MODE 24/7 EXAMPLE BREAKDOWN** (People, Entries, Exits, Dwell Time, Suspect Activity, and Trigger Reposts).".format(**kpis),
             "",
             "## EXECUTIVE SUMMARY (30-SECOND CEO READ)",
-            f"- **Fleet & Signal Health (Live Measured):** **{kpis['channels_online']} of {kpis['channels_total']} camera channels ({kpis['channel_availability_pct']}%)** are streaming live across **NVR USA (8/8)**, **DVR Planta Pick-In (16/16)**, and **DVR Espacios Importados (29/29)** with **{kpis['total_storage_tb']} TB** of healthy recording storage. **{kpis['devices_offline']} Wi-Fi cameras (`SALON IDEO` & `OFICINA IDEO`)** have been **OFFLINE since `2026-10-26 22:59:32`**.",
-            f"- **People, Entries, Exits & Dwell Time:** **{kpis['people_tracked']} tracked people** (**{kpis['entries_total']} entries / {kpis['exits_total']} exits / {kpis['current_inside_occupancy']} currently inside**). Average dwell time: **{kpis.get('avg_dwell_minutes', 34)} min**; max dwell time: **{kpis.get('max_dwell_minutes', 68)} min** at Docks 1–2 (exceeded 45 min recommended max by +23 min).",
-            f"- **Vigilant Mode Suspect Activity & Triggers:** **{len(susp)} active triggers** isolated (Simultaneous IDEO camera drop at `22:59:32`, Level-2 perimeter loitering at `23:18:14`, Dock 1–2 dwell violation `+23 min`, Lockers/Breakroom dwell violation `+11 min`, and unencrypted USA NVR stream).",
+            f"- **Fleet & Signal Health:** **{kpis['channels_online']} of {kpis['channels_total']} camera channels ({kpis['channel_availability_pct']}%)** active across **{kpis['devices_online']}/{kpis['devices_total']} devices** with **{kpis['total_storage_tb']} TB** storage (`{kpis['devices_offline']}` offline).",
+            f"- **People, Entries, Exits & Dwell Time (Example AI):** **{kpis['people_tracked']} tracked people** (**{kpis['entries_total']} entries / {kpis['exits_total']} exits / {kpis['current_inside_occupancy']} currently inside**). Average dwell time: **{kpis.get('avg_dwell_minutes', 0)} min**; max dwell time: **{kpis.get('max_dwell_minutes', 0)} min**.",
+            f"- **Vigilant Mode Suspect Activity & Triggers:** **{len(susp)} alerts** isolated.",
             "",
-            "## 1. LIVE HIK-CONNECT FLEET & STORAGE HEALTH (100% REAL MEASURED DATA)",
-            "- **USA (`DS-7608NI-Q2/8P` · Serial `GC5348382`):** `ONLINE (100%)` · **8/8 PoE IP channels OK** · LAN `192.168.12.213` / WAN `172.58.135.61` · HDD `1.82 TB` · **Security Warning: Stream Encryption OFF (`isEncrypt: 0`)**.",
-            "- **Planta Pick-In (`iDS-7216HUHI-M2/S` · Serial `AF5246237`):** `ONLINE (100%)` · **16/16 channels OK** (`AREA DE PICK IN`, `Porton Azul`, `Pasillos 1-3`, `Oficina`, `Area de Carga2`, `Porton Naranja`) · LAN `192.168.0.121` / WAN `38.248.170.204` · HDD `1.82 TB` · Stream Encryption `ON`.",
-            "- **ESPACIOS IMPORTADOS (`iDS-7216HUHI-M2/S` · Serial `L12154607`):** `ONLINE (100%)` · **29/29 channels OK** (`16` analog + `13` IP: `MUELLES 1-4`, `DESPACHOS 1-2`, `LOGISTICA`, `LOCKERS`, `KIOSKO`, `PERIMETRO 1-5`) · LAN `192.168.1.148` / WAN `138.84.53.190` · HDD `2 × 3.64 TB (7.28 TB)` · Stream Encryption `ON`.",
-            "- **SALON IDEO (`DS-2CV2Q21G1-IDW` · Serial `BF4860946`):** `OFFLINE (0%)` since `2026-10-26 22:59:40` · Wi-Fi `UNITECUSA` (`192.168.0.75`) · microSD `60 GB`.",
-            "- **OFICINA IDEO (`DS-2CV2Q21G1-IDW` · Serial `BF4862037`):** `OFFLINE (0%)` since `2026-10-26 22:59:32` · Wi-Fi `UNITECUSA` (`192.168.0.4`) · microSD `60 GB`.",
-            "",
-            "## 2. PEOPLE, ENTRIES, EXITS, TIME SPENT & WHAT THEY DID (VIGILANT MODE)",
+            "## 1. HIK-CONNECT FLEET & STORAGE HEALTH",
         ]
+        if devs_list:
+            for d in devs_list:
+                ch_n = d.get("active_channels_count") or len(d.get("channels") or [])
+                sig_ok_n = sum(1 for c in (d.get("channels") or []) if c.get("signal_status") == "OK" and d.get("online"))
+                lines.append(
+                    f"- **{d.get('name')} (`{d.get('model')}` · Serial `{d.get('serial')}`):** `{d.get('status_label')}` · "
+                    f"**{sig_ok_n}/{ch_n} channels** · LAN `{d.get('lan_ip') or 'n/a'}` / WAN `{d.get('wan_ip_masked') or d.get('wan_ip') or 'n/a'}` · "
+                    f"Storage `{d.get('disks_summary') or 'n/a'}` · Encryption `{d.get('encryption_label') or ('ON' if d.get('is_encrypted') else 'OFF')}`."
+                )
+        else:
+            lines.append("- *No live/cached Hik-Connect devices available in this cloud environment yet.*")
+        lines.extend(["", "## 2. PEOPLE, ENTRIES, EXITS, TIME SPENT & WHAT THEY DID (VIGILANT MODE)"])
         for p in pee:
             lines.append(
                 f"- **{p['site']} — `{p['cam']}` ({p['access_point']}):** `{p['people_count']} people` ({p['role_en']}) · "
@@ -1500,22 +1555,30 @@ def _format_example_markdown(day, kpis, site_schedule, docks_summary, top_camera
         f"# INFORME DIARIO EJECUTIVO DE CÁMARAS & MODO VIGILANTE 24/7 — LA JEFATURA ({day})",
         f"**Cuenta Hik-Connect:** `il6usm` (`apiisa.hik-connect.com`) · **Corte:** 07:30 AM · **Muestreos en Nube:** {polls_count} verificaciones",
         "",
-        f"> **NOTA DE TRANSPARENCIA (CERO ADIVINACIÓN · MODO VIGILANTE 24/7):** La **Sección 1** contiene **TELEMETRÍA 100% REAL MEDIDA EN VIVO HOY** desde tu cuenta Hik-Connect ({kpis['devices_total']} equipos, {kpis['channels_online']}/{kpis['channels_total']} canales activos, {kpis['total_storage_tb']} TB de discos y hora exacta de caída de Salón y Oficina IDEO). Las **Secciones 2 a 8** presentan el desglose completo de **Personas, Entradas, Salidas, Tiempo de Permanencia vs. Tiempo Recomendado, Comportamiento (Qué Hicieron), Actividad Sospechosa y Reposteo Automático en Triggers**.",
+        f"> **NOTA DE TRANSPARENCIA (CERO ADIVINACIÓN · MODO VIGILANTE 24/7):** La **Sección 1** refleja la telemetría Hik-Connect ({'Caché' if kpis.get('cached_fallback') else 'En Vivo'}: {kpis['devices_total']} equipos, {kpis['channels_online']}/{kpis['channels_total']} canales activos, {kpis['total_storage_tb']} TB en discos). Las **Secciones 2 a 8** presentan la analítica de ejemplo de Personas, Entradas, Salidas, Permanencia y Triggers.",
         "",
         "## RESUMEN EJECUTIVO PARA EL CEO (LECTURA DE 30 SEGUNDOS)",
-        f"- **Salud de Flota en Vivo (Dato Real Medido):** **{kpis['channels_online']} de las {kpis['channels_total']} cámaras ({kpis['channel_availability_pct']}%)** están transmitiendo señal en vivo ahora mismo en **NVR USA (8/8)**, **DVR Planta Pick-In (16/16)** y **DVR Espacios Importados (29/29)** con **{kpis['total_storage_tb']} TB** de almacenamiento operativo. Las **{kpis['devices_offline']} cámaras Wi-Fi de IDEO (`SALON IDEO` y `OFICINA IDEO`)** cumplen más de 20 horas **OFFLINE desde el `2026-10-26 22:59:32`**.",
-        f"- **Personas, Entradas, Salidas y Permanencia:** **{kpis['people_tracked']} personas analizadas** (**{kpis['entries_total']} entradas / {kpis['exits_total']} salidas / {kpis['current_inside_occupancy']} personas actualmente en planta**), **{kpis['vehicle_detections_example']} vehículos/camiones** y **{kpis['perimeter_crossings_example']} cruces de línea**. Tiempo promedio de permanencia: **{kpis.get('avg_dwell_minutes', 34)} min**; máximo: **{kpis.get('max_dwell_minutes', 68)} min** en Muelles 1–2 (superó por +23 min el máximo recomendado de 45 min).",
-        f"- **Modo Vigilante (Actividad Sospechosa y Triggers):** **{len(susp)} alertas activas** detectadas y listas para reposteo automático (`1` Caída simultánea de cámaras IDEO a las `22:59:32`, `1` Merodeo nocturno Nivel 2 en `PERÍMETRO 1` a las `23:18:14`, `1` Exceso de tiempo de camiones en Muelles 1–2 `+23 min`, `1` Exceso de pausa en Lockers/Cafetín `+11 min`, y `1` Alerta de cifrado apagado en NVR USA).",
+        f"- **Salud de Flota:** **{kpis['channels_online']} de {kpis['channels_total']} cámaras ({kpis['channel_availability_pct']}%)** activas en **{kpis['devices_online']}/{kpis['devices_total']} equipos** con **{kpis['total_storage_tb']} TB** (`{kpis['devices_offline']}` equipos fuera de línea).",
+        f"- **Personas, Entradas, Salidas y Permanencia (Ejemplo IA):** **{kpis['people_tracked']} personas analizadas** (**{kpis['entries_total']} entradas / {kpis['exits_total']} salidas / {kpis['current_inside_occupancy']} en planta**). Promedio: **{kpis.get('avg_dwell_minutes', 0)} min**; máximo: **{kpis.get('max_dwell_minutes', 0)} min**.",
+        f"- **Modo Vigilante (Alertas y Triggers):** **{len(susp)} alertas** registradas.",
         "",
-        "## 1. SALUD DE FLOTA Y DISCOS EN VIVO (100% DATO REAL MEDIDO EN HIK-CONNECT)",
-        "- **NVR USA (`DS-7608NI-Q2/8P` · Serial `GC5348382` · Propietario):** `ONLINE (100%)` · **8/8 canales IP PoE con señal OK** (`GV5706652`, `GV5706535`, `GV5706640`, `E50_DL_c11`, `GV5706125`, `GT2343579`, `GV5706747`, `GV5706518`) · LAN `192.168.12.213` / WAN `172.58.135.61` (T-Mobile USA 5G) · Disco `1.82 TB` (Slot 2) · **Alerta de Seguridad: Cifrado de stream apagado (`isEncrypt: 0`)**.",
-        "- **DVR Planta Pick-In (`iDS-7216HUHI-M2/S` · Serial `AF5246237`):** `ONLINE (100%)` · **16/16 canales con señal OK** (`AREA DE PICK IN`, `Lateral Pasillo 3`, `Entrada Porton Azul`, `Area de Pick IN 2`, `Pasillo Central`, `Pasillo 1`, `Entrada Porton Azul 2`, `Pasillo 3`, `Pasillo 3-1`, `Pasillo Central 2`, `Pasillo 1-2`, `Oficina`, `Area de Carga2`, `Vista a Porton Naranja`, `Estacionamiento 2`, `Porton Naranja`) · LAN `192.168.0.121` / WAN `38.248.170.204` · Disco `1.82 TB` · Cifrado `ON`.",
-        "- **DVR ESPACIOS IMPORTADOS (`iDS-7216HUHI-M2/S` · Serial `L12154607`):** `ONLINE (100%)` · **29/29 canales con señal OK** (`16` analógicos TurboHD + `13` IP: `PUERTA 1-2`, `EXTERIOR MUELLES`, `EXTERIOR PUERTA GRANDE`, `PERIMETRO 1-5`, `BAÑOS Y CAFETIN`, `CAFETIN 2`, `PASILLOS`, `DESPACHOS 1-2`, `ENTRADA PEATONAL`, `PUERTA GRANDE`, `MUELLES 1-4`, `LOGISTICA`, `LOCKERS`, `KIOSKO`) · LAN `192.168.1.148` / WAN `138.84.53.190` · Discos `2 × 3.64 TB (7.28 TB)` · Cifrado `ON`.",
-        "- **Cámara Wi-Fi SALON IDEO (`DS-2CV2Q21G1-IDW` · Serial `BF4860946`):** `OFFLINE (0%)` desde `2026-10-26 22:59:40` · Red Wi-Fi `UNITECUSA` (`192.168.0.75` / WAN `181.49.67.172`) · microSD `60 GB`.",
-        "- **Cámara Wi-Fi OFICINA IDEO (`DS-2CV2Q21G1-IDW` · Serial `BF4862037`):** `OFFLINE (0%)` desde `2026-10-26 22:59:32` · Red Wi-Fi `UNITECUSA` (`192.168.0.4` / WAN `181.49.67.172`) · microSD `60 GB`.",
+        "## 1. SALUD DE FLOTA Y DISCOS (TELEMETRÍA HIK-CONNECT)",
+    ]
+    if devs_list:
+        for d in devs_list:
+            ch_n = d.get("active_channels_count") or len(d.get("channels") or [])
+            sig_ok_n = sum(1 for c in (d.get("channels") or []) if c.get("signal_status") == "OK" and d.get("online"))
+            lines.append(
+                f"- **{d.get('name')} (`{d.get('model')}` · Serial `{d.get('serial')}`):** `{d.get('status_label')}` · "
+                f"**{sig_ok_n}/{ch_n} canales** · LAN `{d.get('lan_ip') or 'n/d'}` / WAN `{d.get('wan_ip_masked') or d.get('wan_ip') or 'n/d'}` · "
+                f"Disco `{d.get('disks_summary') or 'n/d'}` · {d.get('encryption_label') or ('Cifrado ON' if d.get('is_encrypted') else 'SIN CIFRADO')}"
+            )
+    else:
+        lines.append("- *Sin equipos Hik-Connect cacheados o en línea en este entorno en este momento.*")
+    lines.extend([
         "",
         "## 2. PERSONAS, ENTRADAS, SALIDAS, TIEMPO DE PERMANENCIA Y QUÉ HICIERON (MODO VIGILANTE)",
-    ]
+    ])
     for p in pee:
         lines.append(
             f"- **{p['site']} — `{p['cam']}` ({p['access_point']}):** `{p['people_count']} personas` ({p['role_es']}) · "
@@ -1613,8 +1676,8 @@ def build_camera_pdf(day: str | None = None, mode: str = "example", lang: str = 
             c.setFillColor(colors.HexColor("#E6EDF7"))
             c.setFont("Helvetica", 8.5)
             k_hdr = rep.get("kpis") or rep.get("totals") or {}
-            d_tot = k_hdr.get("devices_total") or k_hdr.get("devices") or 5
-            c_tot = k_hdr.get("channels_total") or k_hdr.get("channels") or 55
+            d_tot = k_hdr.get("devices_total") if k_hdr.get("devices_total") is not None else (k_hdr.get("devices") or 0)
+            c_tot = k_hdr.get("channels_total") if k_hdr.get("channels_total") is not None else (k_hdr.get("channels") or 0)
             sub = f"Fecha: {rep.get('day')} · Cuenta: il6usm (apiisa.hik-connect.com) · {d_tot} Equipos · {c_tot} Canales · Pág. {page_no}"
             c.drawString(36, H - 46, sub)
 
@@ -1692,10 +1755,115 @@ def get_report(day: str | None = None, mode: str | None = None, include_demo: bo
     c.close()
     if r and day != _day():
         d = json.loads(r[0])
-        if "example_report" not in d:
-            d["example_report"] = build_example_report(day, base_live=d, include_demo=include_demo)
+        if include_demo and "example_report" not in d:
+            d["example_report"] = build_example_report(day, base_live=d, include_demo=True)
         return d
     return build_report(day, include_demo=include_demo)  # today is always rebuilt live
+
+
+def build_minimal_kpis(day: str | None = None, include_demo: bool = False) -> dict:
+    """Return high-signal minimalist executive KPIs across Fleet, Security/Risk, Live CV, and Action Priorities."""
+    day = day or _day()
+    hik = cameras.sync_hikconnect(force=False)
+    fleet = _compute_fleet_kpis_from_hik(hik)
+    devs = hik.get("devices") or []
+    offline_devs = [d for d in devs if not d.get("online")]
+    unencrypted_devs = [d for d in devs if d.get("is_encrypted") is False]
+
+    try:
+        import camera_cv_engine
+        cv_rep = camera_cv_engine.build_ceo_deep_report(day=day, site="all", lang="es")
+    except Exception:
+        cv_rep = {"counts": {}, "provenance": "unavailable", "cv_stack": {}, "behavior_alerts": []}
+
+    cv_counts = cv_rep.get("counts") or {}
+    vig = build_vigilant_mode_telemetry(day, hik=hik, include_demo=include_demo)
+    rchecks = vig.get("recommended_times_check") or []
+    sla_ok = sum(1 for rc in rchecks if rc.get("status_code") == "ok")
+    sla_total = len(rchecks)
+    sla_pct = round(100.0 * sla_ok / sla_total, 1) if sla_total else None
+
+    sites = []
+    for d in devs:
+        ch_list = d.get("channels") or []
+        tot_c = int(d.get("active_channels_count") or len(ch_list) or 0)
+        ok_c = sum(1 for c in ch_list if c.get("signal_status") == "OK" and d.get("online"))
+        sites.append({
+            "serial": d.get("serial"),
+            "name": d.get("name"),
+            "site": d.get("site") or d.get("company_label") or d.get("name"),
+            "online": bool(d.get("online")),
+            "channels_online": ok_c,
+            "channels_total": tot_c,
+            "uptime_pct": round(100.0 * ok_c / tot_c, 1) if tot_c else (100.0 if d.get("online") else 0.0),
+            "storage": d.get("disks_summary") or "—",
+            "encrypted": bool(d.get("is_encrypted", True)),
+            "offline_time": d.get("offline_time") or "",
+        })
+
+    priorities = []
+    if hik.get("last_sync_error") or not hik.get("ok"):
+        priorities.append({
+            "severity": "high",
+            "title": "Desbloquear / Reconectar Hik-Connect",
+            "detail": str(hik.get("last_sync_error") or hik.get("error") or "Error de autenticación Hik-Connect"),
+            "yellow_note": f"Verificar cuenta Hik-Connect (il6usm): {hik.get('last_sync_error') or hik.get('error') or 'reconectar'}",
+        })
+    if offline_devs:
+        names = ", ".join(str(d.get("name") or d.get("serial")) for d in offline_devs)
+        priorities.append({
+            "severity": "critical",
+            "title": f"{len(offline_devs)} equipo(s) OFFLINE ({names})",
+            "detail": f"Sin señal / grabación desde {offline_devs[0].get('offline_time') or 'corte reciente'}.",
+            "yellow_note": f"Revisar corriente y Wi-Fi de cámaras offline: {names}",
+        })
+    if unencrypted_devs:
+        names_u = ", ".join(str(d.get("name") or d.get("serial")) for d in unencrypted_devs)
+        priorities.append({
+            "severity": "medium",
+            "title": f"Activar cifrado de video ({names_u})",
+            "detail": "Stream transmitiendo sin cifrado (isEncrypt: 0). Habilitar TLS/Verification Code.",
+            "yellow_note": f"Habilitar Stream Encryption en NVR {names_u}",
+        })
+    if int(cv_counts.get("frames_analyzed") or 0) == 0:
+        priorities.append({
+            "severity": "info",
+            "title": "Sin fotogramas RTSP/ISAPI en la nube hoy",
+            "detail": "Motor YOLO11 + OpenCV Re-ID listo: sube una captura o activa el agente local para conteo real 24/7.",
+            "yellow_note": "Activar agente local hik_isapi_agent.py o subir captura de prueba en Cámaras",
+        })
+
+    risk_level = "CRITICAL" if offline_devs else ("MEDIUM" if unencrypted_devs else "LOW")
+    return {
+        "ok": True,
+        "day": day,
+        "provenance": "hik_cached_fallback" if fleet["cached_fallback"] else ("live_nvr_telemetry" if devs else "awaiting_hik_sync"),
+        "fleet": fleet,
+        "security_risk": {
+            "risk_level": risk_level,
+            "offline_devices": len(offline_devs),
+            "unencrypted_devices": len(unencrypted_devs),
+            "alerts_count": len(vig.get("suspect_activities") or []) + len(cv_rep.get("behavior_alerts") or []),
+            "hik_last_error": hik.get("last_sync_error") or (hik.get("error") if not hik.get("ok") else ""),
+        },
+        "vision_cv": {
+            "provenance": cv_rep.get("provenance"),
+            "frames_analyzed": int(cv_counts.get("frames_analyzed") or 0),
+            "unique_people": int(cv_counts.get("unique_people") or 0),
+            "repeat_people": int(cv_counts.get("repeat_people_entities") or 0),
+            "unique_vehicles": int(cv_counts.get("unique_vehicles") or 0),
+            "repeat_vehicles": int(cv_counts.get("repeat_vehicle_entities") or 0),
+            "behavior_alerts": len(cv_rep.get("behavior_alerts") or []),
+            "cv_stack": cv_rep.get("cv_stack") or {},
+        },
+        "sla": {
+            "ok_windows": sla_ok,
+            "total_windows": sla_total,
+            "compliance_pct": sla_pct,
+        },
+        "sites": sites,
+        "priorities": priorities[:4],
+    }
 
 
 def add_agent_events(events: list) -> int:
