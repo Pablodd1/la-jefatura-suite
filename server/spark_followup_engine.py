@@ -1622,6 +1622,46 @@ def handle_live_turn(command: str, channel: str = "chat", lang: str = "es", samp
         )
         action = "list_queue"
 
+    elif intent == "yellow_note_checklist":
+        import yellow_note_checklist
+        yn = yellow_note_checklist.create_or_append_from_natural_text(command_text=cmd, company=target_co, db_path=_db_path())
+        cnt_yn = yn.get("counts") or {}
+        tk_obj = yn.get("task") or {}
+        ui_hints["open_yellow_note_task_id"] = yn.get("task_id")
+        ui_hints["refresh_yellow_notes"] = True
+        cards = [{
+            "kind": "task",
+            "id": yn.get("task_id"),
+            "title": f"📒 {tk_obj.get('title') or 'Nota Amarilla'}",
+            "summary": f"{cnt_yn.get('pending', 0)} pendientes · Guardada y fijada en pantalla",
+            "when": "Nota Amarilla Fijada",
+            "company": target_co,
+            "status": "pending",
+            "can_complete": True,
+            "can_remove": True,
+        }]
+        reply = (
+            f"📒 Nota Amarilla fijada en pantalla y guardada ({cnt_yn.get('pending', 0)} puntos pendientes en checklist): «{tk_obj.get('title', '')}»."
+            if lang == "es"
+            else f"📒 Yellow Sticky Note pinned on screen & saved ({cnt_yn.get('pending', 0)} pending checklist items): '{tk_obj.get('title', '')}'."
+        )
+        action = "yellow_note_checklist"
+
+    elif intent == "web_research":
+        import web_research_skill
+        w_res = web_research_skill.research_and_answer(query=cmd, lang=lang, db_path=_db_path())
+        reply = w_res.get("answer") or ""
+        for src in (w_res.get("sources") or [])[:4]:
+            cards.append({
+                "kind": "web_source",
+                "id": w_res.get("research_id"),
+                "title": f"🌐 {src.get('title') or src.get('url')}",
+                "summary": (src.get("snippet") or "")[:160],
+                "url": src.get("url"),
+                "when": "Fuente Web en Vivo",
+            })
+        action = "web_research"
+
     elif intent == "query_metrics_or_knowledge":
         try:
             import voice_commands
@@ -1644,9 +1684,24 @@ def handle_live_turn(command: str, channel: str = "chat", lang: str = "es", samp
             a_res = knowledge_store.ask(cmd, lang=lang, auto_escalate=False)
             if a_res.get("grounded") and a_res.get("answer"):
                 reply = a_res["answer"]
+                action = "query_metrics_or_knowledge"
+            elif re.search(r"\b(google|internet|online|web|documentaci[oó]n|docs|manual|formulario|https?://|busca|investiga|search|precio|arancel|tariff|permit|permiso|competencia|qu[eé]\s+es|c[oó]mo\s+funciona)\b", cmd, re.I):
+                import web_research_skill
+                w_res = web_research_skill.research_and_answer(query=cmd, lang=lang, db_path=_db_path())
+                reply = w_res.get("answer") or classified.get("executive_reply") or ""
+                for src in (w_res.get("sources") or [])[:4]:
+                    cards.append({
+                        "kind": "web_source",
+                        "id": w_res.get("research_id"),
+                        "title": f"🌐 {src.get('title') or src.get('url')}",
+                        "summary": (src.get("snippet") or "")[:160],
+                        "url": src.get("url"),
+                        "when": "Fuente Web en Vivo",
+                    })
+                action = "web_research"
             else:
                 reply = classified.get("executive_reply") or a_res.get("answer") or ""
-            action = "query_metrics_or_knowledge"
+                action = "query_metrics_or_knowledge"
 
     elif intent == "explicit_dev_escalation":
         d_args = classified.get("dev_escalation") or {}

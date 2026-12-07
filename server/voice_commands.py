@@ -788,6 +788,36 @@ def execute(
             "grounded": True,
         }
     elif action == "ask":
+        if re.search(r"\b(nota\s+amarilla|papel\s+amarillo|sticky\s+note|checklist)\b", command, re.I):
+            import yellow_note_checklist
+            yn = yellow_note_checklist.create_or_append_from_natural_text(command_text=command)
+            cnt_yn = yn.get("counts") or {}
+            rep_yn = (
+                f"Nota amarilla fijada en pantalla y guardada con {cnt_yn.get('pending', 0)} puntos pendientes."
+                if lang != "en"
+                else f"Yellow sticky note pinned on screen and saved with {cnt_yn.get('pending', 0)} pending items."
+            )
+            return {
+                "ok": True,
+                "action": "yellow_note_checklist",
+                "parsed": p,
+                "reply": rep_yn,
+                "ui": {"open_yellow_note_task_id": yn.get("task_id"), "refresh_yellow_notes": True},
+                "sources": [yn.get("task_id", "yellow_note")],
+                "grounded": True,
+            }
+        if re.search(r"\b(busca(?:r)?\s+en\s+(?:google|internet|la\s+web)|investiga(?:r)?(?:\s+en\s+internet)?|search\s+(?:google|online|the\s+web)|googlea|revisa(?:r)?\s+(?:la\s+)?documentaci[oó]n|https?://)\b", command, re.I):
+            import web_research_skill
+            wr = web_research_skill.research_and_answer(query=command, lang=lang)
+            return {
+                "ok": True,
+                "action": "web_research",
+                "parsed": p,
+                "reply": wr.get("answer") or "",
+                "ui": {},
+                "sources": [s.get("url", "") for s in (wr.get("sources") or [])[:4]],
+                "grounded": True,
+            }
         import knowledge_store as ks
         a = ks.ask(p.get("text", command), lang=lang, auto_escalate=auto_escalate)
         # Also check if query mentions a company/function so UI can highlight/scroll to it automatically!

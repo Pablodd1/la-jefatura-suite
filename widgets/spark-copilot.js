@@ -62,6 +62,7 @@
       personal_task: { lbl: "🏡 VIDA PRIVADA", cls: "ok" },
       memory: { lbl: "🧠 MEMORIA CEO", cls: "acc" },
       browser_task: { lbl: "🌐 PORTAL WEB (MODE C)", cls: "warn" },
+      web_source: { lbl: "🌐 WEB / DOCS EN VIVO", cls: "ok" },
     };
     return map[kind] || { lbl: "✨ ACCIÓN", cls: "acc" };
   }
@@ -503,6 +504,12 @@
     }
     if (card.undoable && isRemoved) {
       btns += `<button type="button" class="ljc-btn" data-act="undo" data-kind="${esc(card.kind)}" data-id="${esc(card.id)}" data-title="${esc(card.title || "")}" data-when="${esc(card.when || "")}">↩ Deshacer</button>`;
+    }
+    if (card.kind === "web_source" && card.url) {
+      btns += `<a class="ljc-btn pri" href="${esc(card.url)}" target="_blank" rel="noopener" style="text-decoration:none">🔗 Abrir Fuente</a>`;
+    }
+    if (card.kind === "task" && card.id) {
+      btns += `<button type="button" class="ljc-btn" style="background:#fef08a;color:#422006;border-color:#ca8a04;font-weight:800" onclick="window.LJYellowNote && window.LJYellowNote.openForTask('${esc(card.id)}')">📒 Nota Amarilla</button>`;
     }
 
     return `
@@ -993,6 +1000,9 @@
           renderChat();
           if (res.ui && typeof window.LJ_applyUi === "function") {
             try { window.LJ_applyUi(res.ui); } catch (_) {}
+          }
+          if (res.ui && window.LJYellowNote && typeof window.LJYellowNote.applyUiHints === "function") {
+            try { window.LJYellowNote.applyUiHints(res.ui); } catch (_) {}
           }
           refreshAllViews();
           syncFromServer();

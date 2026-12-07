@@ -389,6 +389,20 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             kind = path.rsplit("/", 1)[1]
             self._send(200, {kind: knowledge_store.list_items(kind, limit=200)})
             return
+        if path == "/api/tasks/yellow_notes":
+            import yellow_note_checklist
+            self._send(200, yellow_note_checklist.list_all_yellow_notes())
+            return
+        if path == "/api/tasks/checklist":
+            import yellow_note_checklist
+            tid = (qs.get("task_id") or [""])[0]
+            res = yellow_note_checklist.get_task_note_bundle(tid)
+            self._send(200 if res.get("ok") else 400, res)
+            return
+        if path == "/api/web_skill/status":
+            import web_research_skill
+            self._send(200, web_research_skill.get_skill_status())
+            return
         if path == "/api/emails":
             raw_emails = knowledge_store.list_items("emails", limit=200)
             enriched = []
@@ -501,6 +515,9 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, js, "application/javascript; charset=utf-8")
         elif path.rstrip("/") == "/widgets/live-review-beacon.js":
             js = open(os.path.join(ROOT, "widgets", "live-review-beacon.js"), "rb").read()
+            self._send(200, js, "application/javascript; charset=utf-8")
+        elif path.rstrip("/") == "/widgets/yellow-note-and-web-skill.js":
+            js = open(os.path.join(ROOT, "widgets", "yellow-note-and-web-skill.js"), "rb").read()
             self._send(200, js, "application/javascript; charset=utf-8")
         elif path == "/api/nexus/summary":
             self._send(200, nexus_ingest.summary())
@@ -830,6 +847,89 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200 if r["ok"] else 400, r)
         elif path == "/api/tasks/delete":
             self._send(200, knowledge_store.delete_task(body.get("id", "")))
+        elif path == "/api/tasks/checklist/item":
+            import yellow_note_checklist
+            r = yellow_note_checklist.add_checklist_item(
+                task_id=body.get("task_id", ""),
+                text=body.get("text", ""),
+                channel_tag=body.get("channel_tag", ""),
+                contact=body.get("contact", ""),
+                pin_on_screen=bool(body.get("pin_on_screen", True)),
+            )
+            self._send(200 if r.get("ok") else 400, r)
+        elif path == "/api/tasks/checklist/toggle":
+            import yellow_note_checklist
+            chk_arg = body.get("checked") if "checked" in body else None
+            r = yellow_note_checklist.toggle_checklist_item(body.get("item_id", ""), checked=chk_arg)
+            self._send(200 if r.get("ok") else 400, r)
+        elif path == "/api/tasks/checklist/delete_item":
+            import yellow_note_checklist
+            r = yellow_note_checklist.delete_checklist_item(body.get("item_id", ""))
+            self._send(200 if r.get("ok") else 400, r)
+        elif path == "/api/tasks/checklist/pin":
+            import yellow_note_checklist
+            r = yellow_note_checklist.update_sticky_state(
+                task_id=body.get("task_id", ""),
+                pinned_on_screen=body.get("pinned_on_screen") if "pinned_on_screen" in body else None,
+                minimized=body.get("minimized") if "minimized" in body else None,
+                expanded_big=body.get("expanded_big") if "expanded_big" in body else None,
+                paper_note_text=body.get("paper_note_text") if "paper_note_text" in body else None,
+                pos_x=body.get("pos_x") if "pos_x" in body else None,
+                pos_y=body.get("pos_y") if "pos_y" in body else None,
+            )
+            self._send(200 if r.get("ok") else 400, r)
+        elif path == "/api/tasks/create_with_checklist":
+            import yellow_note_checklist
+            r = yellow_note_checklist.create_task_with_checklist(
+                title=body.get("title", ""),
+                items=body.get("items") or [],
+                company=body.get("company", "all"),
+                due=body.get("due", ""),
+                severity=body.get("severity", "high"),
+                paper_note_text=body.get("paper_note_text", ""),
+                pin_on_screen=bool(body.get("pin_on_screen", True)),
+            )
+            self._send(200 if r.get("ok") else 400, r)
+        elif path == "/api/web_skill/search":
+            import web_research_skill
+            r = web_research_skill.search_online(
+                query=body.get("query", ""),
+                max_results=int(body.get("max_results", 6) or 6),
+                lang=body.get("lang", "es"),
+            )
+            self._send(200 if r.get("ok") else 400, r)
+        elif path == "/api/web_skill/browse":
+            import web_research_skill
+            try:
+                r = web_research_skill.browse_url(
+                    url=body.get("url", ""),
+                    max_chars=int(body.get("max_chars", 8500) or 8500),
+                )
+                self._send(200 if r.get("ok") else 400, r)
+            except ValueError as sec_err:
+                self._send(400, {"ok": False, "error": str(sec_err)})
+            except Exception as exc:
+                self._send(502, {"ok": False, "error": str(exc)})
+        elif path == "/api/web_skill/research":
+            import web_research_skill
+            r = web_research_skill.research_and_answer(
+                query=body.get("query", ""),
+                url=body.get("url", ""),
+                lang=body.get("lang", "es"),
+                max_results=int(body.get("max_results", 5) or 5),
+            )
+            if r.get("ok") and body.get("save_to_yellow_note"):
+                import yellow_note_checklist
+                steps = r.get("actionable_steps") or [s.get("title", "") for s in (r.get("sources") or [])[:4]]
+                yn = yellow_note_checklist.create_task_with_checklist(
+                    title=f"🌐 Investigación: {(body.get('query') or body.get('url') or 'Web')[:80]}",
+                    items=[{"text": st, "channel_tag": "web"} for st in steps if st],
+                    company=body.get("company", "all"),
+                    paper_note_text=(r.get("answer") or "")[:2500],
+                    pin_on_screen=True,
+                )
+                r["yellow_note"] = yn
+            self._send(200 if r.get("ok") else 400, r)
         elif path == "/api/meetings":
             r = knowledge_store.add_meeting_summary(
                 body.get("summary", ""), title=body.get("title", ""), attendees=body.get("attendees", ""),

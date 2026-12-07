@@ -3170,6 +3170,7 @@
               <div style="font-size:13px;font-weight:700;color:var(--txt);${done ? "text-decoration:line-through;opacity:.6" : ""}">${esc(t.title)}</div>
               <div class="muted" style="font-size:11px;margin-top:2px">${t.due ? "Vence: " + esc(t.due) + " · " : ""}${esc((t.company || "all").toUpperCase())}</div>
             </div>
+            <button type="button" class="lj-mini-btn" style="background:#fef08a;color:#422006;border-color:#ca8a04;font-weight:800" onclick="window.LJYellowNote && window.LJYellowNote.openForTask('${esc(t.id)}')" title="Abrir / Fijar Checklist en Nota Amarilla en Pantalla">📒 Checklist</button>
             <button type="button" class="lj-del-x" data-pact="remove" data-pkind="task" data-pid="${esc(t.id)}" title="Eliminar tarea">✕</button>
           </div>`;
       }).join("") : `<div class="muted" style="font-size:12px">Todas las tareas al día.</div>`;
@@ -3232,6 +3233,8 @@
                 <button type="button" class="lj-fpill ${st === "reminders" ? "active" : ""}" data-pst="reminders">⏰ Recordatorios (${reminders.length})</button>
               </div>
               <div style="display:flex;gap:7px;flex-wrap:wrap">
+                <button type="button" class="lj-mini-btn" style="background:#fef08a;color:#422006;border-color:#ca8a04;font-weight:800" onclick="window.LJYellowNote && window.LJYellowNote.openForTask()">📒 Nota Amarilla Grande</button>
+                <button type="button" class="lj-mini-btn" onclick="window.LJYellowNote && window.LJYellowNote.openWebResearch()">🌐 Internet &amp; Docs</button>
                 <button type="button" class="lj-mini-btn" id="ljPlanPreviewTbBtn">🔍 Preview Timeblock</button>
                 <button type="button" class="lj-mini-btn pri" id="ljPlanAutoFillBtn">⚡ Timeblock Sin Conflictos</button>
                 <a class="lj-mini-btn" href="/api/calendar.ics?space=all" target="_blank" style="text-decoration:none">📲 .ics</a>

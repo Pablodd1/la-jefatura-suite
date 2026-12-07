@@ -1389,6 +1389,8 @@ ALLOWED_INTENTS: tuple[str, ...] = (
     "email_gatekeeper",
     "list_queue",
     "query_metrics_or_knowledge",
+    "web_research",
+    "yellow_note_checklist",
     "explicit_dev_escalation",
     "brainstorm",
 )
@@ -1661,6 +1663,8 @@ CRITICAL RULES:
 2. Questions about pending/unread/unanswered emails ("¿qué correos tengo pendientes?", "¿qué correos hay que enviar?", "¿tengo correos sin responder?", "revisa mi bandeja") -> "list_pending_emails" (NEVER "send_email"). Use "send_email" ONLY when explicitly ordered to send/draft an email to a recipient.
 3. Voice/text delegations ("llama a roberto y dile...", "avísale a diana que...", "mándale razón a...") -> "make_voice_call" or "send_text" with extracted "target_contact.name" and clean message/objective.
 4. "explicit_dev_escalation" -> ONLY when the CEO explicitly asks to notify the developer, report a bug, or request a new integration. NEVER use for normal questions or chat.
+5. "web_research" -> When the CEO asks to search Google / the internet / online, read a webpage or online documentation/PDF/forms (including https:// URLs), check external prices/regulations/competitors/news, or look up public documentation.
+6. "yellow_note_checklist" -> When the CEO asks to create, open, pin, or add items to a Yellow Note / Sticky Note / Checklist ("nota amarilla", "papel amarillo", "checklist", "lista de cosas por hacer en pantalla").
 
 Output STRICT JSON ONLY matching:
 {{
@@ -2048,12 +2052,41 @@ def _execute_single_clause(
             f"{cnt['reminders']} reminders, and {cnt['sparks']} Spark follow-ups."
         )
 
+    elif intent == "web_research":
+        import web_research_skill
+        q_args = extracted_json.get("query") or {}
+        w_res = web_research_skill.research_and_answer(
+            query=q_args.get("topic") or msg,
+            lang=lang,
+        )
+        action_result = w_res
+        exec_reply = w_res.get("answer") or exec_reply
+
+    elif intent == "yellow_note_checklist":
+        import yellow_note_checklist
+        yn_res = yellow_note_checklist.create_or_append_from_natural_text(
+            command_text=msg,
+            company=target_co,
+        )
+        action_result = yn_res
+        cnt = yn_res.get("counts") or {}
+        exec_reply = (
+            f"📒 Nota Amarilla fijada en pantalla y guardada en la nube ({cnt.get('pending', 0)} pendientes / {cnt.get('total', 0)} en checklist): «{(yn_res.get('task') or {}).get('title', '')}»."
+            if lang != "en"
+            else f"📒 Yellow Sticky Note pinned on screen & saved ({cnt.get('pending', 0)} pending / {cnt.get('total', 0)} checklist items): '{(yn_res.get('task') or {}).get('title', '')}'."
+        )
+
     elif intent == "query_metrics_or_knowledge":
         import knowledge_store
         a = knowledge_store.ask(msg, lang=lang, auto_escalate=False)
         action_result = a
         if a.get("grounded") and a.get("answer"):
             exec_reply = a["answer"]
+        elif re.search(r"\b(google|internet|online|web|documentaci[oó]n|docs|manual|https?://|busca|investiga|search|precio\s+de\s+mercado|arancel|regulaci[oó]n)\b", msg, re.I):
+            import web_research_skill
+            w_res = web_research_skill.research_and_answer(query=msg, lang=lang)
+            action_result = w_res
+            exec_reply = w_res.get("answer") or exec_reply
         elif not exec_reply:
             exec_reply = a.get("answer") or (
                 "No tengo ese dato exacto registrado en Mission Control."
@@ -2205,6 +2238,28 @@ def _rule_based_fallback_intent(msg: str, company: str, lang: str, shared_ctx: d
             "intent": "explicit_dev_escalation",
             "company": inferred_co,
             "dev_escalation": {"summary": msg},
+            "executive_reply": "",
+        }
+
+    # 0a-1. Yellow Paper Sticky-Note Checklist
+    if re.search(r"\b(nota\s+amarilla|papel\s+amarillo|sticky\s+note|yellow\s+note|checklist)\b", low_norm):
+        return {
+            "intent": "yellow_note_checklist",
+            "company": inferred_co,
+            "executive_reply": "",
+        }
+
+    # 0a-2. Live Internet / Google Search / Documentation Reader
+    if re.search(
+        r"\b(busca(?:r)?\s+en\s+(?:google|internet|la\s+web)|investiga(?:r)?\s+en\s+(?:google|internet|la\s+web)|"
+        r"search\s+(?:google|online|the\s+web)|googlea|revisa(?:r)?\s+(?:la\s+)?documentaci[oó]n|browse\s+docs|"
+        r"(?:lee|leer|abre|analiza|resume|read|browse)\s+https?://)\b",
+        low_norm,
+    ) or (re.search(r"https?://", msg) and not re.search(r"\b(portal|automatiza)\b", low_norm)):
+        return {
+            "intent": "web_research",
+            "company": inferred_co,
+            "query": {"topic": msg, "filter": ""},
             "executive_reply": "",
         }
 
