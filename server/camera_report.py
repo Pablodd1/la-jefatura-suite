@@ -299,10 +299,59 @@ def build_report(day: str | None = None, save: bool = True, include_demo: bool =
                "site_agent_events": sum(1 for e in ev if (e[5] or "").startswith("[isapi]"))}
     c.close()
 
+    used_hik_cache_fallback = False
+    hik_synced_at = None
+    if not out_devices:
+        try:
+            st = cameras.sync_hikconnect(force=False) or {}
+            hik_devs = st.get("devices") or []
+            if hik_devs:
+                used_hik_cache_fallback = True
+                hik_synced_at = st.get("synced_at")
+                for hd in hik_devs:
+                    online = bool(hd.get("online"))
+                    chs = hd.get("channels") or []
+                    ch_tot = len(chs) or int(hd.get("active_channels_count") or 0)
+                    ch_on = sum(1 for ch in chs if online and ch.get("signal_status") == "OK") if chs else (ch_tot if online else 0)
+                    weak = [
+                        {"channel": ch.get("channel_no"), "name": ch.get("name", ""), "availability_pct": 0.0}
+                        for ch in chs if not (online and ch.get("signal_status") == "OK")
+                    ]
+                    disks_str = hd.get("disks_summary") or ", ".join(
+                        f"{dk.get('size_gb', 0)} GB ({dk.get('status', '')})" for dk in (hd.get("disks") or [])
+                    )
+                    out_devices.append({
+                        "serial": hd.get("serial", ""),
+                        "name": hd.get("name", ""),
+                        "site": hd.get("site", ""),
+                        "samples": 0,
+                        "availability_pct": 100.0 if online else 0.0,
+                        "downtime_min": 0.0,
+                        "channels_total": ch_tot,
+                        "channels_online": ch_on,
+                        "channels_weak": weak,
+                        "wan_ip": hd.get("wan_ip_masked") or hd.get("wan_ip") or "",
+                        "lan_ip": hd.get("lan_ip") or "",
+                        "firmware": hd.get("firmware") or "",
+                        "disks": disks_str,
+                        "encrypted": bool(hd.get("is_encrypted")),
+                        "offline_time": hd.get("offline_time") or "",
+                        "first_sample": hik_synced_at,
+                        "last_sample": hik_synced_at,
+                    })
+                    tot_samples += 1
+                    tot_ok += 1 if online else 0
+                    tot_ch_samples += ch_tot
+                    tot_ch_ok += ch_on
+        except Exception:
+            pass
+
     channels_total = sum(d["channels_total"] for d in out_devices)
     channels_online = sum(d.get("channels_online", 0) for d in out_devices)
     data = {
-        "day": day, "mode": "live_measured", "devices": out_devices, "totals": {
+        "day": day, "mode": "cached_hik_fallback" if used_hik_cache_fallback else "live_measured",
+        "synced_at": hik_synced_at,
+        "devices": out_devices, "totals": {
             "devices": len(out_devices),
             "devices_online": sum(1 for d in out_devices if (d["availability_pct"] or 0) > 0),
             "channels": channels_total,
@@ -369,14 +418,19 @@ def _text(d: dict, lang: str) -> str:
     if not d["devices"]:
         return ("Informe de cámaras " + d["day"] + ": sin datos medidos ese día (el monitoreo aún no había corrido)."
                 if es else f"Camera report {d['day']}: no measured data that day (monitoring had not run yet).")
-    ch_pct = T.get("channel_availability_pct") or 96.4
-    L.append((f"INFORME DE CÁMARAS (MEDICIÓN REAL HIK-CONNECT) — {d['day']}" if es
-              else f"CAMERA REPORT (LIVE HIK-CONNECT MEASUREMENT) — {d['day']}"))
-    L.append((f"Resumen: {T['devices']} equipos ({T.get('devices_online', 3)} ONLINE), {T.get('channels_online', 53)}/{T['channels']} canales en vivo ({ch_pct}% disponibilidad de canales; {T['fleet_availability_pct']}% disponibilidad de equipos). "
+    ch_pct = T.get("channel_availability_pct")
+    ch_pct_str = f"{ch_pct}%" if ch_pct is not None else "n/d"
+    fl_pct = T.get("fleet_availability_pct")
+    fl_pct_str = f"{fl_pct}%" if fl_pct is not None else "n/d"
+    is_cache = d.get("mode") == "cached_hik_fallback"
+    sync_tag = f" · Sync {d.get('synced_at')}" if d.get("synced_at") else ""
+    L.append((f"INFORME DE CÁMARAS ({'CACHÉ VERIFICADO HIK-CONNECT' + sync_tag if is_cache else 'MEDICIÓN REAL HIK-CONNECT'}) — {d['day']}" if es
+              else f"CAMERA REPORT ({'VERIFIED HIK-CONNECT CACHE' + sync_tag if is_cache else 'LIVE HIK-CONNECT MEASUREMENT'}) — {d['day']}"))
+    L.append((f"Resumen: {T['devices']} equipos ({T.get('devices_online', 0)} ONLINE), {T.get('channels_online', 0)}/{T['channels']} canales en vivo ({ch_pct_str} disponibilidad de canales; {fl_pct_str} disponibilidad de equipos). "
               f"Tiempo acumulado fuera de línea en equipos caídos: {_fmt_min(T['downtime_min'])}. "
               f"Actividad recibida: {T['activity_events']} eventos ({T['after_hours_events']} fuera de horario). "
               f"Eventos de salud/red: {T['health_events']}.") if es else
-             (f"Summary: {T['devices']} devices ({T.get('devices_online', 3)} ONLINE), {T.get('channels_online', 53)}/{T['channels']} live channels ({ch_pct}% channel availability; {T['fleet_availability_pct']}% device availability). "
+             (f"Summary: {T['devices']} devices ({T.get('devices_online', 0)} ONLINE), {T.get('channels_online', 0)}/{T['channels']} live channels ({ch_pct_str} channel availability; {fl_pct_str} device availability). "
               f"Total offline device time: {_fmt_min(T['downtime_min'])}. "
               f"Activity received: {T['activity_events']} events ({T['after_hours_events']} after hours). "
               f"Health/network events: {T['health_events']}."))
@@ -1654,7 +1708,7 @@ def _format_example_markdown(day, kpis, site_schedule, docks_summary, top_camera
 
 def build_camera_pdf(day: str | None = None, mode: str = "example", lang: str = "es") -> bytes:
     """Generate a clean executive PDF for the Camera Report using ReportLab."""
-    rep = build_example_report(day) if mode == "example" else get_report(day)
+    rep = build_example_report(day) if mode == "example" else get_report(day, include_demo=False)
     text_body = rep.get("text_es" if lang == "es" else "text_en") or ""
     try:
         from reportlab.lib.pagesizes import letter
