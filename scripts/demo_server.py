@@ -581,7 +581,8 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, camera_report.enrich_status_payload(st))
         elif path == "/api/comms/inbox":
             ch_f = (qs.get("channel") or [None])[0]
-            self._send(200, comms_brain.list_inbox_with_drafts(channel_filter=ch_f))
+            inc_noise = (qs.get("include_noise") or ["0"])[0].lower() in ("1", "true", "yes")
+            self._send(200, comms_brain.list_inbox_with_drafts(channel_filter=ch_f, include_noise=inc_noise))
         elif path in ("/api/texts/inbox", "/api/telegram/inbox"):
             co = (qs.get("company") or ["all"])[0]
             msgs = text_messaging.list_messages(company=co)
@@ -1583,10 +1584,14 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                 c_res = voice_calls_engine.initiate_ai_phone_call(contact_name=who, to_phone=contact, objective=msg_txt, company=co, auto_execute=True)
                 dispatch_ok = bool(c_res.get("ok"))
                 dispatch_detail = f"Llamada IA #{c_res.get('call_id')} ({'en vivo' if c_res.get('live_dispatched') else c_res.get('error', 'registrada')})"
+            elif ch == "sms":
+                s_res = text_messaging.send_text_message(to_phone=contact, message=f"[{co.upper()}] {msg_txt}", contact_name=who, company=co, channel="sms")
+                dispatch_ok = bool(s_res.get("ok"))
+                dispatch_detail = f"SMS enviado a {contact}" if dispatch_ok else f"SMS no entregado ({s_res.get('error', 'verificar número')}); seguimiento {fid} activo"
             elif ch == "whatsapp":
-                w_res = meta_whatsapp.approve_and_send_reply(target=contact or who, reply_text=msg_txt)
-                dispatch_ok = bool(w_res.get("ok"))
-                dispatch_detail = f"WhatsApp enviado ({w_res.get('message_id')})" if dispatch_ok else f"WhatsApp pendiente de vinculación ({w_res.get('error')}); seguimiento {fid} activo"
+                t_res = text_messaging.send_text_message(to_phone=contact or "8897658040", message=f"⚡ [{co.upper()}] Para {who}:\n{msg_txt}", contact_name=who, company=co, channel="telegram")
+                dispatch_ok = bool(t_res.get("ok"))
+                dispatch_detail = "Enviado vía Telegram (canal activo sin Meta)" if dispatch_ok else f"Seguimiento {fid} activo"
             elif ch == "email":
                 if "@" not in contact:
                     self._send(200, {"ok": False, "followup_id": fid, "summary": f"📌 Tarea y seguimiento {fid} registrados, pero falta correo válido (@) de {who}."})
@@ -1654,6 +1659,8 @@ if __name__ == "__main__":
             google_workspace.start_realtime_sync_loop(180)
             import spark_followup_engine
             spark_followup_engine.start_sweeper(60)
+            import telegram_inbound
+            telegram_inbound.start_background_poller(12)
         except Exception as e:
             print(f"[boot] background init warning: {e}", flush=True)
 

@@ -559,9 +559,25 @@ def _send_email_transport(to, subject, body, provider="gmail"):
         if not (BREVO_API_KEY or _load_env_secret("BREVO_API_KEY")):
             raise RuntimeError(f"Gmail SMTP send failed: {exc}") from exc
 
+    api_key = os.environ.get("RESEND_API_KEY") or _load_env_secret("RESEND_API_KEY")
+    if api_key:
+        from_email = os.environ.get("RESEND_FROM_EMAIL") or "jasmel@aidynamic.pro"
+        payload = json.dumps({
+            "from": f"Jasmel Acosta <{from_email}>",
+            "to": [to],
+            "subject": subject,
+            "text": body,
+        })
+        req = urllib.request.Request("https://api.resend.com/emails", data=payload.encode(),
+                                     headers={"accept": "application/json",
+                                              "content-type": "application/json",
+                                              "authorization": f"Bearer {api_key}"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.loads(r.read()).get("id", "sent")
+
     api_key = BREVO_API_KEY or _load_env_secret("BREVO_API_KEY")
     if not api_key:
-        raise RuntimeError("No live email transport configured (Gmail SMTP unavailable and BREVO_API_KEY empty)")
+        raise RuntimeError("No live email transport configured (Gmail SMTP unavailable and RESEND_API_KEY empty)")
     payload = json.dumps({
         "sender": {"name": BREVO_SENDER[1], "email": BREVO_SENDER[0]},
         "to": [{"email": to}], "subject": subject, "textContent": body})
@@ -662,27 +678,53 @@ def ensure_demo_inbox_seeded():
         create_draft(tid, channel=ch, tenant="default")
 
 
-def list_inbox_with_drafts(channel_filter=None):
+def list_inbox_with_drafts(channel_filter=None, include_noise=False):
     ensure_demo_inbox_seeded()
     c = _db()
     if channel_filter == "email":
         rows = c.execute(
             "SELECT id, channel, contact, text, ts, thread_id, needs_reply "
-            "FROM comms_log WHERE direction='in' AND channel IN ('gmail', 'email') ORDER BY ts DESC LIMIT 25"
+            "FROM comms_log WHERE direction='in' AND channel IN ('gmail', 'email') ORDER BY ts DESC LIMIT 60"
         ).fetchall()
     elif channel_filter == "telegram":
         rows = c.execute(
             "SELECT id, channel, contact, text, ts, thread_id, needs_reply "
-            "FROM comms_log WHERE direction='in' AND channel='telegram' ORDER BY ts DESC LIMIT 25"
+            "FROM comms_log WHERE direction='in' AND channel='telegram' ORDER BY ts DESC LIMIT 60"
         ).fetchall()
     else:
         rows = c.execute(
             "SELECT id, channel, contact, text, ts, thread_id, needs_reply "
-            "FROM comms_log WHERE direction='in' ORDER BY ts DESC LIMIT 25"
+            "FROM comms_log WHERE direction='in' ORDER BY ts DESC LIMIT 60"
         ).fetchall()
+
+    try:
+        import google_workspace as _gw
+        _classify = _gw.classify_email_gatekeeper
+    except Exception:
+        _classify = None
+
     out = []
+    quarantined = []
     for r in rows:
         mid, ch, contact, text, ts, tid, needs_reply = r
+        tier = "vip_human"
+        if ch in ("gmail", "email") and _classify is not None:
+            subj = _extract_thread_subject(text) or ""
+            tier = _classify(contact or "", subj, text or "")
+        is_noise = tier in ("newsletter_digest", "automated_receipt")
+        if is_noise and not include_noise:
+            quarantined.append({
+                "msg_id": mid,
+                "thread_id": tid,
+                "channel": ch,
+                "contact": contact,
+                "text": (text or "")[:180],
+                "ts": ts,
+                "gatekeeper_tier": tier,
+            })
+            continue
+        if len(out) >= 25:
+            continue
         d_row = c.execute(
             "SELECT id, body_original, body_final, status, version, approved_by, edited_by_owner "
             "FROM drafts WHERE reply_to=? ORDER BY id DESC LIMIT 1",
@@ -715,6 +757,7 @@ def list_inbox_with_drafts(channel_filter=None):
             "text": text,
             "ts": ts,
             "needs_reply": bool(needs_reply),
+            "gatekeeper_tier": tier,
             "draft": draft_obj,
         })
     prof_row = c.execute("SELECT json, msgs, edits FROM voice_profile WHERE owner='jasmel'").fetchone()
@@ -723,6 +766,9 @@ def list_inbox_with_drafts(channel_filter=None):
     c.close()
     return {
         "mode": mode,
+        "vip_only": not include_noise,
+        "quarantined_count": len(quarantined),
+        "quarantined_items": quarantined[:20],
         "voice_profile": {
             **prof,
             "msgs_analyzed": prof_row[1] if prof_row else 0,

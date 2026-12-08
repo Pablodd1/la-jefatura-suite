@@ -11,20 +11,40 @@ listen to the Colombian neural voice audio summary (`/api/tts`), download the PD
 and optionally receive automatic pushes on WhatsApp (Meta Cloud API) and Gmail.
 """
 
+from datetime import datetime, timedelta, timezone
 import json
 import os
 import sqlite3
 import threading
 import time
+import urllib.request
+import uuid
+
+try:
+    from zoneinfo import ZoneInfo
+except Exception:
+    ZoneInfo = None  # type: ignore
 
 import buildingapp_ingest
 import cameras
 import comms_brain
 import google_workspace
 import knowledge_store
-import meta_whatsapp
 import nexus_ingest
 import unitec_ingest
+
+CEO_TIMEZONE = os.environ.get("CEO_TIMEZONE", "America/New_York").strip() or "America/New_York"
+PUBLIC_PORTAL_URL = os.environ.get("PUBLIC_PORTAL_URL", "https://la-jefatura-portal.vercel.app").rstrip("/")
+
+
+def _ceo_now() -> datetime:
+    """Return current time in CEO's local timezone (America/New_York / Miami-Bogota), never raw container UTC."""
+    if ZoneInfo is not None:
+        try:
+            return datetime.now(ZoneInfo(CEO_TIMEZONE))
+        except Exception:
+            pass
+    return datetime.now(timezone(timedelta(hours=-5)))
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -77,9 +97,10 @@ def build_brief(slot: str = "morning", force_live: bool = False) -> dict:
     slot = "evening" if is_second_part else "morning"
     if is_second_part:
         force_live = True
-    day = time.strftime("%Y-%m-%d", time.localtime())
-    now_str = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
-    now_clock = time.strftime("%I:%M %p", time.localtime()).lstrip("0")
+    now_dt = _ceo_now()
+    day = now_dt.strftime("%Y-%m-%d")
+    now_str = now_dt.strftime("%Y-%m-%d %H:%M:%S")
+    now_clock = now_dt.strftime("%I:%M %p").lstrip("0")
 
     # 1. Pull live summaries (fast cached for Part 1, or live-refreshed up to current minute for Part 2)
     bapp = buildingapp_ingest.summary(force_live=force_live)
@@ -88,7 +109,6 @@ def build_brief(slot: str = "morning", force_live: bool = False) -> dict:
     hik = cam_full.get("hikconnect") or {}
     hik_sum = hik.get("summary") or {}
     nex = nexus_ingest.summary()
-    wa = meta_whatsapp.get_status()
     inbox = comms_brain.list_inbox_with_drafts()
     kv = knowledge_store.export_all()
 
@@ -153,8 +173,8 @@ def build_brief(slot: str = "morning", force_live: bool = False) -> dict:
     )
     decisions_es = (
         "⚡ *DECISIONES LISTAS (1 clic o por voz — registran seguimiento automático):*\n"
-        f"• 📞 *Llamar* ({inbound_calls_pending} pendientes) · 💬 *Texto/WA* · ✉️ *Aprobar {len(pending_drafts)} Correos* · 📌 *Seguimientos ({len(open_tasks)} tareas)*\n"
-        "• Abrir Panel CEO: https://lajefatura.pocketscribe.online/demo.html?nosplash=1"
+        f"• 📞 *Llamar* ({inbound_calls_pending} pendientes) · 💬 *Telegram/SMS* · ✉️ *Aprobar {len(pending_drafts)} Correos VIP* · 📌 *Seguimientos ({len(open_tasks)} tareas)*\n"
+        f"• Abrir Panel CEO: {PUBLIC_PORTAL_URL}/demo.html?nosplash=1"
     )
     detail_lines_es = [
         f"1️⃣ *BuildingApp AI:* {b_members.get('total', 21)} miembros (+{b_members.get('new_today', 0)} hoy) · {b_ai.get('generations_total', 621)} renders ({b_ai.get('generations_today', 0)} hoy · 100% éxito) · API ${b_cost.get('cost_total_usd', 38.79):.2f} USD.",
@@ -242,9 +262,11 @@ def build_brief(slot: str = "morning", force_live: bool = False) -> dict:
             "storage_tb": 11.04,
         },
         "comms_and_tasks": {
-            "meta_wa_connected": wa.get("live_credentials_configured", True),
-            "meta_wa_monitored": wa.get("monitored_active", 5),
+            "meta_wa_connected": False,
+            "meta_wa_monitored": 0,
+            "telegram_and_sms_active": True,
             "pending_drafts": len(pending_drafts),
+            "quarantined_noise": int(inbox.get("quarantined_count", 0)),
             "open_tasks": len(open_tasks),
             "verified_contacts_total": int(u_phones) + int(b_members.get("total", 21)),
             "erp_revenue_usd": 0,
@@ -293,14 +315,58 @@ def build_brief(slot: str = "morning", force_live: bool = False) -> dict:
         "pdf_links": {
             "executive_pdf": "/api/report.pdf?company=UNITEC%20USA&lang=es",
             "executive_pdf_en": "/api/report.pdf?company=UNITEC%20USA&lang=en",
-            "camera_pdf": "/api/cameras/report.pdf?mode=example&lang=es",
-            "camera_pdf_en": "/api/cameras/report.pdf?mode=example&lang=en",
+            "camera_pdf": "/api/cameras/report.pdf?mode=live&demo=0&lang=es",
+            "camera_pdf_en": "/api/cameras/report.pdf?mode=live&demo=0&lang=en",
         },
     }
 
 
+def _send_telegram_audio_brief(voice_script: str, title: str = "Resumen Ejecutivo — El Jefecito", lang: str = "es") -> dict:
+    """Synthesize neural Colombian Spanish audio MP3 via tts_colombia and send playable audio note to Telegram."""
+    try:
+        import daily_company_reports
+        import tts_colombia
+        env = daily_company_reports._load_env_map()
+        bot_token = (env.get("TG_BOT_TOKEN") or env.get("TELEGRAM_BOT_TOKEN") or "").strip()
+        chat_id = (env.get("TG_CHAT_ID") or "7838956683").strip()
+        if not bot_token or not voice_script:
+            return {"ok": False, "skipped": "missing_bot_token_or_script"}
+        mp3_bytes = tts_colombia.synthesize(voice_script, lang=lang)
+        if not mp3_bytes or len(mp3_bytes) < 200:
+            return {"ok": False, "error": "empty_tts_mp3"}
+        boundary = f"----LaJefaturaAudio{uuid.uuid4().hex[:12]}"
+        parts = []
+        for field_name, field_val in (
+            ("chat_id", chat_id),
+            ("title", title[:64]),
+            ("performer", "El Jefecito AI"),
+            ("caption", "🎙️ Resumen Ejecutivo en Audio (manos libres)"),
+        ):
+            parts.append(
+                f"--{boundary}\r\nContent-Disposition: form-data; name=\"{field_name}\"\r\n\r\n{field_val}\r\n".encode("utf-8")
+            )
+        parts.append(
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"audio\"; filename=\"resumen_jefecito.mp3\"\r\nContent-Type: audio/mpeg\r\n\r\n".encode("utf-8")
+            + mp3_bytes
+            + b"\r\n"
+        )
+        parts.append(f"--{boundary}--\r\n".encode("utf-8"))
+        body = b"".join(parts)
+        req = urllib.request.Request(
+            f"https://api.telegram.org/bot{bot_token}/sendAudio",
+            data=body,
+            headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=25) as r:
+            resp = json.loads(r.read().decode("utf-8", "ignore"))
+        return {"ok": bool(resp.get("ok")), "message_id": (resp.get("result") or {}).get("message_id"), "bytes": len(mp3_bytes)}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+
 def dispatch_brief(slot: str = "morning", to_whatsapp: str = "", to_email: str = "") -> dict:
-    """Builds and dispatches the twice-daily brief to the Portal + Telegram + Email."""
+    """Builds and dispatches the twice-daily brief to the Portal + Telegram (text + neural audio) + Email."""
     brief = build_brief(slot=slot, force_live=False)
     channels = ["portal_mission_control"]
     receipts = {}
@@ -317,13 +383,32 @@ def dispatch_brief(slot: str = "morning", to_whatsapp: str = "", to_email: str =
     except Exception as e:
         receipts["telegram_error"] = str(e)
 
+    try:
+        audio_rec = _send_telegram_audio_brief(
+            voice_script=brief.get("voice_script_es") or "",
+            title=f"Resumen CEO ({brief.get('slot', 'morning')}) — {brief.get('day', '')}",
+            lang="es",
+        )
+        if audio_rec.get("ok"):
+            channels.append("telegram_audio")
+        receipts["telegram_audio"] = audio_rec
+    except Exception as e:
+        receipts["telegram_audio_error"] = str(e)
+
     if to_whatsapp:
         try:
-            wa_id = meta_whatsapp.send_message(to_whatsapp, brief["summary_text_es"])
-            channels.append("whatsapp_meta")
-            receipts["whatsapp"] = wa_id
+            import text_messaging
+            sms_res = text_messaging.send_text_message(
+                to_phone=to_whatsapp,
+                message=brief["summary_text_es"][:1200],
+                channel="sms",
+                contact_name="CEO",
+            )
+            if sms_res.get("ok"):
+                channels.append("telnyx_sms")
+            receipts["sms"] = sms_res
         except Exception as e:
-            receipts["whatsapp_error"] = str(e)
+            receipts["sms_error"] = str(e)
 
     try:
         import daily_company_reports
@@ -338,10 +423,10 @@ def dispatch_brief(slot: str = "morning", to_whatsapp: str = "", to_email: str =
                 f"<div style='font-size:11px;color:#b45309;font-weight:800;letter-spacing:.04em'>BUILDING AI · REPORTE EJECUTIVO DECISION-FIRST ({brief['slot_label']})</div>"
                 f"<pre style='white-space:pre-wrap;font-family:Inter,Segoe UI,sans-serif;color:#1c1917;font-size:14px;line-height:1.55;margin:12px 0'>{top_block}</pre>"
                 "<div style='display:flex;gap:8px;flex-wrap:wrap;margin:14px 0'>"
-                "<a href='https://lajefatura.pocketscribe.online/demo.html?nosplash=1#calls' style='background:#b45309;color:#fff;text-decoration:none;padding:8px 14px;border-radius:8px;font-size:12px;font-weight:700'>📞 Llamar / Decidir</a>"
-                "<a href='https://lajefatura.pocketscribe.online/demo.html?nosplash=1#texts' style='background:#15803d;color:#fff;text-decoration:none;padding:8px 14px;border-radius:8px;font-size:12px;font-weight:700'>💬 Texto / WhatsApp</a>"
-                "<a href='https://lajefatura.pocketscribe.online/demo.html?nosplash=1#comms' style='background:#1d4ed8;color:#fff;text-decoration:none;padding:8px 14px;border-radius:8px;font-size:12px;font-weight:700'>✉️ Aprobar Correos</a>"
-                "<a href='https://lajefatura.pocketscribe.online/demo.html?nosplash=1#tasks' style='background:#44403c;color:#fff;text-decoration:none;padding:8px 14px;border-radius:8px;font-size:12px;font-weight:700'>📌 Ver Seguimientos</a>"
+                f"<a href='{PUBLIC_PORTAL_URL}/demo.html?nosplash=1#calls' style='background:#b45309;color:#fff;text-decoration:none;padding:8px 14px;border-radius:8px;font-size:12px;font-weight:700'>📞 Llamar / Decidir</a>"
+                f"<a href='{PUBLIC_PORTAL_URL}/demo.html?nosplash=1#texts' style='background:#15803d;color:#fff;text-decoration:none;padding:8px 14px;border-radius:8px;font-size:12px;font-weight:700'>💬 Telegram / SMS</a>"
+                f"<a href='{PUBLIC_PORTAL_URL}/demo.html?nosplash=1#comms' style='background:#1d4ed8;color:#fff;text-decoration:none;padding:8px 14px;border-radius:8px;font-size:12px;font-weight:700'>✉️ Aprobar Correos</a>"
+                f"<a href='{PUBLIC_PORTAL_URL}/demo.html?nosplash=1#tasks' style='background:#44403c;color:#fff;text-decoration:none;padding:8px 14px;border-radius:8px;font-size:12px;font-weight:700'>📌 Ver Seguimientos</a>"
                 "</div>"
                 + (
                     "<details style='margin-top:12px;border-top:1px solid #e5e0d5;padding-top:10px'>"
@@ -394,7 +479,7 @@ def start_scheduler():
         time.sleep(25)
         # Ensure today's current slot report is immediately available in the portal on startup
         try:
-            hr = time.localtime().tm_hour
+            hr = _ceo_now().hour
             initial_slot = "evening" if hr >= 15 else "morning"
             build_brief(slot=initial_slot, force_live=False)
         except Exception:
@@ -403,14 +488,14 @@ def start_scheduler():
         last_ran_key = ""
         while True:
             try:
-                lt = time.localtime()
-                day_str = time.strftime("%Y-%m-%d", lt)
-                if lt.tm_hour == 8 and lt.tm_min == 0:
+                lt = _ceo_now()
+                day_str = lt.strftime("%Y-%m-%d")
+                if lt.hour == 8 and lt.minute == 0:
                     key = f"{day_str}-morning"
                     if key != last_ran_key:
                         dispatch_brief(slot="morning")
                         last_ran_key = key
-                elif lt.tm_hour == 18 and lt.tm_min == 0:
+                elif lt.hour == 18 and lt.minute == 0:
                     key = f"{day_str}-evening"
                     if key != last_ran_key:
                         dispatch_brief(slot="evening")

@@ -573,7 +573,7 @@ def _try_twilio_outbound_call(to_phone: str, objective: str, contact_name: str, 
       2. SignalWire CompatXML API
       3. Twilio Programmable Voice REST API
     """
-    cfg = get_telephony_status()
+    cfg = get_telephony_status(include_secrets=True)
     provider = cfg.get("active_provider", "telnyx")
     sid = cfg.get("account_sid_or_key", "").strip()
     token = cfg.get("auth_token_or_secret", "").strip()
@@ -746,7 +746,7 @@ def _try_twilio_outbound_call(to_phone: str, objective: str, contact_name: str, 
 
 def _try_telnyx_transfer_to_ceo(call_sid: str, ceo_phone: str, caller_name: str) -> Dict[str, Any]:
     """Transfer an active Telnyx Call Control v2 call (`v3:...`) live to the CEO's phone."""
-    cfg = get_telephony_status()
+    cfg = get_telephony_status(include_secrets=True)
     api_key = cfg.get("account_sid_or_key", "").strip()
     from_num = cfg.get("from_number", "").strip()
     if not (api_key and call_sid and call_sid.startswith("v3:")):
@@ -911,7 +911,7 @@ def sync_telnyx_live_call_result(
     to fetch the real conversation transcript and dual-channel MP3 recording after a live call ends,
     and feeds them into `ingest_outbound_call_feedback`.
     """
-    cfg = get_telephony_status()
+    cfg = get_telephony_status(include_secrets=True)
     api_key = cfg.get("account_sid_or_key", "").strip()
     conn_id = cfg.get("auth_token_or_secret", "").strip()
     if not api_key:
@@ -1925,7 +1925,7 @@ TELEPHONY_PROVIDERS_COMPARISON = [
 ]
 
 
-def get_telephony_status() -> Dict[str, Any]:
+def get_telephony_status(include_secrets: bool = False) -> Dict[str, Any]:
     cfg = {
         "active_provider": os.environ.get("TELEPHONY_PROVIDER", "telnyx").strip().lower() or "telnyx",
         "account_sid_or_key": (
@@ -1960,14 +1960,15 @@ def get_telephony_status() -> Dict[str, Any]:
         except Exception:
             pass
     configured = bool(cfg["account_sid_or_key"] and cfg["from_number"])
-    webhook_base = os.environ.get("PUBLIC_WEBHOOK_BASE", "https://lajefatura.pocketscribe.online").rstrip("/")
+    webhook_base = os.environ.get("PUBLIC_WEBHOOK_BASE", "https://la-jefatura-portal.vercel.app").rstrip("/")
     return {
         "ok": True,
         "configured": configured,
         "active_provider": cfg["active_provider"],
-        "account_sid_or_key": cfg["account_sid_or_key"],
-        "account_sid_preview": (cfg["account_sid_or_key"][:6] + "..." + cfg["account_sid_or_key"][-4:]) if len(cfg["account_sid_or_key"]) > 10 else cfg["account_sid_or_key"],
-        "auth_token_or_secret": cfg["auth_token_or_secret"],
+        "account_sid_or_key": cfg["account_sid_or_key"] if include_secrets else "",
+        "account_sid_preview": (cfg["account_sid_or_key"][:6] + "..." + cfg["account_sid_or_key"][-4:]) if len(cfg["account_sid_or_key"]) > 10 else ("***" if cfg["account_sid_or_key"] else ""),
+        "has_api_key": bool(cfg["account_sid_or_key"]),
+        "auth_token_or_secret": cfg["auth_token_or_secret"] if include_secrets else "",
         "has_auth_token": bool(cfg["auth_token_or_secret"]),
         "from_number": cfg["from_number"],
         "ai_assistant_id": cfg["ai_assistant_id"],
@@ -1982,10 +1983,10 @@ def get_telephony_status() -> Dict[str, Any]:
 
 def save_telephony_config(payload: Dict[str, Any]) -> Dict[str, Any]:
     global CEO_DIRECT_PHONE
-    cur = get_telephony_status()
+    cur = get_telephony_status(include_secrets=True)
     provider = str(payload.get("active_provider") or payload.get("provider") or cur["active_provider"] or "telnyx").strip().lower()
-    sid = str(payload.get("account_sid_or_key") if "account_sid_or_key" in payload else cur["account_sid_or_key"]).strip()
-    token = str(payload.get("auth_token_or_secret") if "auth_token_or_secret" in payload else cur["auth_token_or_secret"]).strip()
+    sid = str(payload.get("account_sid_or_key") or "").strip() or cur["account_sid_or_key"]
+    token = str(payload.get("auth_token_or_secret") or "").strip() or cur["auth_token_or_secret"]
     from_num = str(payload.get("from_number") if "from_number" in payload else cur["from_number"]).strip()
     ai_asst = str(payload.get("ai_assistant_id") if "ai_assistant_id" in payload else cur.get("ai_assistant_id", "")).strip()
     space_url = str(payload.get("space_url") if "space_url" in payload else cur["space_url"]).strip()

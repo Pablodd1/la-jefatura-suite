@@ -208,3 +208,32 @@ def sync_telegram_inbox(bot_token_override: str = "", send_reply: bool = True) -
 def token_fingerprint() -> str:
     tok = _load_env().get("TG_BOT_TOKEN", "").strip()
     return hashlib.sha256(tok.encode("utf-8")).hexdigest()[:12] if tok else ""
+
+
+_POLLER_STARTED = False
+
+
+def start_background_poller(interval_sec: int = 12) -> bool:
+    """Start a 24/7 background daemon that polls Telegram text & voice notes hands-free."""
+    global _POLLER_STARTED
+    if _POLLER_STARTED:
+        return False
+    _POLLER_STARTED = True
+    import threading
+
+    def _poll_loop():
+        time.sleep(15)
+        while True:
+            try:
+                res = sync_telegram_inbox(send_reply=True)
+                err = str(res.get("error") or "")
+                if "409" in err:
+                    time.sleep(max(45, interval_sec * 3))
+                    continue
+            except Exception:
+                pass
+            time.sleep(max(5, int(interval_sec)))
+
+    t = threading.Thread(target=_poll_loop, daemon=True, name="telegram-inbound-poller")
+    t.start()
+    return True
