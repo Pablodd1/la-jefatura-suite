@@ -564,7 +564,226 @@ def run_sweep() -> dict:
     except Exception:
         pass
 
-    return {"ok": True, "created": created, "swept_at": time.strftime("%H:%M:%S")}
+    chase_res = {"chased": 0}
+    prep_res = {"pushed": 0}
+    try:
+        chase_res = run_auto_chase_ladder()
+    except Exception:
+        pass
+    try:
+        prep_res = push_upcoming_meeting_dossiers()
+    except Exception:
+        pass
+
+    return {
+        "ok": True,
+        "created": created,
+        "auto_chased": chase_res.get("chased", 0),
+        "meeting_dossiers_pushed": prep_res.get("pushed", 0),
+        "swept_at": time.strftime("%H:%M:%S"),
+    }
+
+
+def _ceo_local_now() -> datetime:
+    try:
+        from zoneinfo import ZoneInfo
+        tz_name = os.environ.get("CEO_TIMEZONE", "America/New_York").strip() or "America/New_York"
+        return datetime.now(ZoneInfo(tz_name)).replace(tzinfo=None)
+    except Exception:
+        return datetime.now()
+
+
+def _parse_deadline_ts(deadline_str: str) -> float | None:
+    s = (deadline_str or "").strip()
+    if not s:
+        return None
+    for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
+        try:
+            dt = datetime.strptime(s[:len(fmt) + 2].strip(), fmt)
+            return dt.timestamp()
+        except Exception:
+            continue
+    return None
+
+
+def run_auto_chase_ladder(now_ts: float | None = None, dry_run: bool = False) -> dict:
+    """Execute 3-stage autonomous follow-up escalation for [AUTO-CHASE=ON] items:
+    - Stage 1 (T+0h past deadline / ~2h): polite nudge via delegated channel (Telegram/SMS)
+    - Stage 2 (T+22h past deadline / ~24h): firm second follow-up reminder
+    - Stage 3 (T+46h past deadline / ~48h): CEO Telegram escalation + ready AI-call card
+    """
+    now = float(now_ts if now_ts is not None else time.time())
+    c = _con()
+    c.execute(
+        """CREATE TABLE IF NOT EXISTS auto_chase_log (
+            followup_id TEXT PRIMARY KEY,
+            stage INTEGER DEFAULT 0,
+            last_chased_at REAL DEFAULT 0,
+            last_channel TEXT DEFAULT '',
+            notes TEXT DEFAULT ''
+        )"""
+    )
+    rows = c.execute(
+        "SELECT id, who, what, deadline, company, status, notes FROM followups "
+        "WHERE status IN ('open', 'pending') AND notes LIKE '%AUTO-CHASE=ON%'"
+    ).fetchall()
+    actions = []
+    for r in rows:
+        fid = r["id"]
+        who = str(r["who"] or "Equipo")
+        what = str(r["what"] or "")
+        company = str(r["company"] or "all")
+        notes = str(r["notes"] or "")
+        due_ts = _parse_deadline_ts(str(r["deadline"] or ""))
+        if due_ts is None:
+            continue
+        elapsed_h = (now - due_ts) / 3600.0
+        if elapsed_h < 0:
+            continue
+        log_row = c.execute("SELECT stage, last_chased_at FROM auto_chase_log WHERE followup_id=?", (fid,)).fetchone()
+        cur_stage = int(log_row["stage"]) if log_row else 0
+        target_stage = 3 if elapsed_h >= 46.0 else (2 if elapsed_h >= 22.0 else 1)
+        if target_stage <= cur_stage:
+            continue
+
+        m_ch = re.search(r"Canal=([A-Z]+)", notes)
+        ch_raw = (m_ch.group(1).lower() if m_ch else "telegram")
+        m_ct = re.search(r"Contacto=([^\]]+)", notes)
+        contact_target = (m_ct.group(1).strip() if m_ct else "").strip()
+        dispatch_ch = "sms" if ch_raw == "sms" and contact_target.startswith("+") else "telegram"
+
+        if target_stage == 1:
+            msg = f"⚡ Seguimiento automático ({fid}) para {who}: ¿cómo avanzamos con «{what[:120]}»?"
+            card_title = f"Auto-Chase #1 enviado · {who}"
+        elif target_stage == 2:
+            msg = f"🔔 Segundo recordatorio 24h ({fid}) para {who}: seguimos atentos a tu confirmación sobre «{what[:120]}»."
+            card_title = f"Auto-Chase #2 (24h) enviado · {who}"
+        else:
+            msg = f"🚨 ESCALACIÓN CEO 48h ({fid}): {who} aún sin respuesta sobre «{what[:120]}». Listo para disparar llamada IA o intervenir."
+            card_title = f"🚨 Escalación 48h sin respuesta · {who}"
+            dispatch_ch = "telegram"
+            contact_target = "7838956683"
+
+        delivered = False
+        if not dry_run:
+            try:
+                import text_messaging
+                res = text_messaging.send_text_message(
+                    to_phone=contact_target or "7838956683",
+                    message=msg,
+                    company=company if company != "all" else "espacios_importados",
+                    channel=dispatch_ch,
+                    contact_name=who,
+                )
+                delivered = bool(res.get("ok"))
+            except Exception:
+                delivered = False
+
+        c.execute(
+            """INSERT INTO auto_chase_log(followup_id, stage, last_chased_at, last_channel, notes)
+               VALUES(?,?,?,?,?)
+               ON CONFLICT(followup_id) DO UPDATE SET stage=excluded.stage, last_chased_at=excluded.last_chased_at,
+               last_channel=excluded.last_channel, notes=excluded.notes""",
+            (fid, target_stage, now, dispatch_ch, f"delivered={delivered}"),
+        )
+        c.commit()
+        _upsert_spark(
+            fingerprint=f"autochase:{fid}:s{target_stage}",
+            kind="auto_chase_escalation" if target_stage == 3 else "auto_chase_nudge",
+            company=company,
+            title=card_title,
+            summary=msg[:220],
+            channel="call" if target_stage == 3 else dispatch_ch,
+            target=contact_target or who,
+            draft_text=msg,
+            due_at=datetime.fromtimestamp(now).strftime("%Y-%m-%d"),
+        )
+        actions.append({"followup_id": fid, "stage": target_stage, "channel": dispatch_ch, "delivered": delivered})
+    c.close()
+    return {"ok": True, "chased": len(actions), "actions": actions}
+
+
+def push_upcoming_meeting_dossiers(now_dt: datetime | None = None, dry_run: bool = False) -> dict:
+    """Push an automatic T-30 min pre-meeting dossier to Telegram & Spark queue once per upcoming event."""
+    now = now_dt or _ceo_local_now()
+    today_s = now.strftime("%Y-%m-%d")
+    c = _con()
+    c.execute(
+        """CREATE TABLE IF NOT EXISTS meeting_dossier_sent (
+            event_key TEXT PRIMARY KEY,
+            sent_at REAL,
+            title TEXT
+        )"""
+    )
+    pushed = []
+    try:
+        import knowledge_store
+        import unified_life_os
+        events = knowledge_store.list_events() or []
+        prep = unified_life_os.build_meeting_prep(hours=3) or {}
+        prep_by_title = {str(m.get("title") or "").strip().lower(): m for m in (prep.get("meetings") or [])}
+        for ev in events:
+            ev_date = str(ev.get("date") or "").strip()
+            ev_time = str(ev.get("time") or "").strip()
+            ev_title = str(ev.get("title") or "").strip()
+            if ev_date != today_s or not re.match(r"^\d{2}:\d{2}", ev_time) or not ev_title:
+                continue
+            try:
+                ev_dt = datetime.strptime(f"{ev_date} {ev_time[:5]}", "%Y-%m-%d %H:%M")
+            except Exception:
+                continue
+            mins_until = (ev_dt - now).total_seconds() / 60.0
+            if not (15.0 <= mins_until <= 40.0):
+                continue
+            ekey = f"{ev_date}|{ev_time[:5]}|{ev_title.lower()[:60]}"
+            if c.execute("SELECT 1 FROM meeting_dossier_sent WHERE event_key=?", (ekey,)).fetchone():
+                continue
+            dossier = prep_by_title.get(ev_title.lower()) or {}
+            ctx_notes = str(ev.get("notes") or "").strip()
+            rel_tasks = dossier.get("related_tasks") or []
+            rel_emails = dossier.get("related_emails") or []
+            msg_lines = [
+                f"📋 DOSSIER PRE-REUNIÓN (en {int(round(mins_until))} min · {ev_time[:5]}): {ev_title}",
+                f"• Empresa: {ev.get('company') or 'all'}",
+            ]
+            if ctx_notes:
+                msg_lines.append(f"• Notas: {ctx_notes[:180]}")
+            if rel_tasks:
+                msg_lines.append(f"• Tareas relacionadas: {len(rel_tasks)} abierta(s)")
+            if rel_emails:
+                msg_lines.append(f"• Correos recientes vinculados: {len(rel_emails)}")
+            msg_txt = "\n".join(msg_lines)
+            delivered = False
+            if not dry_run:
+                try:
+                    import text_messaging
+                    res = text_messaging.send_text_message(
+                        to_phone="7838956683",
+                        message=msg_txt,
+                        company=str(ev.get("company") or "espacios_importados"),
+                        channel="telegram",
+                        contact_name="Juan David García (CEO)",
+                    )
+                    delivered = bool(res.get("ok"))
+                except Exception:
+                    delivered = False
+            c.execute("INSERT OR IGNORE INTO meeting_dossier_sent(event_key, sent_at, title) VALUES(?,?,?)", (ekey, time.time(), ev_title))
+            c.commit()
+            _upsert_spark(
+                fingerprint=f"meeting_prep:{ekey}",
+                kind="meeting_dossier",
+                company=str(ev.get("company") or "all"),
+                title=f"📋 Dossier en {int(round(mins_until))}m · {ev_title}",
+                summary=msg_txt[:220],
+                channel="telegram",
+                target="7838956683",
+                draft_text=msg_txt,
+                due_at=today_s,
+            )
+            pushed.append({"event_key": ekey, "title": ev_title, "mins_until": round(mins_until, 1), "delivered": delivered})
+    finally:
+        c.close()
+    return {"ok": True, "pushed": len(pushed), "items": pushed}
 
 
 def start_sweeper(interval_sec: int = 60):

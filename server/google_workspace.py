@@ -167,7 +167,10 @@ def classify_email_gatekeeper(sender: str, subject: str, body: str = "") -> str:
     noise_sender = (
         "noreply", "no-reply", "donotreply", "do-not-reply", "notifications@",
         "newsletter", "marketing@", "promo@", "updates@", "mailer-daemon",
-        "automated", "digest@", "alert@",
+        "automated", "digest@", "alert@", "recommendations@", "offers@", "deals@",
+        "news@", "events@", "@mcmap.", "@email.", "@discover.", "@e.", "@em.",
+        "@mail.", "@m.", "feverup.com", "pinterest.com", "instacartemail.com",
+        "doordash.com", "ubereats.com", "temu.com", "shein.com",
     )
     noise_body = ("unsubscribe", "dar de baja", "view in browser", "ver en navegador")
     if any(tok in s_low for tok in noise_sender) or any(tok in b_low for tok in noise_body):
@@ -260,13 +263,13 @@ def sync_gmail_and_calendar(limit: int = 12) -> dict:
                         company=co_tag,
                     )
 
-            # Ingest up to 6 recent Sent messages to train CEO's real voice profile
+            # Ingest up to 25 recent Sent messages to train CEO's real voice profile automatically
             for sent_box in ('"[Gmail]/Sent Mail"', '"[Gmail]/Enviados"', "Sent"):
                 try:
                     st_sel, _ = M.select(sent_box, readonly=True)
                     if st_sel == "OK":
                         _, sdata = M.uid("search", None, "ALL")
-                        suids = (sdata[0].split() if sdata and sdata[0] else [])[-6:]
+                        suids = (sdata[0].split() if sdata and sdata[0] else [])[-25:]
                         for suid in reversed(suids):
                             _, smsg_data = M.uid("fetch", suid, "(BODY.PEEK[])")
                             if not smsg_data or not smsg_data[0] or not isinstance(smsg_data[0], tuple):
@@ -296,6 +299,11 @@ def sync_gmail_and_calendar(limit: int = 12) -> dict:
                 except Exception:
                     continue
             M.logout()
+            if synced_sent_voice > 0:
+                try:
+                    comms_brain.learn(owner="jasmel")
+                except Exception:
+                    pass
         except Exception as e:
             errors.append(f"Gmail IMAP: {e}")
 
