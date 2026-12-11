@@ -689,14 +689,19 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             else:
                 self._send(404, {"error": "recording not found"})
         elif path == "/api/health":
+            import alerts_pause
             live_flag = (qs.get("live") or ["0"])[0] == "1"
             self._send(200, {
                 "ok": True,
                 "service": "la-jefatura-suite",
                 "port": PORT,
                 "ceo_name": (jefesito.get_prefs() or {}).get("ceo_name", "Juan David"),
+                "alerts_pause": alerts_pause.get_pause_status(),
                 "llm": llm_router.health_probe(live_call=live_flag),
             })
+        elif path == "/api/alerts/pause":
+            import alerts_pause
+            self._send(200, {"ok": True, **alerts_pause.get_pause_status()})
         elif path == "/api/ceo/csuite_intelligence":
             co = (qs.get("company") or ["all"])[0]
             ref = (qs.get("refresh") or ["0"])[0] == "1"
@@ -1638,6 +1643,19 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, telegram_inbound.sync_telegram_inbox(
                 send_reply=bool(body.get("send_reply", True)),
             ))
+        elif path == "/api/alerts/pause":
+            import alerts_pause
+            em_p = bool(body.get("email_alerts_paused", True))
+            au_p = body.get("auto_pushes_paused")
+            rsn = str(body.get("reason") or "")
+            st = alerts_pause.set_pause_status(
+                email_alerts_paused=em_p,
+                auto_pushes_paused=bool(au_p) if au_p is not None else None,
+                reason=rsn,
+            )
+            if em_p:
+                alerts_pause.ensure_pause_reminder_pinned()
+            self._send(200, {"ok": True, **st})
         elif path == "/api/mcp/call":
             t_name = str(body.get("name") or body.get("tool") or "")
             t_args = body.get("arguments") or {}
@@ -1661,6 +1679,8 @@ if __name__ == "__main__":
             spark_followup_engine.start_sweeper(60)
             import telegram_inbound
             telegram_inbound.start_background_poller(12)
+            import alerts_pause
+            alerts_pause.ensure_pause_reminder_pinned()
         except Exception as e:
             print(f"[boot] background init warning: {e}", flush=True)
 

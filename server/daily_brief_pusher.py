@@ -368,6 +368,14 @@ def _send_telegram_audio_brief(voice_script: str, title: str = "Resumen Ejecutiv
 def dispatch_brief(slot: str = "morning", to_whatsapp: str = "", to_email: str = "") -> dict:
     """Builds and dispatches the twice-daily brief to the Portal + Telegram (text + neural audio) + Email."""
     brief = build_brief(slot=slot, force_live=False)
+    try:
+        import alerts_pause
+        if alerts_pause.is_email_paused() or alerts_pause.is_auto_push_paused():
+            brief["dispatched_channels"] = ["portal_mission_control", "paused_by_jasmel"]
+            brief["receipts"] = {"paused": True, "status": alerts_pause.get_pause_status()}
+            return brief
+    except Exception:
+        pass
     channels = ["portal_mission_control"]
     receipts = {}
 

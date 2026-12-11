@@ -534,6 +534,14 @@ def _load_env_secret(key: str) -> str:
 def _send_email_transport(to, subject, body, provider="gmail"):
     """Send real email via configured Gmail/Hotmail/Hostinger SMTP or Brevo REST API.
     Never fakes success when no email transport is configured."""
+    try:
+        import alerts_pause
+        if alerts_pause.is_email_paused():
+            raise RuntimeError("Alertas y envíos por correo PAUSADOS por Jasmel (2026-12-11). Reactivar en /api/alerts/pause.")
+    except RuntimeError:
+        raise
+    except Exception:
+        pass
     import urllib.request
     prov = (provider or "gmail").strip().lower()
     if prov in ("hotmail", "outlook", "hostinger"):

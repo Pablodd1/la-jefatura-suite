@@ -808,6 +808,18 @@ def _send_html_email_smtp_or_resend(
     pdf_bytes: bytes,
     company_name: str,
 ) -> dict:
+    try:
+        import alerts_pause
+        if alerts_pause.is_email_paused():
+            return {
+                "method": "paused",
+                "paused": True,
+                "sent_to": [],
+                "errors": [],
+                "reason": alerts_pause.get_pause_status().get("reason", "Outbound email alerts paused"),
+            }
+    except Exception:
+        pass
     env = _load_env_map()
     results = {"method": None, "sent_to": [], "errors": []}
 
@@ -1112,6 +1124,14 @@ def start_daily_company_scheduler():
                 if lt.tm_hour in (morning_h, evening_h) and lt.tm_min == target_m:
                     slot_key = f"{day_str}-{lt.tm_hour:02d}"
                     if slot_key != last_sent_slot_key:
+                        try:
+                            import alerts_pause
+                            if alerts_pause.is_email_paused() or alerts_pause.is_auto_push_paused():
+                                last_sent_slot_key = slot_key
+                                time.sleep(45)
+                                continue
+                        except Exception:
+                            pass
                         dispatch_company_reports(companies=["building", "unitec"], send_email=True, send_telegram=True)
                         last_sent_slot_key = slot_key
             except Exception:

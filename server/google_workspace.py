@@ -366,6 +366,12 @@ def sync_gmail_and_calendar(limit: int = 12) -> dict:
 
 def send_provider_smtp(provider: str, to_addr: str, subject: str, body: str) -> str | None:
     """Send an email via Hotmail/Outlook (STARTTLS 587) or Hostinger (SSL 465)."""
+    try:
+        import alerts_pause
+        if alerts_pause.is_email_paused():
+            return None
+    except Exception:
+        pass
     prov = _norm_provider(provider)
     if prov == "gmail":
         return send_gmail_smtp(to_addr, subject, body)
@@ -399,6 +405,12 @@ def send_provider_smtp(provider: str, to_addr: str, subject: str, body: str) -> 
 
 def send_gmail_smtp(to_addr: str, subject: str, body: str) -> str | None:
     """Sends an approved email directly from Juan's Gmail via SMTP SSL 465 if configured."""
+    try:
+        import alerts_pause
+        if alerts_pause.is_email_paused():
+            return None
+    except Exception:
+        pass
     cfg = load_config()
     addr = cfg.get("gmail_address", "").strip()
     app_pw = cfg.get("app_password", "").replace(" ", "").strip()

@@ -1080,17 +1080,21 @@
         fetch("/api/cameras/status").then((r) => r.json()).catch(() => ({})),
         fetch("/api/ceo/csuite_intelligence?ai=0").then((r) => r.json()).catch(() => ({})),
         fetch("/api/google/status").then((r) => r.json()).catch(() => ({})),
-      ]).then(([q, em, tx, wa, cl, cam, intel, gSt]) => {
-        drawExtremities(wrap, q, em, tx, wa, cl, cam, intel, gSt);
+        fetch("/api/alerts/pause").then((r) => r.json()).catch(() => ({})),
+      ]).then(([q, em, tx, wa, cl, cam, intel, gSt, pSt]) => {
+        drawExtremities(wrap, q, em, tx, wa, cl, cam, intel, gSt, pSt);
       });
     } else {
-      fetch("/api/google/status").then((r) => r.json()).catch(() => ({})).then((gSt) => {
-        drawExtremities(wrap, qIn, emIn, txIn, waIn, clIn, camIn, intelIn, gSt);
+      Promise.all([
+        fetch("/api/google/status").then((r) => r.json()).catch(() => ({})),
+        fetch("/api/alerts/pause").then((r) => r.json()).catch(() => ({})),
+      ]).then(([gSt, pSt]) => {
+        drawExtremities(wrap, qIn, emIn, txIn, waIn, clIn, camIn, intelIn, gSt, pSt);
       });
     }
   }
 
-  function drawExtremities(wrap, q, em, tx, wa, cl, cam, intel, gSt) {
+  function drawExtremities(wrap, q, em, tx, wa, cl, cam, intel, gSt, pSt) {
     const L = (intel && intel.lenses) || {};
     const cfo = L.cfo || {}, crm = L.crm || {}, cmo = L.cmo || {}, cto = L.cto || {};
     const ba = cfo.buildingapp || {}, uf = cmo.unitec_funnel || {}, br = cto.breaks || {};
@@ -1234,8 +1238,14 @@
         </div>
       </div>`;
 
+    const pauseBannerHtml = (pSt && pSt.email_alerts_paused) ? `
+      <div id="ljAlertsPauseBanner" style="margin-bottom:10px;padding:9px 13px;border-radius:11px;background:rgba(245,158,11,.14);border:1px solid rgba(245,158,11,.45);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--txt)">
+        <span><strong>⏸️ RECORDATORIO (${esc(pSt.paused_at || "2026-12-11")}):</strong> Alertas por correo y envíos automáticos a Juan están <strong>PAUSADOS</strong> por Jasmel mientras alineamos web, videos, manual, leyenda, voz y reportes.</span>
+      </div>` : "";
+
     const homeMinimalPulseHtml = `
       <div style="margin-bottom:6px">
+        ${pauseBannerHtml}
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
           <div class="lj-ext-sec-lbl" style="margin:0">✨ Pulso Ejecutivo Minimalista (KPIs Clave)</div>
           <button type="button" class="lj-mini-btn" style="background:#fef08a;color:#422006;border-color:#ca8a04;font-weight:800" onclick="window.LJYellowNote && window.LJYellowNote.openForTask()">📒 Abrir Nota Amarilla</button>

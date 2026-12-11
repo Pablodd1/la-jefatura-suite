@@ -665,7 +665,12 @@ def run_auto_chase_ladder(now_ts: float | None = None, dry_run: bool = False) ->
             contact_target = "7838956683"
 
         delivered = False
-        if not dry_run:
+        try:
+            import alerts_pause as _ap
+            _push_paused = _ap.is_auto_push_paused()
+        except Exception:
+            _push_paused = False
+        if not dry_run and not _push_paused:
             try:
                 import text_messaging
                 res = text_messaging.send_text_message(
@@ -754,7 +759,12 @@ def push_upcoming_meeting_dossiers(now_dt: datetime | None = None, dry_run: bool
                 msg_lines.append(f"• Correos recientes vinculados: {len(rel_emails)}")
             msg_txt = "\n".join(msg_lines)
             delivered = False
-            if not dry_run:
+            try:
+                import alerts_pause as _ap2
+                _dossier_paused = _ap2.is_auto_push_paused()
+            except Exception:
+                _dossier_paused = False
+            if not dry_run and not _dossier_paused:
                 try:
                     import text_messaging
                     res = text_messaging.send_text_message(
