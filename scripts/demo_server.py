@@ -313,6 +313,10 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             "/api/reports/company_daily/html",
             "/api/telemetry/beacon",
             "/api/health",
+            "/api/computer/agent.py",
+            "/api/computer/claim_pair",
+            "/api/computer/heartbeat",
+            "/api/computer/result",
         ):
             return True
         if path.startswith("/api/") and mc_auth.is_remote(self.headers):
@@ -702,6 +706,16 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
         elif path == "/api/alerts/pause":
             import alerts_pause
             self._send(200, {"ok": True, **alerts_pause.get_pause_status()})
+        elif path == "/api/computer/overview":
+            import computer_control_bridge
+            inc_shot = (qs.get("screenshots") or ["1"])[0] != "0"
+            self._send(200, computer_control_bridge.get_overview(include_screenshots=inc_shot))
+        elif path == "/api/computer/agent.py":
+            agent_fp = os.path.join(ROOT, "site_agent", "ceo_computer_agent.py")
+            if os.path.isfile(agent_fp):
+                self._send(200, open(agent_fp, "rb").read(), "text/x-python; charset=utf-8")
+            else:
+                self._send(404, {"error": "agent script not found"})
         elif path == "/api/ceo/csuite_intelligence":
             co = (qs.get("company") or ["all"])[0]
             ref = (qs.get("refresh") or ["0"])[0] == "1"
@@ -1656,6 +1670,70 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             if em_p:
                 alerts_pause.ensure_pause_reminder_pinned()
             self._send(200, {"ok": True, **st})
+        elif path == "/api/computer/pair_invite":
+            import computer_control_bridge
+            lbl = str(body.get("label") or "Computadora Principal del CEO")
+            self._send(200, computer_control_bridge.create_pairing_invite(label=lbl))
+        elif path == "/api/computer/claim_pair":
+            import computer_control_bridge
+            res = computer_control_bridge.claim_pairing_code(
+                pair_code=str(body.get("pair_code") or ""),
+                hostname=str(body.get("hostname") or ""),
+                os_platform=str(body.get("os_platform") or ""),
+                capabilities=body.get("capabilities") if isinstance(body.get("capabilities"), list) else None,
+            )
+            self._send(200 if res.get("ok") else 400, res)
+        elif path == "/api/computer/heartbeat":
+            import computer_control_bridge
+            res = computer_control_bridge.agent_heartbeat_and_poll(
+                machine_id=str(body.get("machine_id") or ""),
+                machine_token=str(body.get("machine_token") or ""),
+                metrics=body.get("metrics") if isinstance(body.get("metrics"), dict) else None,
+                os_platform=str(body.get("os_platform") or ""),
+                hostname=str(body.get("hostname") or ""),
+            )
+            self._send(200 if res.get("ok") else 401, res)
+        elif path == "/api/computer/result":
+            import computer_control_bridge
+            res = computer_control_bridge.agent_report_result(
+                machine_id=str(body.get("machine_id") or ""),
+                machine_token=str(body.get("machine_token") or ""),
+                cmd_id=str(body.get("cmd_id") or ""),
+                ok=bool(body.get("ok", True)),
+                output_text=str(body.get("output_text") or ""),
+                screenshot_b64=str(body.get("screenshot_b64") or ""),
+            )
+            self._send(200 if res.get("ok") else 401, res)
+        elif path == "/api/computer/command":
+            import computer_control_bridge
+            nat = str(body.get("natural_text") or body.get("command") or "").strip()
+            if nat and not body.get("action_type"):
+                res = computer_control_bridge.execute_natural_command(
+                    text=nat,
+                    requested_via=str(body.get("requested_via") or "portal_ui"),
+                    lang=str(body.get("lang") or "es"),
+                )
+            else:
+                res = computer_control_bridge.queue_command(
+                    action_type=str(body.get("action_type") or "system_status"),
+                    params=body.get("params") if isinstance(body.get("params"), dict) else {},
+                    instruction=nat or str(body.get("instruction") or ""),
+                    title=str(body.get("title") or ""),
+                    machine_id=str(body.get("machine_id") or ""),
+                    requested_via=str(body.get("requested_via") or "portal_ui"),
+                )
+            self._send(200 if res.get("ok") else 400, res)
+        elif path == "/api/computer/decide":
+            import computer_control_bridge
+            res = computer_control_bridge.decide_command(
+                cmd_id=str(body.get("cmd_id") or body.get("id") or ""),
+                decision=str(body.get("decision") or body.get("action") or "approve"),
+            )
+            self._send(200 if res.get("ok") else 400, res)
+        elif path == "/api/computer/unpair":
+            import computer_control_bridge
+            res = computer_control_bridge.unpair_machine(str(body.get("machine_id") or ""))
+            self._send(200 if res.get("ok") else 400, res)
         elif path == "/api/mcp/call":
             t_name = str(body.get("name") or body.get("tool") or "")
             t_args = body.get("arguments") or {}

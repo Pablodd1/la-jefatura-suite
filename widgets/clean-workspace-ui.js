@@ -908,11 +908,13 @@
     { id: "tab:texts", label: "💬 Texts", badgeId: "wtBadgeText" },
     { id: "tab:calls", label: "📞 Calls", badgeId: "wtBadgeCalls" },
     { id: "tab:tasks_cal", label: "📅 Tasks & Cal", badgeId: "wtBadgePlan" },
+    { id: "co:computer", label: "💻 Mi PC", badgeId: "wtBadgeComputer" },
   ];
 
   const VIEW_TITLES = {
     "home": "Home · Resultados del Día",
     "co:personal": "🏡 Vida Privada · Memoria Ejecutiva & Portales",
+    "co:computer": "💻 Control de Mi Computadora (Voz y Chat)",
     "co:unitec": "🏛️ UNITEC USA",
     "co:building": "🏗️ BuildingApp AI",
     "co:espacios": "🏭 Espacios Importados & Pick-In",
@@ -2266,6 +2268,147 @@
     });
   }
 
+  function renderComputerControlPane(host) {
+    const expectedView = "co:computer";
+    host.innerHTML = `<div class="lj-focus-shell"><div class="muted">Cargando estado de Computadora Vinculada y cola de órdenes…</div></div>`;
+    fetch("/api/computer/overview")
+      .then((r) => r.json())
+      .then((d) => {
+        if (UI_STATE.activeView !== expectedView) return;
+        const machines = (d && d.machines) || [];
+        const cmds = (d && d.commands) || [];
+        const cnt = (d && d.counts) || {};
+        const topMac = machines[0] || null;
+        const met = (topMac && topMac.metrics) || {};
+
+        const setB = document.getElementById("wtBadgeComputer");
+        if (setB) setB.textContent = cnt.machines_online ? "ON" : (cnt.pending_approval ? `${cnt.pending_approval}!` : "");
+
+        host.innerHTML = `
+          <div class="lj-focus-shell">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:14px">
+              <div>
+                <h2 style="margin:0;font-size:20px;font-weight:900;color:var(--txt)">💻 Control de Mi Computadora (Voz y Chat)</h2>
+                <div class="muted" style="font-size:12.5px;margin-top:3px">Ejecuta tareas reales en tu PC o Mac diciendo <em>«En mi computadora abre Excel»</em>, <em>«Toma captura de mi pantalla»</em>, <em>«Busca archivo contrato en mi laptop»</em> o <em>«Bloquea mi PC»</em>.</div>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button type="button" class="lj-mini-btn pri" id="ljCompPairBtn">🔑 Vincular Mi PC / Mac (1-Clic)</button>
+                <button type="button" class="lj-mini-btn" id="ljCompRefreshBtn">↻ Actualizar</button>
+              </div>
+            </div>
+
+            <div id="ljCompPairBox" style="display:none;margin-bottom:14px;padding:14px 16px;border-radius:14px;background:var(--inset);border:1px solid var(--acc)"></div>
+
+            <div class="lj-mkpi-grid" style="margin-bottom:14px">
+              <div class="lj-mkpi-card">
+                <div class="lj-mkpi-top"><span>💻 Equipo Vinculado</span><span class="lj-sem ${topMac && topMac.online ? "ok" : "warn"}">${topMac ? (topMac.online ? "ONLINE" : "OFFLINE") : "SIN VINCULAR"}</span></div>
+                <div class="lj-mkpi-val" style="font-size:21px">${esc(topMac ? (topMac.hostname || topMac.label) : "Vincular en 30s")}</div>
+                <div class="lj-mkpi-sub">${esc(topMac ? `${topMac.os_platform || ""} · ID ${topMac.machine_id}` : "Pulsa «Vincular Mi PC / Mac» arriba para conectar sin abrir puertos")}</div>
+              </div>
+              <div class="lj-mkpi-card">
+                <div class="lj-mkpi-top"><span>⚡ CPU &amp; Memoria</span><span class="lj-sem ok">${met.cpu_cores ? met.cpu_cores + " núcleos" : "—"}</span></div>
+                <div class="lj-mkpi-val" style="font-size:21px">${met.ram_used_pct != null ? `${met.ram_used_pct}% RAM` : "—"}</div>
+                <div class="lj-mkpi-sub">${met.ram_total_gb ? `${met.ram_total_gb} GB totales` : "Esperando latido del agente local"}</div>
+              </div>
+              <div class="lj-mkpi-card">
+                <div class="lj-mkpi-top"><span>💾 Disco Libre</span><span class="lj-sem ok">${met.disk_used_pct != null ? `${met.disk_used_pct}% usado` : "—"}</span></div>
+                <div class="lj-mkpi-val" style="font-size:21px">${met.disk_free_gb != null ? `${met.disk_free_gb} GB` : "—"}</div>
+                <div class="lj-mkpi-sub">${met.disk_total_gb ? `de ${met.disk_total_gb} GB totales` : "Telemetría local"}</div>
+              </div>
+              <div class="lj-mkpi-card">
+                <div class="lj-mkpi-top"><span>🛡️ Seguridad Mode C</span><span class="lj-sem ${cnt.pending_approval ? "crit" : "ok"}">${cnt.pending_approval || 0} por aprobar</span></div>
+                <div class="lj-mkpi-val" style="font-size:21px">${cmds.length} Órdenes</div>
+                <div class="lj-mkpi-sub">Apps seguras automáticas · Shell requiere 1-clic CEO</div>
+              </div>
+            </div>
+
+            <div class="lj-subcard" style="margin-bottom:14px;display:flex;flex-direction:column;gap:10px">
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <input id="ljCompNatInput" class="lj-search-in" style="flex:1;min-width:220px" placeholder="Escribe o pide por voz: «Abre Excel en mi PC», «Toma captura de mi pantalla», «Busca archivo contrato en mi laptop»…">
+                <button type="button" class="lj-mini-btn pri" id="ljCompSendBtn">▶ Enviar a Mi PC</button>
+              </div>
+              <div style="display:flex;gap:7px;flex-wrap:wrap">
+                <button type="button" class="lj-mini-btn" data-comp-quick="Toma captura de pantalla de mi PC">📸 Ver Mi Pantalla</button>
+                <button type="button" class="lj-mini-btn" data-comp-quick="Revisa el estado y disco de mi PC">📊 Salud de Mi PC</button>
+                <button type="button" class="lj-mini-btn" data-comp-quick="Abre Excel en mi computadora">📗 Abrir Excel</button>
+                <button type="button" class="lj-mini-btn" data-comp-quick="Abre Chrome en mi computadora">🌐 Abrir Chrome</button>
+                <button type="button" class="lj-mini-btn" data-comp-quick="Busca archivo pdf en mi computadora">📂 Buscar PDFs</button>
+                <button type="button" class="lj-mini-btn" data-comp-quick="Bloquea mi computadora">🔒 Bloquear Pantalla</button>
+              </div>
+            </div>
+
+            <div class="lj-subcard" style="display:flex;flex-direction:column;gap:9px">
+              <h4 style="margin:0">📜 Historial y Cola en Tiempo Real</h4>
+              ${cmds.length ? cmds.map((c) => {
+                const stCls = c.status === "completed" ? "ok" : (c.status === "pending_approval" ? "crit" : (c.status === "failed" ? "crit" : "warn"));
+                return `
+                  <div class="lj-prio-item" style="flex-direction:column;align-items:stretch">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                      <div>
+                        <strong style="font-size:13.5px">${esc(c.title)}</strong>
+                        <span class="muted" style="font-size:11.5px;margin-left:6px">#${esc(c.cmd_id)} · vía ${esc(c.requested_via)}</span>
+                      </div>
+                      <div style="display:flex;gap:6px;align-items:center">
+                        <span class="lj-sem ${stCls}">${esc(c.status.toUpperCase())}</span>
+                        ${c.status === "pending_approval" ? `<button type="button" class="lj-mini-btn pri" data-comp-dec="approve" data-comp-id="${esc(c.cmd_id)}">✅ Aprobar y Ejecutar</button>` : ""}
+                        ${["pending_approval", "queued"].includes(c.status) ? `<button type="button" class="lj-mini-btn" data-comp-dec="cancel" data-comp-id="${esc(c.cmd_id)}">✕ Cancelar</button>` : ""}
+                      </div>
+                    </div>
+                    ${c.output_text ? `<pre style="margin:6px 0 0;padding:9px 11px;border-radius:9px;background:var(--inset);font-size:11.5px;white-space:pre-wrap;color:var(--txt);max-height:180px;overflow:auto">${esc(c.output_text)}</pre>` : ""}
+                    ${c.screenshot_b64 ? `<div style="margin-top:8px"><img src="data:image/png;base64,${c.screenshot_b64}" alt="Captura de pantalla CEO" style="max-width:100%;max-height:360px;border-radius:10px;border:1px solid var(--hair)"></div>` : ""}
+                  </div>`;
+              }).join("") : `<div class="muted" style="font-size:12.5px">Aún no hay órdenes registradas. Usa los botones rápidos arriba o pídelo por voz en el asistente.</div>`}
+            </div>
+          </div>`;
+
+        const refreshBtn = document.getElementById("ljCompRefreshBtn");
+        if (refreshBtn) refreshBtn.onclick = () => renderComputerControlPane(host);
+
+        const pairBtn = document.getElementById("ljCompPairBtn");
+        if (pairBtn) pairBtn.onclick = () => {
+          const box = document.getElementById("ljCompPairBox");
+          if (!box) return;
+          box.style.display = "block";
+          box.innerHTML = `<div class="muted">Generando código seguro de un solo uso…</div>`;
+          fetch("/api/computer/pair_invite", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ label: "Computadora Principal del CEO" }) })
+            .then((r) => r.json())
+            .then((inv) => {
+              box.innerHTML = `
+                <div style="font-weight:800;font-size:13px;margin-bottom:6px">🔑 Código de Vinculación (válido 15 min): <span style="color:var(--acc);font-family:monospace;font-size:15px">${esc(inv.pair_code)}</span></div>
+                <div class="muted" style="font-size:12px;margin-bottom:6px">Copia y pega este comando una sola vez en PowerShell (Windows) o Terminal (Mac):</div>
+                <pre style="margin:0 0 6px;padding:9px 11px;border-radius:8px;background:var(--panel);border:1px solid var(--hair);font-size:11.5px;white-space:pre-wrap;user-select:all">${esc(inv.install_command_win)}</pre>
+                <div class="muted" style="font-size:11px">Conexión 100% saliente HTTPS (cero puertos abiertos en tu router).</div>`;
+            });
+        };
+
+        const sendNatural = (txt) => {
+          const clean = (txt || "").trim();
+          if (!clean) return;
+          fetch("/api/computer/command", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ natural_text: clean, requested_via: "portal_ui" }) })
+            .then(() => renderComputerControlPane(host));
+        };
+
+        const sendBtn = document.getElementById("ljCompSendBtn");
+        const natIn = document.getElementById("ljCompNatInput");
+        if (sendBtn && natIn) {
+          sendBtn.onclick = () => sendNatural(natIn.value);
+          natIn.onkeydown = (e) => { if (e.key === "Enter") sendNatural(natIn.value); };
+        }
+        host.querySelectorAll("[data-comp-quick]").forEach((b) => {
+          b.onclick = () => sendNatural(b.dataset.compQuick);
+        });
+        host.querySelectorAll("[data-comp-dec]").forEach((b) => {
+          b.onclick = () => {
+            fetch("/api/computer/decide", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cmd_id: b.dataset.compId, decision: b.dataset.compDec }) })
+              .then(() => renderComputerControlPane(host));
+          };
+        });
+      })
+      .catch(() => {
+        host.innerHTML = `<div class="lj-focus-shell"><div class="muted">No se pudo cargar el módulo de Computadora Vinculada.</div></div>`;
+      });
+  }
+
   function renderPersonalLifePane(host) {
     const expectedView = "co:personal";
     host.innerHTML = `<div class="lj-focus-shell"><div class="muted">Cargando Vida Privada, Memoria Ejecutiva Temporal, Contactos VIP y Cola de Portales…</div></div>`;
@@ -2450,6 +2593,10 @@
     }
     if (co === "cameras") {
       renderCamerasFullPane(host);
+      return;
+    }
+    if (co === "computer") {
+      renderComputerControlPane(host);
       return;
     }
 
@@ -3637,6 +3784,7 @@
       <div class="lj-more-wrap">
         <button type="button" class="lj-wtab" id="ljMoreMenuBtn">⚙️ Más ▾</button>
         <div class="lj-more-menu" id="ljMoreMenu">
+          <button type="button" class="lj-more-item" onclick="ljSetWorkspaceView('co:computer')">💻 Controlar Mi Computadora (PC/Mac)</button>
           <button type="button" class="lj-more-item" onclick="switchTab('notes_vault')">📝 Notas &amp; Memoria CEO</button>
           <button type="button" class="lj-more-item" onclick="switchTab('outcomes')">📈 Resultados &amp; Monitoreo</button>
           <button type="button" class="lj-more-item" onclick="switchTab('behavior')">🧠 Cerebro Conductual</button>

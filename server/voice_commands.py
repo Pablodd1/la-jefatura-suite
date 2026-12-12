@@ -398,6 +398,25 @@ def execute(
         return {"ok": True, "action": "control", "parsed": {"action": "control"}, "reply": ctl["reply"],
                 "ui": ctl.get("ui"), "sources": ctl.get("sources", []), "grounded": True}
 
+    # Paired CEO Computer / Machine Control (Voice & Chat commands targeting CEO's PC/Mac)
+    try:
+        import computer_control_bridge
+        if computer_control_bridge.is_computer_command(command):
+            cc = computer_control_bridge.execute_natural_command(command, requested_via=channel, lang=lang)
+            return {
+                "ok": bool(cc.get("ok")),
+                "action": "computer_control",
+                "parsed": {"action": "computer_control", "text": command},
+                "reply": cc.get("reply", ""),
+                "record": cc.get("command"),
+                "inline_cards": cc.get("cards", []),
+                "ui": cc.get("ui", {"open_workspace_view": "co:computer", "refresh_computer": True}),
+                "sources": ["Paired CEO Computer Control Bridge"],
+                "grounded": True,
+            }
+    except Exception:
+        pass
+
     p = parse(command, lang)
     action = p["action"]
     ok = True

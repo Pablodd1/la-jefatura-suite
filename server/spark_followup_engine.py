@@ -1152,6 +1152,9 @@ def handle_item_action(body: dict) -> dict:
         elif kind == "browser_task":
             import unified_life_os
             unified_life_os.update_browser_task(str(item_id), action="cancel")
+        elif kind == "computer_command":
+            import computer_control_bridge
+            computer_control_bridge.decide_command(str(item_id), decision="cancel")
         elif kind == "personal_task":
             c.execute("DELETE FROM personal_tasks WHERE id=?", (int(item_id or 0),))
         c.commit()
@@ -1170,6 +1173,11 @@ def handle_item_action(body: dict) -> dict:
             r = unified_life_os.update_browser_task(str(item_id), action="approve")
             _mark_turn_cards(str(item_id), "completed", undoable=False)
             return {"ok": bool(r.get("ok", True)), "action": "approved", "kind": "browser_task", "id": item_id}
+        if kind == "computer_command":
+            import computer_control_bridge
+            r = computer_control_bridge.decide_command(str(item_id), decision="approve")
+            _mark_turn_cards(str(item_id), "completed", undoable=False)
+            return {"ok": bool(r.get("ok", True)), "action": "approved", "kind": "computer_command", "id": item_id}
         if kind == "task":
             r = knowledge_store.update_task(item_id, status="done")
             _mark_turn_cards(item_id, "completed", undoable=False)
@@ -1461,6 +1469,33 @@ def handle_live_turn(command: str, channel: str = "chat", lang: str = "es", samp
             "channel": channel,
             "dev_escalation": None,
         }
+
+    # 0a-2. Paired CEO Computer / Machine Control ("abre excel en mi pc", "toma captura de mi computadora", "lock my pc")
+    try:
+        import computer_control_bridge
+        if computer_control_bridge.is_computer_command(cmd):
+            cc = computer_control_bridge.execute_natural_command(cmd, requested_via=channel, lang=lang)
+            reply = cc.get("reply") or ""
+            cards = cc.get("cards") or []
+            if cc.get("ui"):
+                ui_hints.update(cc["ui"])
+            turn = record_turn(channel, "assistant", reply, cards=cards, lang=lang)
+            queue_counts = get_active_queue(include_turns=False)["counts"]
+            return {
+                "ok": bool(cc.get("ok", True)),
+                "action": "computer_control",
+                "command_record": cc.get("command"),
+                "reply": reply,
+                "cards": cards,
+                "turn": turn,
+                "ui": ui_hints,
+                "counts": queue_counts,
+                "grounded": True,
+                "channel": channel,
+                "dev_escalation": None,
+            }
+    except Exception:
+        pass
 
     # 0b. Approval-gated browser portal automation ("portal https://...", "automatiza en navegador...")
     if re.search(r"https?://", cmd) and re.search(r"\b(portal|navegador|browser|descarga|download|automatiza)\b", low):
