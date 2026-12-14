@@ -419,7 +419,7 @@
 
     const root = document.createElement("div");
     root.id = "ljw";
-    if (document.getElementById("mcVoiceChatBarSection")) {
+    if (document.getElementById("mcVoiceChatBarSection") || window.__ljSparkCopilotMounted) {
       root.style.display = "none";
     }
     root.innerHTML = `

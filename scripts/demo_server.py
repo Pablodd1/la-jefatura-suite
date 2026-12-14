@@ -729,6 +729,14 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
         elif path == "/api/assistant/pulse":
             import spark_followup_engine
             self._send(200, spark_followup_engine.get_pulse())
+        elif path == "/api/assistant/audit_log":
+            import spark_followup_engine
+            lim = int((qs.get("limit") or ["40"])[0] or 40)
+            self._send(200, {
+                "ok": True,
+                "entries": spark_followup_engine.build_unified_audit_log(limit=lim),
+                "memories": unified_life_os.recall(space="all", limit=30),
+            })
         elif path == "/api/assistant/splash_brief":
             import spark_followup_engine
             lang = (qs.get("lang") or ["es"])[0]

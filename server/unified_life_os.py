@@ -177,6 +177,42 @@ def forget(memory_id: str, db_path: str | None = None) -> dict[str, Any]:
     return {"ok": changed > 0, "id": memory_id, "archived": changed > 0}
 
 
+def update_memory(
+    memory_id: str,
+    content: str | None = None,
+    space: str | None = None,
+    db_path: str | None = None,
+) -> dict[str, Any]:
+    """Update an active executive memory entry in place (content and/or space)."""
+    mid = str(memory_id or "").strip()
+    if not mid:
+        return {"ok": False, "error": "memory_id_required"}
+    sets: list[str] = []
+    params: list[Any] = []
+    clean_content = (content or "").strip()[:800] if content is not None else None
+    clean_space = (space or "").strip().lower() if space is not None else None
+    if clean_content:
+        sets.append("content=?")
+        params.append(clean_content)
+    if clean_space:
+        sets.append("space=?")
+        params.append(clean_space)
+    if not sets:
+        return {"ok": False, "error": "nothing_to_update"}
+    c = _con(db_path)
+    params.append(mid)
+    cur = c.execute(f"UPDATE executive_memory SET {', '.join(sets)} WHERE id=?", params)
+    c.commit()
+    row = c.execute("SELECT * FROM executive_memory WHERE id=?", (mid,)).fetchone()
+    c.close()
+    return {
+        "ok": cur.rowcount > 0,
+        "id": mid,
+        "content": (row["content"] if row else clean_content) or "",
+        "space": (row["space"] if row else clean_space) or "business",
+    }
+
+
 # ── 2. Private Life Tasks, Habits & Personal CRM Contacts ────────────────────
 
 def add_personal_task(
@@ -214,6 +250,41 @@ def toggle_personal_task(task_id: int, db_path: str | None = None) -> dict[str, 
     c.commit()
     c.close()
     return {"ok": True, "id": int(task_id), "status": new_st}
+
+
+def update_personal_task(
+    task_id: int,
+    title: str | None = None,
+    due_date: str | None = None,
+    category: str | None = None,
+    db_path: str | None = None,
+) -> dict[str, Any]:
+    """Update fields on a personal task in place."""
+    sets: list[str] = []
+    params: list[Any] = []
+    if title is not None and title.strip():
+        sets.append("title=?")
+        params.append(title.strip()[:220])
+    if due_date is not None:
+        sets.append("due_date=?")
+        params.append(due_date.strip()[:30])
+    if category is not None and category.strip():
+        sets.append("category=?")
+        params.append(category.strip().lower()[:40])
+    if not sets:
+        return {"ok": False, "error": "nothing_to_update"}
+    c = _con(db_path)
+    params.append(int(task_id))
+    cur = c.execute(f"UPDATE personal_tasks SET {', '.join(sets)} WHERE id=?", params)
+    c.commit()
+    row = c.execute("SELECT * FROM personal_tasks WHERE id=?", (int(task_id),)).fetchone()
+    c.close()
+    return {
+        "ok": cur.rowcount > 0,
+        "id": int(task_id),
+        "title": row["title"] if row else (title or ""),
+        "due_date": row["due_date"] if row else (due_date or ""),
+    }
 
 
 def upsert_personal_contact(

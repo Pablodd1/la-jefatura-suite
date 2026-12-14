@@ -17,11 +17,14 @@
   const STATE = {
     open: window.innerWidth >= 1220,
     tab: "chat", // "chat" | "queue" | "log"
-    voiceReply: false,
+    voiceReply: (function () { try { const v = localStorage.getItem("ljCopilotVoiceReply"); return v === null ? true : v === "1"; } catch (_) { return true; } })(),
     queue: null,
     turns: [],
     lastServerTurns: [],
     commandLog: [],
+    auditLog: [],
+    memories: [],
+    editingCardKey: "",
     listening: false,
     starting: false,
     recog: null,
@@ -63,6 +66,8 @@
       memory: { lbl: "🧠 MEMORIA CEO", cls: "acc" },
       browser_task: { lbl: "🌐 PORTAL WEB (MODE C)", cls: "warn" },
       web_source: { lbl: "🌐 WEB / DOCS EN VIVO", cls: "ok" },
+      computer_command: { lbl: "💻 MI COMPUTADORA", cls: "acc" },
+      yellow_note: { lbl: "📒 NOTA AMARILLA", cls: "warn" },
     };
     return map[kind] || { lbl: "✨ ACCIÓN", cls: "acc" };
   }
@@ -424,7 +429,8 @@
         </div>
       </div>
       <div style="display:flex;gap:5px;align-items:center">
-        <button type="button" class="ljc-icon-btn" id="ljcVoiceToggle" title="Activar/silenciar respuesta por voz">🔇</button>
+        <button type="button" class="ljc-icon-btn ${STATE.voiceReply ? "on" : ""}" id="ljcVoiceToggle" title="Activar/silenciar lectura por voz">${STATE.voiceReply ? "🔊 Voz" : "🔇 Voz"}</button>
+        <button type="button" class="ljc-icon-btn" id="ljcStopSpeakBtn" title="Detener voz inmediatamente">⏹️</button>
         <button type="button" class="ljc-icon-btn" id="ljcSweepBtn" title="Escanear empresas, llamadas y correos ahora">⚡</button>
         <button type="button" class="ljc-icon-btn" id="ljcCollapseBtn" title="Ocultar panel derecho">»</button>
       </div>
@@ -432,8 +438,8 @@
 
     <div class="ljc-tabs">
       <button type="button" class="ljc-tab active" id="ljcTabChat">💬 Chat</button>
-      <button type="button" class="ljc-tab" id="ljcTabQueue">📌 Cola (<span id="ljcQueueBadge">0</span>)</button>
-      <button type="button" class="ljc-tab" id="ljcTabLog">📋 Registro (<span id="ljcLogBadge">0</span>)</button>
+      <button type="button" class="ljc-tab" id="ljcTabQueue">📌 Pendientes (<span id="ljcQueueBadge">0</span>)</button>
+      <button type="button" class="ljc-tab" id="ljcTabLog">📋 Memoria &amp; Logs (<span id="ljcLogBadge">0</span>)</button>
     </div>
 
     <div class="ljc-due-banner" id="ljcDueBanner"></div>
@@ -443,16 +449,14 @@
     <div class="ljc-body" id="ljcLogBody" style="display:none"></div>
 
     <div class="ljc-chips" id="ljcQuickChips">
-      <button type="button" class="ljc-chip" data-send="Organiza mi día con bloques libres">⚡ Timeblock</button>
-      <button type="button" class="ljc-chip" data-send="Prepárame para la próxima reunión">📋 Prep Reunión</button>
+      <button type="button" class="ljc-chip" data-send="Tráeme todas mis tareas, citas, recordatorios y pendientes">📌 Todo Pendiente</button>
+      <button type="button" class="ljc-chip" data-prefill="Llama a ">📞 Llamar</button>
+      <button type="button" class="ljc-chip" data-prefill="Agenda cita mañana a las 10:00 ">📅 Agendar</button>
+      <button type="button" class="ljc-chip" data-prefill="Mueve la cita ">✏️ Mover/Editar</button>
+      <button type="button" class="ljc-chip" data-prefill="Busca en internet ">🌐 Web</button>
+      <button type="button" class="ljc-chip" data-prefill="En mi computadora ">💻 Mi PC</button>
       <button type="button" class="ljc-chip" data-prefill="Recuerda que ">🧠 Memoria</button>
-      <button type="button" class="ljc-chip" data-prefill="Tarea personal: ">🏡 Vida Privada</button>
-      <button type="button" class="ljc-chip" data-send="Resumen de Email Gatekeeper">🛡️ Gatekeeper</button>
-      <button type="button" class="ljc-chip" data-send="¿Qué correos tengo pendientes?">✉️ Correos</button>
-      <button type="button" class="ljc-chip" data-send="¿Qué tengo pendiente hoy?">📌 Pendientes</button>
-      <button type="button" class="ljc-chip" data-prefill="Recuérdame en 30 minutos ">⏰ Recordatorio</button>
-      <button type="button" class="ljc-chip" data-prefill="Quita la tarea ">✕ Quitar</button>
-      <button type="button" class="ljc-chip" data-prefill="Llama a Juan y dile que ">📞 Llamar</button>
+      <button type="button" class="ljc-chip" data-send="Muéstrame los logs y memoria guardada">📋 Logs</button>
     </div>
 
     <div class="ljc-input-bar">
@@ -499,6 +503,12 @@
     if (card.can_snooze && !isDone && !isRemoved) {
       btns += `<button type="button" class="ljc-btn" data-act="snooze" data-kind="${esc(card.kind)}" data-id="${esc(card.id)}">⏰ +1h</button>`;
     }
+    const isEditable = Boolean(card.can_edit || ["event", "calendar", "task", "reminder", "personal_task", "memory", "followup"].includes(card.kind));
+    const cardKey = `${card.kind || ""}:${card.id || ""}`;
+    const isEditingNow = Boolean(card.id && STATE.editingCardKey === cardKey);
+    if (isEditable && card.id && !isDone && !isRemoved) {
+      btns += `<button type="button" class="ljc-btn" data-edit-card="${esc(cardKey)}">✏️ Editar</button>`;
+    }
     if (card.can_remove && !isRemoved) {
       btns += `<button type="button" class="ljc-btn del" data-act="remove" data-kind="${esc(card.kind)}" data-id="${esc(card.id)}" data-title="${esc(card.title || "")}" data-when="${esc(card.when || "")}">✕ Quitar</button>`;
     }
@@ -512,6 +522,16 @@
       btns += `<button type="button" class="ljc-btn" style="background:#fef08a;color:#422006;border-color:#ca8a04;font-weight:800" onclick="window.LJYellowNote && window.LJYellowNote.openForTask('${esc(card.id)}')">📒 Nota Amarilla</button>`;
     }
 
+    const editBoxHtml = isEditingNow ? `
+      <div style="margin-top:6px;padding:8px;border-radius:9px;background:var(--inset);display:flex;flex-direction:column;gap:6px">
+        <input id="ljcEditTitle_${uid}" class="ljc-card-draft" value="${esc(card.title || "")}" placeholder="Nuevo título o contenido…">
+        ${card.kind !== "memory" ? `<input id="ljcEditWhen_${uid}" class="ljc-card-draft" value="${esc(card.when || "")}" placeholder="Fecha / Hora (ej. 2026-12-15 16:00 o mañana 4pm)">` : ""}
+        <div style="display:flex;gap:6px">
+          <button type="button" class="ljc-btn pri" data-save-edit="1" data-kind="${esc(card.kind)}" data-id="${esc(card.id)}" data-uid="${uid}">💾 Guardar</button>
+          <button type="button" class="ljc-btn" data-cancel-edit="1">Cancelar</button>
+        </div>
+      </div>` : "";
+
     return `
       <div class="ljc-card" data-card-id="${esc(card.id || "")}">
         <div class="ljc-card-top">
@@ -521,6 +541,7 @@
         <div class="ljc-card-title" style="${titleStyle}">${esc(card.title || "")}</div>
         ${card.summary ? `<div class="ljc-card-sub">${esc(card.summary)}</div>` : ""}
         ${card.can_send && card.draft_text ? `<input id="${draftId}" class="ljc-card-draft" value="${esc(card.draft_text)}">` : ""}
+        ${editBoxHtml}
         ${btns ? `<div class="ljc-card-btns">${btns}</div>` : ""}
       </div>
     `;
@@ -551,9 +572,10 @@
         (t.role === "user" && t.channel === "voice") ? "🎙️ VOZ · TÚ" :
         (t.role === "user" ? "TÚ" : "✨ CEO COPILOT");
       const cardsHtml = (t.cards || []).map((c) => renderCardHtml(c, `c${idx++}`)).join("");
+      const speakMini = t.role !== "user" ? `<button type="button" class="ljc-icon-btn" style="float:right;padding:2px 6px;font-size:10px" data-speak-text="${esc(t.text || "")}" title="Escuchar esta respuesta">🔊</button>` : "";
       return `
         <div class="ljc-msg ${t.role === "user" ? "user" : "assistant"}">
-          <div class="ljc-meta-tag">${chLbl}${t.time_label ? " · " + esc(t.time_label) : ""}</div>
+          <div class="ljc-meta-tag">${speakMini}${chLbl}${t.time_label ? " · " + esc(t.time_label) : ""}</div>
           <div>${esc(t.text)}</div>
           ${cardsHtml}
         </div>`;
@@ -689,27 +711,42 @@
   function renderCommandLog() {
     const body = document.getElementById("ljcLogBody");
     if (!body) return;
-    const entries = STATE.commandLog || [];
-    if (!entries.length) {
-      body.innerHTML = `<div class="ljc-card-sub">Aún no hay comandos registrados en el historial de Auditoría (mc.db).</div>`;
-      return;
-    }
-    body.innerHTML = `
-      <div class="ljc-sec-hdr"><span>📋 Auditoría de Comandos CEO (${entries.length})</span><span>Sin Adivinar</span></div>
-      ${entries.map((e, i) => `
-        <div class="ljc-card">
-          <div class="ljc-card-top">
-            <span class="ljc-pill ${esc(e.status_cls || "ok")}">${esc(e.status_label || "EJECUTADO")}</span>
-            <span class="ljc-card-sub">${esc(e.channel || "chat")} · ${esc(e.time_label || "")}</span>
-          </div>
-          <div class="ljc-card-title">${esc(e.command || "")}</div>
-          ${e.outcome ? `<div class="ljc-card-sub">${esc(e.outcome)}</div>` : ""}
-          <div class="ljc-card-btns">
-            <button type="button" class="ljc-btn" data-log-repeat="${i}">↻ Seguir / Repetir</button>
-          </div>
-        </div>
-      `).join("")}
+    const entries = STATE.auditLog && STATE.auditLog.length ? STATE.auditLog : (STATE.commandLog || []);
+    const mems = STATE.memories || (STATE.queue && STATE.queue.memories) || [];
+    let memUid = 0;
+
+    const memSection = `
+      <div class="ljc-sec-hdr"><span>🧠 Memoria Guardada (${mems.length})</span><span>Editable 1-Clic</span></div>
+      ${mems.length ? mems.map((m) => renderCardHtml({
+        kind: "memory",
+        id: m.id,
+        title: m.content,
+        when: `${String(m.space || "business").toUpperCase()} · ${m.valid_from || ""}`,
+        can_edit: true,
+        can_remove: true,
+      }, `m${memUid++}`)).join("") : `<div class="ljc-card-sub">Sin recuerdos aún. Di «Recuerda que…» en voz o chat.</div>`}
     `;
+
+    const logSection = !entries.length
+      ? `<div class="ljc-card-sub">Aún no hay comandos registrados en el historial de Auditoría (mc.db).</div>`
+      : `
+        <div class="ljc-sec-hdr" style="margin-top:8px"><span>📋 Auditoría Unificada CEO (${entries.length})</span><span>Voz · Chat · PC · Chase</span></div>
+        ${entries.map((e, i) => `
+          <div class="ljc-card">
+            <div class="ljc-card-top">
+              <span class="ljc-pill ${esc(e.status_cls || "ok")}">${esc(e.status_label || "EJECUTADO")}</span>
+              <span class="ljc-card-sub">${esc(e.channel || "chat")} · ${esc(e.time_label || "")}</span>
+            </div>
+            <div class="ljc-card-title">${esc(e.command || "")}</div>
+            ${e.outcome ? `<div class="ljc-card-sub">${esc(e.outcome)}</div>` : ""}
+            <div class="ljc-card-btns">
+              <button type="button" class="ljc-btn" data-log-repeat="${i}">↻ Seguir / Repetir</button>
+            </div>
+          </div>
+        `).join("")}
+      `;
+
+    body.innerHTML = memSection + logSection;
     body.querySelectorAll("[data-log-repeat]").forEach((btn) => {
       btn.onclick = () => {
         const entry = entries[Number(btn.dataset.logRepeat)];
@@ -756,7 +793,12 @@
     }
   }
 
-  function refreshAllViews() {
+  function refreshAllViews(res) {
+    try {
+      if (window.LJWorkspace && typeof window.LJWorkspace.syncFromAssistant === "function") {
+        window.LJWorkspace.syncFromAssistant(res);
+      }
+    } catch (_) {}
     try { if (window.LJCal && typeof window.LJCal.load === "function") window.LJCal.load(); } catch (_) {}
     try { if (typeof window.loadKnowledgeVault === "function") window.loadKnowledgeVault(false); } catch (_) {}
     try { if (typeof window.loadCeoUnifiedComms === "function") window.loadCeoUnifiedComms(); } catch (_) {}
@@ -844,6 +886,8 @@
         STATE.queue = data;
         mergeTurnsWithServer(data.recent_turns || []);
         STATE.commandLog = data.command_log || [];
+        STATE.auditLog = data.audit_log || data.command_log || [];
+        STATE.memories = data.memories || [];
         updateCounts(data.counts);
         renderDueBanner(data.due_reminders);
         renderChat();
@@ -884,6 +928,59 @@
   }
 
   function handleCardButtonClick(ev) {
+    const speakBtn = ev.target.closest("button[data-speak-text]");
+    if (speakBtn) {
+      if (window.LJ && typeof window.LJ.speak === "function") {
+        window.LJ.speak(speakBtn.dataset.speakText || "", false, getLang());
+      }
+      return;
+    }
+    const editToggle = ev.target.closest("button[data-edit-card]");
+    if (editToggle) {
+      const k = editToggle.dataset.editCard || "";
+      STATE.editingCardKey = (STATE.editingCardKey === k) ? "" : k;
+      renderChat();
+      renderQueue();
+      renderCommandLog();
+      return;
+    }
+    if (ev.target.closest("button[data-cancel-edit]")) {
+      STATE.editingCardKey = "";
+      renderChat();
+      renderQueue();
+      renderCommandLog();
+      return;
+    }
+    const saveBtn = ev.target.closest("button[data-save-edit]");
+    if (saveBtn) {
+      const uid = saveBtn.dataset.uid || "";
+      const tIn = document.getElementById(`ljcEditTitle_${uid}`);
+      const wIn = document.getElementById(`ljcEditWhen_${uid}`);
+      const payload = {
+        action: "update",
+        kind: saveBtn.dataset.kind || "",
+        id: saveBtn.dataset.id || "",
+        title: tIn ? tIn.value.trim() : "",
+        when: wIn ? wIn.value.trim() : "",
+      };
+      saveBtn.disabled = true;
+      fetch("/api/assistant/item_action", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      })
+        .then((r) => r.json())
+        .then((res) => {
+          STATE.editingCardKey = "";
+          if (typeof window.showToast === "function") {
+            window.showToast(res && res.ok ? "✅ Cambios guardados en vivo" : "⚠️ No se pudo actualizar");
+          }
+          refreshAllViews({ ui: { refresh_workspace: true } });
+          syncFromServer();
+        })
+        .catch(() => { saveBtn.disabled = false; });
+      return;
+    }
     const btn = ev.target.closest("button[data-act]");
     if (!btn) return;
     const action = btn.dataset.act;
@@ -1004,7 +1101,11 @@
           if (res.ui && window.LJYellowNote && typeof window.LJYellowNote.applyUiHints === "function") {
             try { window.LJYellowNote.applyUiHints(res.ui); } catch (_) {}
           }
-          refreshAllViews();
+          if (res.ui && res.ui.open_copilot_tab && ["chat", "queue", "log"].includes(res.ui.open_copilot_tab)) {
+            STATE.tab = res.ui.open_copilot_tab;
+            syncTabUI();
+          }
+          refreshAllViews(res);
           syncFromServer();
           if ((speakAfter || STATE.voiceReply) && res.reply && window.LJ && typeof window.LJ.speak === "function") {
             window.LJ.speak(res.reply, false, getLang());
@@ -1273,9 +1374,15 @@
     document.getElementById("ljcSweepBtn").onclick = triggerManualSweep;
     document.getElementById("ljcVoiceToggle").onclick = (ev) => {
       STATE.voiceReply = !STATE.voiceReply;
-      ev.currentTarget.textContent = STATE.voiceReply ? "🔊" : "🔇";
+      try { localStorage.setItem("ljCopilotVoiceReply", STATE.voiceReply ? "1" : "0"); } catch (_) {}
+      ev.currentTarget.textContent = STATE.voiceReply ? "🔊 Voz" : "🔇 Voz";
       ev.currentTarget.classList.toggle("on", STATE.voiceReply);
+      if (!STATE.voiceReply && window.LJ && typeof window.LJ.stopAudio === "function") {
+        window.LJ.stopAudio();
+      }
     };
+    const stopBtn = document.getElementById("ljcStopSpeakBtn");
+    if (stopBtn) stopBtn.onclick = () => { if (window.LJ && typeof window.LJ.stopAudio === "function") window.LJ.stopAudio(); };
     document.getElementById("ljcTabChat").onclick = () => { STATE.tab = "chat"; syncTabUI(); };
     document.getElementById("ljcTabQueue").onclick = () => { STATE.tab = "queue"; syncTabUI(); syncFromServer(); };
     document.getElementById("ljcTabLog").onclick = () => { STATE.tab = "log"; syncTabUI(); syncFromServer(); };

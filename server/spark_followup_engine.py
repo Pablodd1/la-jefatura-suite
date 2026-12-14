@@ -391,6 +391,81 @@ def list_command_log(limit: int = 30) -> list:
     return entries[:limit]
 
 
+def build_unified_audit_log(limit: int = 40) -> list[dict]:
+    """Unified chronological audit ledger across chat/voice turns, memory saves, PC commands, and auto-chases."""
+    out: list[dict] = []
+    for e in (list_command_log(limit=max(15, limit)) or []):
+        item = dict(e)
+        item.setdefault("source", "copilot")
+        out.append(item)
+
+    c = _con()
+    try:
+        m_rows = c.execute(
+            "SELECT id, space, content, created_at FROM executive_memory WHERE status='active' ORDER BY created_at DESC LIMIT 12"
+        ).fetchall()
+        for r in m_rows:
+            ts = float(r["created_at"] or 0)
+            out.append({
+                "id": r["id"],
+                "source": "memory",
+                "channel": f"memoria:{r['space']}",
+                "command": f"🧠 Memoria ({str(r['space'] or 'business').upper()}): {r['content']}",
+                "outcome": "Guardado en memoria persistente",
+                "status_label": "MEMORIA",
+                "status_cls": "acc",
+                "ts": ts,
+                "time_label": time.strftime("%m-%d %H:%M", time.localtime(ts)) if ts else "",
+            })
+    except Exception:
+        pass
+
+    try:
+        pc_rows = c.execute(
+            "SELECT cmd_id, title, status, output_text, requested_via, updated_at FROM machine_commands WHERE status!='cancelled' ORDER BY updated_at DESC LIMIT 10"
+        ).fetchall()
+        for r in pc_rows:
+            ts = float(r["updated_at"] or 0)
+            st = str(r["status"] or "queued").upper()
+            out.append({
+                "id": r["cmd_id"],
+                "source": "computer",
+                "channel": f"pc:{r['requested_via'] or 'chat'}",
+                "command": f"💻 {r['title']}",
+                "outcome": str(r["output_text"] or st)[:180],
+                "status_label": f"PC · {st}",
+                "status_cls": "ok" if st == "COMPLETED" else ("crit" if st in ("FAILED", "PENDING_APPROVAL") else "warn"),
+                "ts": ts,
+                "time_label": time.strftime("%m-%d %H:%M", time.localtime(ts)) if ts else "",
+            })
+    except Exception:
+        pass
+
+    try:
+        ac_rows = c.execute(
+            "SELECT followup_id, stage, last_channel, notes, last_chased_at FROM auto_chase_log ORDER BY last_chased_at DESC LIMIT 10"
+        ).fetchall()
+        for r in ac_rows:
+            ts = float(r["last_chased_at"] or 0)
+            out.append({
+                "id": r["followup_id"],
+                "source": "auto_chase",
+                "channel": f"auto-chase:{r['last_channel']}",
+                "command": f"⚡ Auto-Chase Etapa #{r['stage']} ({r['followup_id']})",
+                "outcome": str(r["notes"] or ""),
+                "status_label": f"CHASE #{r['stage']}",
+                "status_cls": "warn" if int(r["stage"] or 1) >= 3 else "ok",
+                "ts": ts,
+                "time_label": time.strftime("%m-%d %H:%M", time.localtime(ts)) if ts else "",
+            })
+    except Exception:
+        pass
+    c.close()
+
+    out.sort(key=lambda x: float(x.get("ts") or 0), reverse=True)
+    return out[:limit]
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # 60-Second Autonomous "Spark / Dot" Background Sweeper
 # ─────────────────────────────────────────────────────────────────────────────
@@ -833,7 +908,7 @@ def get_active_queue(include_turns: bool = True) -> dict:
     ]
     followups = [
         dict(r) for r in c.execute(
-            "SELECT * FROM followups WHERE status='pending' ORDER BY created_at DESC LIMIT 30"
+            "SELECT * FROM followups WHERE status IN ('pending', 'open') ORDER BY created_at DESC LIMIT 30"
         ).fetchall()
     ]
     sparks = [
@@ -850,17 +925,75 @@ def get_active_queue(include_turns: bool = True) -> dict:
         if tt and len(tt) >= 10 and tt <= now_hm:
             due_reminders.append(rem)
 
-    cmd_log = list_command_log(30) if include_turns else []
+    yellow_items = []
+    try:
+        import yellow_note_checklist
+        yn_all = yellow_note_checklist.list_all_yellow_notes(db_path=_db_path()) or {}
+        for bundle in (yn_all.get("tasks_with_notes") or []):
+            t_title = ((bundle.get("task") or {}).get("title") or "Nota Amarilla").strip()
+            for it in (bundle.get("items") or []):
+                if not it.get("checked"):
+                    yellow_items.append({**it, "task_title": t_title})
+    except Exception:
+        pass
+
+    personal_tasks = []
+    memories = []
+    try:
+        import unified_life_os
+        ps = unified_life_os.get_personal_space(db_path=_db_path()) or {}
+        personal_tasks = [pt for pt in (ps.get("tasks") or []) if pt.get("status") != "completed"]
+        memories = unified_life_os.recall(space="all", limit=25, db_path=_db_path()) or []
+    except Exception:
+        pass
+
+    pending_calls = 0
+    try:
+        import voice_calls_engine
+        vc_info = voice_calls_engine.list_voice_calls(company="all") or {}
+        pending_calls = int(vc_info.get("pending_decisions") or 0)
+    except Exception:
+        pass
+
+    pending_vip_emails = []
+    try:
+        import comms_brain
+        inb = comms_brain.list_inbox_with_drafts(include_noise=False) or {}
+        pending_vip_emails = [
+            it for it in (inb.get("items") or [])
+            if ((it.get("draft") or {}).get("status") or "").upper() != "SENT"
+        ][:8]
+    except Exception:
+        pass
+
+    computer_commands = []
+    computer_pending_cnt = 0
+    try:
+        import computer_control_bridge
+        cov = computer_control_bridge.get_overview(limit_commands=10, include_screenshots=False, db_path=_db_path()) or {}
+        computer_commands = cov.get("commands") or []
+        computer_pending_cnt = int((cov.get("counts") or {}).get("pending_approval") or 0) + int((cov.get("counts") or {}).get("queued_or_running") or 0)
+    except Exception:
+        pass
+
+    audit_entries = build_unified_audit_log(limit=40)
+    cmd_log = [e for e in audit_entries if e.get("source") == "copilot"][:30] if include_turns else []
     counts = {
         "calendar": len(events),
         "tasks": len(tasks),
+        "yellow_note_items": len(yellow_items),
+        "personal_tasks": len(personal_tasks),
+        "memories": len(memories),
         "reminders": len(reminders),
         "followups": len(followups),
         "emails": len(emails),
+        "pending_vip_emails": len(pending_vip_emails),
+        "pending_calls": pending_calls,
+        "computer_pending": computer_pending_cnt,
         "sparks": len(sparks),
         "due_reminders": len(due_reminders),
-        "command_log_count": len(cmd_log) if include_turns else len(list_command_log(30)),
-        "total_actionable": len(tasks) + len(reminders) + len(followups) + len(sparks),
+        "command_log_count": len(audit_entries),
+        "total_actionable": len(tasks) + len(reminders) + len(followups) + len(sparks) + len(yellow_items) + len(personal_tasks),
     }
 
     res = {
@@ -868,16 +1001,22 @@ def get_active_queue(include_turns: bool = True) -> dict:
         "generated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         "counts": counts,
         "calendar": events[-15:],
-        "tasks": tasks[:20],
+        "tasks": tasks[:25],
+        "yellow_note_items": yellow_items[:20],
+        "personal_tasks": personal_tasks[:15],
+        "memories": memories[:25],
         "reminders": reminders[:20],
         "followups": followups[:20],
         "emails": emails[:10],
+        "pending_vip_emails": pending_vip_emails[:6],
+        "computer_commands": computer_commands[:8],
         "sparks": sparks[:15],
         "due_reminders": due_reminders[:10],
+        "audit_log": audit_entries,
     }
     if include_turns:
         res["recent_turns"] = list_recent_turns(25)
-        res["command_log"] = cmd_log
+        res["command_log"] = audit_entries[:30]
     return res
 
 
@@ -1194,6 +1333,62 @@ def handle_item_action(body: dict) -> dict:
         _mark_turn_cards(item_id, "completed", undoable=False)
         return {"ok": True, "action": "completed", "kind": kind, "id": item_id}
 
+    if action in ("update", "edit", "reschedule"):
+        new_title = str(body.get("title") or body.get("content") or "").strip()
+        new_when = str(body.get("when") or body.get("date") or "").strip()
+        new_date, new_time = ("", "")
+        if new_when:
+            if re.fullmatch(r"\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}", new_when):
+                new_date, new_time = new_when.split()[:2]
+            elif re.fullmatch(r"\d{4}-\d{2}-\d{2}", new_when):
+                new_date = new_when
+            else:
+                new_date, new_time = _parse_date_time(new_when, default_minutes_ahead=60)
+
+        if kind in ("calendar", "event"):
+            upd = knowledge_store.update_event(
+                item_id,
+                title=new_title or None,
+                date=new_date or None,
+                time=new_time or None,
+            )
+            return {"ok": bool(upd.get("ok")), "action": "updated", "kind": "event", "id": item_id, "title": new_title, "when": new_when}
+        if kind == "task":
+            upd = knowledge_store.update_task(item_id, title=new_title or None, due=new_date or None)
+            return {"ok": bool(upd.get("ok")), "action": "updated", "kind": "task", "id": item_id, "title": new_title, "when": new_date}
+        if kind == "personal_task":
+            import unified_life_os
+            upd = unified_life_os.update_personal_task(int(item_id or 0), title=new_title or None, due_date=new_date or None)
+            return {"ok": bool(upd.get("ok")), "action": "updated", "kind": "personal_task", "id": item_id, "title": upd.get("title"), "when": upd.get("due_date")}
+        if kind == "memory":
+            import unified_life_os
+            upd = unified_life_os.update_memory(item_id, content=new_title or None)
+            return {"ok": bool(upd.get("ok")), "action": "updated", "kind": "memory", "id": item_id, "title": upd.get("content")}
+        c = _con()
+        changed = 0
+        if kind == "reminder":
+            sets, vals = [], []
+            if new_title:
+                sets.append("title=?"); vals.append(new_title[:220])
+            if new_date:
+                trig = f"{new_date} {new_time}".strip() if new_time else new_when
+                sets.append("trigger_time=?"); vals.append(trig)
+            if sets:
+                vals.append(item_id)
+                changed = c.execute(f"UPDATE reminders SET {', '.join(sets)} WHERE id=?", vals).rowcount
+        elif kind == "followup":
+            sets, vals = [], []
+            if new_title:
+                sets.append("what=?"); vals.append(new_title[:220])
+            if new_when:
+                sets.append("deadline=?"); vals.append(new_when[:32])
+            if sets:
+                vals.append(item_id)
+                changed = c.execute(f"UPDATE followups SET {', '.join(sets)} WHERE id=?", vals).rowcount
+        c.commit()
+        c.close()
+        return {"ok": changed > 0, "action": "updated", "kind": kind, "id": item_id, "title": new_title, "when": new_when}
+
     if action == "snooze":
         mins = int(body.get("minutes") or 60)
         new_dt = (datetime.now() + timedelta(minutes=mins)).strftime("%Y-%m-%d %H:%M")
@@ -1363,6 +1558,116 @@ def _fuzzy_remove_or_complete(cmd: str, is_complete: bool = False, lang: str = "
     return {"ok": True, "matched": True, "reply": reply, "cards": [card]}
 
 
+def _fuzzy_update_item(cmd: str, lang: str = "es") -> dict:
+    """Match an existing event/task/reminder/memory by name and update it in place without creating duplicates."""
+    low = _norm(cmd)
+    want_event = bool(re.search(r"\b(cita|reunion|evento|calendario|agenda|meeting|event|calendar|appointment)\b", low))
+    want_rem = bool(re.search(r"\b(recordatorio|alarma|aviso|reminder|alarm)\b", low))
+    want_task = bool(re.search(r"\b(tarea|task|pendiente|to.?do)\b", low))
+    want_mem = bool(re.search(r"\b(memoria|recuerdo|memory)\b", low))
+
+    q = get_active_queue(include_turns=False)
+    pool = []
+    if want_event or not (want_rem or want_task or want_mem):
+        for ev in q.get("calendar") or []:
+            pool.append(("event", ev.get("id"), ev.get("title", ""), f"{ev.get('date','')} {ev.get('time','')}".strip()))
+    if want_rem or not (want_event or want_task or want_mem):
+        for r in q.get("reminders") or []:
+            pool.append(("reminder", r.get("id"), r.get("title", ""), r.get("trigger_time", "")))
+    if want_task or not (want_event or want_rem or want_mem):
+        for t in q.get("tasks") or []:
+            pool.append(("task", t.get("id"), t.get("title", ""), t.get("due", "")))
+        for pt in q.get("personal_tasks") or []:
+            pool.append(("personal_task", pt.get("id"), pt.get("title", ""), pt.get("due_date", "")))
+    if want_mem or not (want_event or want_rem or want_task):
+        for m in q.get("memories") or []:
+            pool.append(("memory", m.get("id"), m.get("content", ""), m.get("space", "business")))
+
+    if not pool:
+        msg = "No encontré ningún elemento activo para actualizar." if lang == "es" else "No active items found to update."
+        return {"ok": True, "matched": False, "reply": msg, "cards": [], "ui": {"refresh_workspace": True}}
+
+    stop = {
+        "mueve", "mover", "reprograma", "reprogramar", "cambia", "cambiar", "actualiza", "actualizar",
+        "edita", "editar", "pospon", "posponer", "reschedule", "move", "change", "update", "edit",
+        "la", "el", "los", "las", "de", "del", "al", "a", "para", "por", "mi", "my", "the", "to",
+        "cita", "reunion", "evento", "calendario", "meeting", "appointment", "event", "tarea", "task",
+        "recordatorio", "reminder", "memoria", "memory", "hora", "fecha", "time", "date", "manana", "tomorrow", "hoy", "today",
+    }
+    tokens = [tok for tok in re.findall(r"[a-z0-9]+", low) if len(tok) >= 2 and tok not in stop and not tok.isdigit()]
+
+    chosen = None
+    best_score = -1.0
+    for item in reversed(pool):
+        kind, iid, raw_title, old_when = item
+        if iid and str(iid).lower() in low:
+            chosen = item
+            best_score = 999.0
+            break
+        hay = _norm(f"{raw_title} {old_when}")
+        hits = sum(1 for tok in tokens if tok in hay)
+        sc = hits * 2.0 + (hits / max(1, len(raw_title.split())))
+        if hits > 0 and sc > best_score:
+            best_score = sc
+            chosen = item
+
+    if best_score <= 0 and len(pool) > 0:
+        chosen = pool[-1] if chosen is None else chosen
+    if not chosen or (best_score <= 0 and len(tokens) > 0 and len(pool) > 1):
+        cards = [
+            {"kind": it[0], "id": it[1], "title": it[2], "when": it[3], "status": "candidate", "can_edit": True, "can_remove": True}
+            for it in pool[:4]
+        ]
+        msg = (
+            "Dime cuál de estos quieres modificar, o pulsa ✏️ Editar en la tarjeta:"
+            if lang == "es"
+            else "Tap ✏️ Edit on the item you want to update:"
+        )
+        return {"ok": True, "matched": False, "reply": msg, "cards": cards, "ui": {"refresh_workspace": True}}
+
+    kind, iid, old_title, old_when = chosen
+    new_d, new_t = _parse_date_time(cmd, default_minutes_ahead=60)
+    has_time_hint = bool(re.search(r"(\d{1,2}(?::\d{2})?\s*(?:am|pm)?|\bmanana\b|\btomorrow\b|\bpasado\b|\bhoy\b|\btoday\b|20\d{2}-\d{2}-\d{2})", low))
+    new_when = (f"{new_d} {new_t}" if kind in ("event", "reminder") else new_d) if has_time_hint else ""
+
+    m_ren = re.search(r"(?:por|nuevo(?:\s+t[ií]tulo)?|rename(?:\s+to)?|to:)\s*[«\"']?([^»\"'\n]{3,120})[»\"']?$", cmd, re.I)
+    new_title = m_ren.group(1).strip() if m_ren else ""
+    if kind == "memory" and not new_title:
+        m_mem = re.search(r"(?:memoria|recuerdo|memory)[^:]*[:\-]\s*(.+)$", cmd, re.I)
+        if m_mem:
+            new_title = m_mem.group(1).strip()
+
+    if not new_when and not new_title:
+        return {
+            "ok": True,
+            "matched": True,
+            "reply": (
+                f"Encontré «{old_title}» ({old_when}). Usa el botón ✏️ Editar abajo o dime a qué fecha/hora quieres moverlo."
+                if lang == "es"
+                else f"Found '{old_title}' ({old_when}). Tap ✏️ Edit below or tell me the new date/time."
+            ),
+            "cards": [{"kind": kind, "id": iid, "title": old_title, "when": old_when, "can_edit": True, "can_remove": True}],
+            "ui": {"refresh_workspace": True},
+        }
+
+    handle_item_action({"action": "update", "kind": kind, "id": iid, "title": new_title, "when": new_when})
+    final_title = new_title or old_title
+    final_when = new_when or old_when
+    reply = (
+        f"✏️ Actualizado ({kind}): «{final_title}» → {final_when}."
+        if lang == "es"
+        else f"✏️ Updated ({kind}): '{final_title}' → {final_when}."
+    )
+    target_view = "co:personal" if kind in ("memory", "personal_task") else "tab:tasks_cal"
+    return {
+        "ok": True,
+        "matched": True,
+        "reply": reply,
+        "cards": [{"kind": kind, "id": iid, "title": final_title, "when": final_when, "status": "updated", "can_edit": True, "can_remove": True}],
+        "ui": {"refresh_workspace": True, "refresh_calendar": True, "open_workspace_view": target_view},
+    }
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Auto-Fill Calendar from Open Tasks & Follow-Ups
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1426,6 +1731,47 @@ def _autofill_calendar(lang: str = "es") -> dict:
 # ─────────────────────────────────────────────────────────────────────────────
 # Unified Live Turn Router (Splash 3D Voice + Interactive Chat Workspace)
 # ─────────────────────────────────────────────────────────────────────────────
+def _build_all_pending_roll_up(lang: str = "es") -> tuple[str, list[dict], dict]:
+    """Assemble ALL pending items across Calendar, Tasks, Yellow Note, Reminders, Follow-ups, Personal, Emails, Calls & PC."""
+    q = get_active_queue(include_turns=False)
+    cnt = q.get("counts") or {}
+    cards: list[dict] = []
+
+    for r in (q.get("reminders") or [])[:4]:
+        cards.append({"kind": "reminder", "id": r.get("id"), "title": r.get("title"), "when": r.get("trigger_time"), "status": "active", "can_snooze": True, "can_complete": True, "can_edit": True, "can_remove": True})
+    for ev in (q.get("calendar") or [])[-4:]:
+        cards.append({"kind": "event", "id": ev.get("id"), "title": ev.get("title"), "when": f"{ev.get('date','')} {ev.get('time','')}".strip(), "status": "scheduled", "can_edit": True, "can_remove": True})
+    for yn in (q.get("yellow_note_items") or [])[:4]:
+        cards.append({"kind": "yellow_note", "id": yn.get("item_id"), "title": f"📒 {yn.get('text')}", "summary": f"{yn.get('tag_label_es') or ''} · {yn.get('task_title') or ''}", "when": "Nota Amarilla"})
+    for t in (q.get("tasks") or [])[:4]:
+        cards.append({"kind": "task", "id": t.get("id"), "title": t.get("title"), "when": t.get("due") or "Hoy", "status": "pending", "can_complete": True, "can_edit": True, "can_remove": True})
+    for pt in (q.get("personal_tasks") or [])[:3]:
+        cards.append({"kind": "personal_task", "id": pt.get("id"), "title": f"🏡 {pt.get('title')}", "when": pt.get("due_date") or "Vida Privada", "status": "pending", "can_complete": True, "can_edit": True, "can_remove": True})
+    for f in (q.get("followups") or [])[:3]:
+        cards.append({"kind": "followup", "id": f.get("id"), "title": f"{f.get('who','')}: {f.get('what','')}", "when": f.get("deadline") or "", "status": f.get("status") or "open", "can_complete": True, "can_edit": True, "can_remove": True})
+    for pc in (q.get("computer_commands") or [])[:2]:
+        if pc.get("status") in ("pending_approval", "queued"):
+            cards.append({"kind": "computer_command", "id": pc.get("cmd_id"), "title": pc.get("title"), "when": pc.get("status"), "status": pc.get("status"), "can_complete": pc.get("status") == "pending_approval", "can_remove": True})
+
+    if lang == "en":
+        reply = (
+            f"📌 Full Pending Summary: {cnt.get('tasks', 0)} tasks, {cnt.get('yellow_note_items', 0)} Yellow Note items, "
+            f"{cnt.get('calendar', 0)} appointments, {cnt.get('reminders', 0)} reminders, "
+            f"{cnt.get('followups', 0)} follow-ups, {cnt.get('personal_tasks', 0)} personal tasks, "
+            f"{cnt.get('pending_vip_emails', 0)} VIP emails, {cnt.get('pending_calls', 0)} pending calls, "
+            f"and {cnt.get('computer_pending', 0)} PC actions. Edit, complete, or remove any item right here:"
+        )
+    else:
+        reply = (
+            f"📌 Resumen Total Pendiente: {cnt.get('tasks', 0)} tareas, {cnt.get('yellow_note_items', 0)} puntos en Nota Amarilla, "
+            f"{cnt.get('calendar', 0)} citas en calendario, {cnt.get('reminders', 0)} recordatorios, "
+            f"{cnt.get('followups', 0)} seguimientos, {cnt.get('personal_tasks', 0)} personales, "
+            f"{cnt.get('pending_vip_emails', 0)} correos VIP, {cnt.get('pending_calls', 0)} llamadas por decidir "
+            f"y {cnt.get('computer_pending', 0)} órdenes PC. Puedes editar, completar o quitar cualquiera aquí:"
+        )
+    return reply, cards, {"refresh_workspace": True, "refresh_calendar": True}
+
+
 def handle_live_turn(command: str, channel: str = "chat", lang: str = "es", samples_dir: str = "") -> dict:
     import ceo_action_brain
     import knowledge_store
@@ -1441,7 +1787,7 @@ def handle_live_turn(command: str, channel: str = "chat", lang: str = "es", samp
     reply = ""
     cards: list[dict] = []
     action = "live_turn"
-    ui_hints: dict = {"refresh_calendar": True, "refresh_memory": True, "refresh_queue": True}
+    ui_hints: dict = {"refresh_calendar": True, "refresh_memory": True, "refresh_queue": True, "refresh_workspace": True}
     dev_esc_or_none = None
 
     # 0a. Fast El Jefesito UI/system control commands (theme, lang, close day, print, name)
@@ -1520,6 +1866,83 @@ def handle_live_turn(command: str, channel: str = "chat", lang: str = "es", samp
             "dev_escalation": None,
         }
 
+    # 0b-1. Deterministic Review Logs / Audit Trail ("show me the logs", "muéstrame los logs y memoria")
+    if re.search(r"\b(muestrame|revisa|ver|ensename|traeme|show|review|open|check)\b.*\b(logs?|auditoria|audit|historial|registro)\b|\b(que\s+hiciste\s+hoy|what\s+did\s+you\s+do|activity\s+log)\b", low):
+        import unified_life_os
+        audit = build_unified_audit_log(limit=25)
+        mems = unified_life_os.recall(space="all", limit=15)
+        cards = [
+            {"kind": "memory", "id": m["id"], "title": m["content"], "when": f"Memoria · {m['space'].upper()}", "can_edit": True, "can_remove": True}
+            for m in mems[:3]
+        ] + [
+            {"kind": "spark", "id": a.get("id"), "title": a.get("command", "")[:95], "summary": a.get("outcome", "")[:140], "when": f"{a.get('status_label','')} · {a.get('time_label','')}"}
+            for a in audit[:4]
+        ]
+        reply = (
+            f"📋 Auditoría Lista: {len(audit)} eventos en registro y {len(mems)} recuerdos en memoria. Abrí la pestaña «📋 Registro» para ver y editar todo:"
+            if lang == "es"
+            else f"📋 Audit Ledger Ready: {len(audit)} logged actions and {len(mems)} saved memories. Opened the '📋 Log' tab for you:"
+        )
+        ui_hints["open_copilot_tab"] = "log"
+        turn = record_turn(channel, "assistant", reply, cards=cards, lang=lang)
+        queue_counts = get_active_queue(include_turns=False)["counts"]
+        return {"ok": True, "action": "review_logs", "reply": reply, "cards": cards, "audit_log": audit, "memories": mems, "turn": turn, "ui": ui_hints, "counts": queue_counts, "grounded": True, "channel": channel, "dev_escalation": None}
+
+    # 0b-2. Deterministic All-Pending Roll-up ("bring all tasks, appointments, reminders, pending")
+    if (
+        re.search(r"\b(traeme|muestrame|dame|cuales\s+son|bring|show|list|get|what\s+are)\b", low)
+        and re.search(r"\b(pendientes?|tareas?|citas?|recordatorios?|appointments?|reminders?|pending|everything|todo)\b", low)
+        and not re.search(r"\b(agrega|crea|anade|pon|agenda|nueva|add|create|schedule|set|llama|call|envia|send|quita|borra|elimina|mueve|reprograma)\b", low)
+    ):
+        reply, cards, extra_ui = _build_all_pending_roll_up(lang=lang)
+        ui_hints.update(extra_ui)
+        turn = record_turn(channel, "assistant", reply, cards=cards, lang=lang)
+        queue_counts = get_active_queue(include_turns=False)["counts"]
+        return {"ok": True, "action": "list_queue", "reply": reply, "cards": cards, "turn": turn, "ui": ui_hints, "counts": queue_counts, "grounded": True, "channel": channel, "dev_escalation": None}
+
+    # 0b-3. Deterministic In-Place Reschedule / Edit ("move meeting to 4pm", "reprograma la cita", "edita la memoria")
+    if re.search(r"\b(reprograma(?:r)?|mueve|mover|cambia(?:r)?\s+(?:la\s+)?(?:hora|fecha|cita|reunion|tarea|recordatorio)|pospon(?:er)?|actualiza(?:r)?\s+(?:la\s+|el\s+)?(?:cita|reunion|tarea|recordatorio|memoria|recuerdo)|reschedule|move\s+(?:the\s+|my\s+)?(?:meeting|appointment|event|task|reminder)|update\s+(?:the\s+|my\s+)?(?:meeting|appointment|task|reminder|memory))\b", low):
+        u_res = _fuzzy_update_item(cmd, lang=lang)
+        reply = u_res["reply"]
+        cards = u_res.get("cards") or []
+        if u_res.get("ui"):
+            ui_hints.update(u_res["ui"])
+        turn = record_turn(channel, "assistant", reply, cards=cards, lang=lang)
+        queue_counts = get_active_queue(include_turns=False)["counts"]
+        return {"ok": True, "action": "update_item", "matched": u_res.get("matched", False), "reply": reply, "cards": cards, "turn": turn, "ui": ui_hints, "counts": queue_counts, "grounded": True, "channel": channel, "dev_escalation": None}
+
+    # 0b-4. Deterministic Web Search Guard ("check online", "busca en google/internet")
+    if re.search(r"\b(check\s+online|search\s+(?:google|online|the\s+web)|look\s+up\s+online|busca(?:r)?\s+en\s+(?:google|internet|la\s+web|linea)|investiga(?:r)?\s+(?:online|en\s+internet)|chequea\s+online|googlea)\b", low):
+        import web_research_skill
+        w_res = web_research_skill.research_and_answer(query=cmd, lang=lang, db_path=_db_path())
+        reply = w_res.get("answer") or ""
+        cards = [
+            {"kind": "web_source", "id": w_res.get("research_id"), "title": f"🌐 {src.get('title') or src.get('url')}", "summary": (src.get("snippet") or "")[:160], "url": src.get("url"), "when": "Fuente Web en Vivo"}
+            for src in (w_res.get("sources") or [])[:4]
+        ]
+        turn = record_turn(channel, "assistant", reply, cards=cards, lang=lang)
+        queue_counts = get_active_queue(include_turns=False)["counts"]
+        return {"ok": True, "action": "web_research", "reply": reply, "cards": cards, "turn": turn, "ui": ui_hints, "counts": queue_counts, "grounded": True, "channel": channel, "dev_escalation": None}
+
+    # 0b-5. Deterministic Explicit Memory Save Prefix ("recuerda que...", "remember that...")
+    if re.match(r"^(?:por\s+favor\s+|please\s+)?(?:recuerda\s+que|guarda(?:r)?\s+en\s+(?:tu\s+|la\s+)?memoria(?:\s+que)?|memoriza(?:\s+que)?|remember\s+that|save\s+to\s+memory[:\s]+)\b", low):
+        clauses_check = ceo_action_brain.split_compound_commands(cmd)
+        if len(clauses_check) <= 1:
+            import unified_life_os
+            content_clean = re.sub(
+                r"^(?:por\s+favor\s+|please\s+)?(?:recuerda\s+que|guarda(?:r)?\s+en\s+(?:tu\s+|la\s+)?memoria(?:\s+que)?|memoriza(?:\s+que)?|remember\s+that|save\s+to\s+memory)[:\-\s]*",
+                "",
+                cmd,
+                flags=re.I,
+            ).strip() or cmd
+            sp_mem = "personal" if any(k in low for k in ("personal", "familia", "doctor", "cafe", "gym", "casa", "esposa", "hijo", "wife", "mom", "birthday", "cumpleanos")) else "business"
+            m = unified_life_os.remember(content_clean, space=sp_mem, category="preference", provenance="stated")
+            cards = [{"kind": "memory", "id": m["id"], "title": m["content"], "when": f"Memoria · {sp_mem.upper()}", "can_edit": True, "can_remove": True}]
+            reply = f"🧠 Guardado en memoria ({sp_mem.upper()}): «{m['content']}»." if lang == "es" else f"🧠 Saved to memory ({sp_mem.upper()}): '{m['content']}'."
+            turn = record_turn(channel, "assistant", reply, cards=cards, lang=lang)
+            queue_counts = get_active_queue(include_turns=False)["counts"]
+            return {"ok": True, "action": "memory_saved", "reply": reply, "cards": cards, "turn": turn, "ui": ui_hints, "counts": queue_counts, "grounded": True, "channel": channel, "dev_escalation": None}
+
     # 0c. Multi-intent compound orders -> delegate directly to ceo_action_brain (LLM-enabled)
     clauses = ceo_action_brain.split_compound_commands(cmd)
     if len(clauses) > 1:
@@ -1596,7 +2019,7 @@ def handle_live_turn(command: str, channel: str = "chat", lang: str = "es", samp
             "personal" if any(k in low for k in ("personal", "familia", "doctor", "cafe", "gym", "casa", "esposa", "hijo", "wife", "mom", "birthday", "cumpleanos")) else "business"
         )
         m = unified_life_os.remember(m_args.get("content") or cmd, space=sp_mem, category="preference", provenance="stated")
-        cards = [{"kind": "memory", "id": m["id"], "title": m["content"], "when": f"Espacio: {sp_mem.upper()}", "can_remove": True}]
+        cards = [{"kind": "memory", "id": m["id"], "title": m["content"], "when": f"Espacio: {sp_mem.upper()}", "can_edit": True, "can_remove": True}]
         reply = (
             f"🧠 Guardado en memoria ejecutiva ({sp_mem.upper()}): «{m['content']}»."
             if lang == "es"
@@ -1607,7 +2030,7 @@ def handle_live_turn(command: str, channel: str = "chat", lang: str = "es", samp
     elif intent == "memory_recall":
         import unified_life_os
         mems = unified_life_os.recall(space="all", limit=6)
-        cards = [{"kind": "memory", "id": m["id"], "title": m["content"], "when": f"{m['space'].upper()} · {m.get('valid_from','')}", "can_remove": True} for m in mems]
+        cards = [{"kind": "memory", "id": m["id"], "title": m["content"], "when": f"{m['space'].upper()} · {m.get('valid_from','')}", "can_edit": True, "can_remove": True} for m in mems]
         reply = (
             f"🧠 Tengo {len(mems)} recuerdos activos en tu memoria ejecutiva (Personal + Empresas)."
             if mems
@@ -1678,7 +2101,7 @@ def handle_live_turn(command: str, channel: str = "chat", lang: str = "es", samp
             if lang == "es"
             else f"⏰ Reminder set for {trig}: '{title}'."
         )
-        cards = [{"kind": "reminder", "id": rid, "title": title, "when": trig, "company": target_co, "status": "active", "can_remove": True, "can_snooze": True, "can_complete": True}]
+        cards = [{"kind": "reminder", "id": rid, "title": title, "when": trig, "company": target_co, "status": "active", "can_edit": True, "can_remove": True, "can_snooze": True, "can_complete": True}]
         action = "add_reminder"
 
     elif intent == "schedule_calendar":
@@ -1698,7 +2121,7 @@ def handle_live_turn(command: str, channel: str = "chat", lang: str = "es", samp
             if lang == "es"
             else f"📅 Added to calendar ({ev_date} {ev_time}): '{title}'."
         )
-        cards = [{"kind": "event", "id": ev.get("id"), "title": title, "when": f"{ev_date} {ev_time}", "company": target_co, "status": "added", "can_remove": True}]
+        cards = [{"kind": "event", "id": ev.get("id"), "title": title, "when": f"{ev_date} {ev_time}", "company": target_co, "status": "added", "can_edit": True, "can_remove": True}]
         action = "add_calendar"
 
     elif intent == "save_task":
@@ -1715,7 +2138,7 @@ def handle_live_turn(command: str, channel: str = "chat", lang: str = "es", samp
         if is_personal:
             import unified_life_os
             pt = unified_life_os.add_personal_task(title, due_date=due)
-            cards = [{"kind": "personal_task", "id": pt["id"], "title": f"🏡 {pt['title']}", "when": "Vida Privada", "can_complete": True, "can_remove": True}]
+            cards = [{"kind": "personal_task", "id": pt["id"], "title": f"🏡 {pt['title']}", "when": "Vida Privada", "can_complete": True, "can_edit": True, "can_remove": True}]
             reply = f"🏡 Tarea personal guardada en Vida Privada: «{pt['title']}»."
             action = "personal_task_added"
         else:
@@ -1725,7 +2148,7 @@ def handle_live_turn(command: str, channel: str = "chat", lang: str = "es", samp
                 if lang == "es"
                 else f"✅ Task added (due {due}): '{title}'."
             )
-            cards = [{"kind": "task", "id": tk.get("id"), "title": title, "when": due, "company": target_co, "status": "pending", "can_complete": True, "can_remove": True}]
+            cards = [{"kind": "task", "id": tk.get("id"), "title": title, "when": due, "company": target_co, "status": "pending", "can_complete": True, "can_edit": True, "can_remove": True}]
             action = "add_task"
 
     elif intent == "save_note":
@@ -1871,19 +2294,8 @@ def handle_live_turn(command: str, channel: str = "chat", lang: str = "es", samp
                 action = "send_text_company"
 
     elif intent == "list_queue":
-        q = get_active_queue(include_turns=False)
-        for ev in q["calendar"][-3:]:
-            cards.append({"kind": "event", "id": ev.get("id"), "title": ev.get("title"), "when": f"{ev.get('date','')} {ev.get('time','')}", "status": "scheduled", "can_remove": True})
-        for r in q["reminders"][:3]:
-            cards.append({"kind": "reminder", "id": r.get("id"), "title": r.get("title"), "when": r.get("trigger_time"), "status": "active", "can_snooze": True, "can_complete": True, "can_remove": True})
-        for t in q["tasks"][:3]:
-            cards.append({"kind": "task", "id": t.get("id"), "title": t.get("title"), "when": t.get("due"), "status": "pending", "can_complete": True, "can_remove": True})
-        cnt = q["counts"]
-        reply = (
-            f"📌 Hoy tienes {cnt['calendar']} en calendario, {cnt['tasks']} tareas, {cnt['reminders']} recordatorios y {cnt['sparks']} seguimientos Spark. Puedes completar o quitar cualquiera aquí mismo:"
-            if lang == "es"
-            else f"📌 You have {cnt['calendar']} calendar items, {cnt['tasks']} tasks, {cnt['reminders']} reminders, and {cnt['sparks']} Spark follow-ups. Complete or remove any item right here:"
-        )
+        reply, cards, extra_ui = _build_all_pending_roll_up(lang=lang)
+        ui_hints.update(extra_ui)
         action = "list_queue"
 
     elif intent == "yellow_note_checklist":

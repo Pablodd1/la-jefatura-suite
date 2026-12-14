@@ -888,6 +888,14 @@
       gap: 10px;
       flex-wrap: wrap;
     }
+    @keyframes ljSyncFlashPulse {
+      0% { box-shadow: 0 0 0 0 rgba(212, 175, 55, 0.55); }
+      45% { box-shadow: 0 0 0 6px rgba(212, 175, 55, 0.25); }
+      100% { box-shadow: 0 0 0 0 rgba(212, 175, 55, 0); }
+    }
+    .lj-live-sync-flash {
+      animation: ljSyncFlashPulse 1.1s ease-out;
+    }
   `;
   document.head.appendChild(css);
 
@@ -3939,6 +3947,64 @@
     if (briefBtn) briefBtn.textContent = "🔊 Escuchar Resultados";
 
     window.ljSetWorkspaceView = setWorkspaceView;
+
+    function refreshActiveWorkspaceView(uiHints) {
+      refreshLivePaneBadges();
+      const v = UI_STATE.activeView || "home";
+      let targetEl = null;
+      if (v === "home") {
+        renderHomeExtremities();
+        targetEl = document.getElementById("ljExtremitiesResultsGrid") || document.getElementById("ceoDailyResultsSection");
+      } else if (v === "tab:tasks_cal") {
+        renderCleanPlannerHub();
+        targetEl = document.getElementById("tasksCalGridContainer");
+      } else if (v === "tab:comms") {
+        renderCleanEmailHub();
+        targetEl = document.getElementById("pane-comms");
+      } else if (v === "tab:texts") {
+        renderCleanTextsHub();
+        targetEl = document.getElementById("pane-texts");
+      } else if (v === "co:personal") {
+        const h = document.getElementById("ljCompanyFocusPane");
+        if (h) renderPersonalLifePane(h);
+        targetEl = h;
+      } else if (v === "co:computer") {
+        const h = document.getElementById("ljCompanyFocusPane");
+        if (h) renderComputerControlPane(h);
+        targetEl = h;
+      } else if (v === "co:cameras") {
+        const h = document.getElementById("ljCompanyFocusPane");
+        if (h) renderCamerasFullPane(h);
+        targetEl = h;
+      } else if (v.startsWith("co:")) {
+        renderCompanyFocusPane(v.slice(3));
+        targetEl = document.getElementById("ljCompanyFocusPane");
+      }
+      if (uiHints && uiHints.refresh_yellow_notes && window.LJYellowNote && typeof window.LJYellowNote.refresh === "function") {
+        try { window.LJYellowNote.refresh(); } catch (_) {}
+      }
+      if (targetEl) {
+        targetEl.classList.remove("lj-live-sync-flash");
+        void targetEl.offsetWidth;
+        targetEl.classList.add("lj-live-sync-flash");
+      }
+    }
+
+    window.LJWorkspace = {
+      setView: setWorkspaceView,
+      refreshActiveView: refreshActiveWorkspaceView,
+      refreshBadges: refreshLivePaneBadges,
+      syncFromAssistant: function (res) {
+        const ui = (res && res.ui) || {};
+        if (ui.open_workspace_view && VIEW_TITLES[ui.open_workspace_view]) {
+          setWorkspaceView(ui.open_workspace_view);
+          refreshLivePaneBadges();
+        } else {
+          refreshActiveWorkspaceView(ui);
+        }
+      },
+    };
+
     refreshLivePaneBadges();
     setInterval(refreshLivePaneBadges, 30000);
   }

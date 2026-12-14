@@ -26,10 +26,16 @@ VOICES = {
 DEFAULT_RATE = "+22%"
 
 
-def _clean_for_speech(text: str) -> str:
-    """Strip markdown, brackets, and symbols so the neural voice reads smoothly."""
-    t = re.sub(r"\[[A-Z]-\w+\]", "", text or "")
-    t = re.sub(r"[*_`#~|•▸🧠🔔🔕✓✕🖨🔊⏹]", " ", t)
+def _clean_for_speech(text: str, lang: str = "es") -> str:
+    """Strip markdown/URLs/IDs and normalize numbers/ratios/currency so neural voice reads naturally."""
+    is_en = str(lang or "").strip().lower().startswith("en")
+    t = str(text or "")
+    t = re.sub(r"https?://\S+", " ", t)
+    t = re.sub(r"#?(?:CMD|EV|TRN|BRW|CHK|DEV)-[A-Za-z0-9]+", "", t)
+    t = re.sub(r"\b(\d+)\s*/\s*(\d+)\b", lambda m: f"{m.group(1)} {'of' if is_en else 'de'} {m.group(2)}", t)
+    t = re.sub(r"\$\s*([0-9][0-9,]*(?:\.\d+)?)\s*(?:USD)?", lambda m: f"{m.group(1).replace(',', '')} {'dollars' if is_en else 'dólares'}", t, flags=re.I)
+    t = re.sub(r"\[[A-Z0-9_-]+\]", "", t)
+    t = re.sub(r"[*_`#~|•▸🧠🔔🔕✓✕🖨🔊⏹📒📌📞💬✉️🌐💻📋⏰🚨🛡️📡🎯👷⚡]", " ", t)
     t = re.sub(r"\s+", " ", t).strip()
     return t[:900]
 
@@ -41,7 +47,7 @@ async def _gen(text: str, voice: str, rate: str, out_path: str):
 
 def synthesize(text: str, lang: str = "es", voice: str | None = None, rate: str = DEFAULT_RATE) -> bytes:
     """Return MP3 bytes for `text` using Colombian Spanish (`es-CO-SalomeNeural`) or US English (`en-US-AriaNeural`)."""
-    cleaned = _clean_for_speech(text)
+    cleaned = _clean_for_speech(text, lang=lang)
     if not cleaned:
         return b""
     is_en = str(lang or "").strip().lower().startswith("en")
