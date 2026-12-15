@@ -23,6 +23,9 @@
     activeTaskId: "",
     activeBundle: null,
     filterTag: "all",
+    onlyUrgent: false,
+    onlyPending: false,
+    expandedItemId: "",
     saveStatus: "✓ Guardado en nube",
     noteDebounce: null,
     dragging: false,
@@ -289,6 +292,52 @@
       flex-direction: column;
       gap: 7px;
     }
+    .lj-yn-quick-checks {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      flex-wrap: wrap;
+      padding: 5px 8px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.68);
+      border: 1px solid rgba(161, 98, 7, 0.3);
+      font-size: 11.5px;
+      font-weight: 800;
+      color: #422006;
+    }
+    .lj-yn-quick-checks label {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      cursor: pointer;
+      user-select: none;
+    }
+    .lj-yn-item-txt.clickable {
+      cursor: pointer;
+    }
+    .lj-yn-item-txt.clickable:hover {
+      text-decoration: underline;
+    }
+    .lj-yn-ea-panel {
+      margin-left: 24px;
+      padding: 8px 9px;
+      border-radius: 9px;
+      background: #fffbeb;
+      border: 1px solid #d97706;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .lj-yn-res-box {
+      margin-left: 26px;
+      padding: 5px 8px;
+      border-radius: 7px;
+      background: #ecfdf5;
+      border: 1px solid #16a34a66;
+      font-size: 11.5px;
+      color: #14532d;
+      line-height: 1.38;
+    }
     .lj-yn-item.done {
       opacity: 0.68;
       background: rgba(254, 249, 195, 0.45);
@@ -406,6 +455,15 @@
             <button type="button" class="lj-yn-ibtn" id="ljYnCancelNewBtn">Cancelar</button>
             <button type="button" class="lj-yn-ibtn" id="ljYnCreateNewBtn" style="background:#422006;color:#fef08a">Crear y Fijar</button>
           </div>
+        </div>
+        <div class="lj-yn-quick-checks">
+          <label title="Filtrar solo tareas marcadas como Urgentes">
+            <input type="checkbox" id="ljYnChkUrgent"> 🚨 Solo Urgentes
+          </label>
+          <label title="Filtrar solo tareas Pendientes (sin completar)">
+            <input type="checkbox" id="ljYnChkPending"> ⏳ Solo Pendientes
+          </label>
+          <span style="margin-left:auto;font-size:10.5px;opacity:.8">Clic en cualquier tarea para asignar por Texto, Correo o Llamada</span>
         </div>
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
           <div style="font-size:11.5px;font-weight:800;color:#713f12" id="ljYnProgressLbl">0 de 0 completados</div>
@@ -599,17 +657,39 @@
       });
     }
 
-    const visibleItems = STATE.filterTag === "all"
-      ? items
-      : items.filter((i) => i.channel_tag === STATE.filterTag);
+    const chkUrg = document.getElementById("ljYnChkUrgent");
+    const chkPend = document.getElementById("ljYnChkPending");
+    if (chkUrg) chkUrg.checked = STATE.onlyUrgent;
+    if (chkPend) chkPend.checked = STATE.onlyPending;
+
+    const visibleItems = items.filter((i) => {
+      if (STATE.filterTag !== "all" && i.channel_tag !== STATE.filterTag) return false;
+      if (STATE.onlyUrgent && !(i.is_urgent || i.channel_tag === "urgent")) return false;
+      if (STATE.onlyPending && i.checked) return false;
+      return true;
+    });
+
+    const EA_STAFF = [
+      { name: "Juan David García (CEO)", contact: "+17866575441" },
+      { name: "Jasmel Acosta (CTO)", contact: "jasmelacosta@gmail.com" },
+      { name: "Equipo UNITEC USA", contact: "8897658040" },
+      { name: "Bodega & Muelles Medellín", contact: "8897658040" },
+      { name: "Otro Contacto", contact: "" },
+    ];
 
     if (!visibleItems.length) {
-      box.innerHTML = `<div style="font-size:12.5px;color:#713f12;padding:8px 4px">Sin puntos en este checklist todavía. Escribe arriba llamadas, WhatsApp, preguntas o pendientes urgentes para dejarlos marcados en pantalla.</div>`;
+      box.innerHTML = `<div style="font-size:12.5px;color:#713f12;padding:8px 4px">Sin puntos con este filtro. Desmarca Urgentes/Pendientes o agrega una nueva tarea arriba.</div>`;
     } else {
       box.innerHTML = visibleItems.map((it) => {
         const ds = it.dispatch_status || "not_sent";
         const lightLbl = ds === "replied" ? "Respondido" : (ds === "sent" ? "Enviado" : "No enviado");
+        const isUrg = Boolean(it.is_urgent || it.channel_tag === "urgent");
+        const isOpenEa = STATE.expandedItemId === it.item_id;
         const itemReplies = Array.isArray(it.replies) ? it.replies : [];
+        const resBoxHtml = it.resolution_text ? `
+          <div class="lj-yn-res-box">
+            <b>${it.resolution_status === "resolved" ? "✅ Resolución" : "🔄 Avance"}</b>${it.resolved_at_human ? ` (${esc(it.resolved_at_human)})` : ""}: ${esc(it.resolution_text)}
+          </div>` : "";
         const repliesHtml = itemReplies.length ? `
           <div class="lj-yn-replies-sub">
             ${itemReplies.map((rp) => `
@@ -621,11 +701,41 @@
                 <div>${esc(rp.message)}</div>
               </div>`).join("")}
           </div>` : "";
+        const eaPanelHtml = isOpenEa ? `
+          <div class="lj-yn-ea-panel" data-ea-panel="${esc(it.item_id)}">
+            <div style="font-size:11px;font-weight:900;color:#78350f">⚡ Asignar &amp; Ejecutar esta Tarea (EA Accionable)</div>
+            <div style="display:flex;gap:5px;flex-wrap:wrap">
+              <select class="lj-yn-select" data-ea-staff="${esc(it.item_id)}" style="flex:1;min-width:135px;padding:4px 6px;font-size:11px">
+                ${EA_STAFF.map((s) => `<option value="${esc(s.name)}" data-contact="${esc(s.contact)}" ${(it.assigned_to && it.assigned_to === s.name) ? "selected" : ""}>${esc(s.name)}</option>`).join("")}
+              </select>
+              <input class="lj-yn-in" data-ea-contact="${esc(it.item_id)}" style="flex:1;min-width:140px;padding:4px 7px;font-size:11px" value="${esc(it.contact || EA_STAFF[0].contact)}" placeholder="Teléfono (+1/+57) o Correo (@)…">
+            </div>
+            <input class="lj-yn-in" data-ea-msg="${esc(it.item_id)}" style="padding:5px 7px;font-size:11.5px" value="${esc(it.text)}" placeholder="Instrucción o tarea a enviar…">
+            <div style="display:flex;gap:5px;flex-wrap:wrap">
+              <button type="button" class="lj-yn-ibtn" data-ea-send="text" data-ea-id="${esc(it.item_id)}" style="background:#dcfce7;color:#14532d;border-color:#16a34a;font-size:11px">💬 Enviar Texto</button>
+              <button type="button" class="lj-yn-ibtn" data-ea-send="email" data-ea-id="${esc(it.item_id)}" style="background:#e0f2fe;color:#0c4a6e;border-color:#0284c7;font-size:11px">✉️ Enviar Correo</button>
+              <button type="button" class="lj-yn-ibtn" data-ea-send="call" data-ea-id="${esc(it.item_id)}" style="background:#422006;color:#fef08a;border-color:#422006;font-size:11px">📞 Llamar IA</button>
+            </div>
+            <div data-ea-status="${esc(it.item_id)}" style="display:none;font-size:11px;font-weight:800;color:#14532d;padding:4px 7px;border-radius:6px;background:#dcfce7"></div>
+            <div style="border-top:1px dashed rgba(161,98,7,0.35);padding-top:6px;display:flex;flex-direction:column;gap:5px">
+              <div style="font-size:10.5px;font-weight:900;color:#14532d">✅ Actualizar Resolución / Respuesta de esta Tarea:</div>
+              <div style="display:flex;gap:4px;flex-wrap:wrap">
+                <select class="lj-yn-select" data-ea-res-st="${esc(it.item_id)}" style="width:118px;padding:4px 6px;font-size:11px">
+                  <option value="resolved" ${it.resolution_status === "resolved" ? "selected" : ""}>✅ Resuelto</option>
+                  <option value="in_progress" ${it.resolution_status === "in_progress" ? "selected" : ""}>🔄 En Proceso</option>
+                  <option value="pending" ${it.resolution_status === "pending" ? "selected" : ""}>⏳ Pendiente</option>
+                </select>
+                <input class="lj-yn-in" data-ea-res-txt="${esc(it.item_id)}" style="flex:1;min-width:140px;padding:4px 7px;font-size:11px" value="${esc(it.resolution_text || "")}" placeholder="Escribe la resolución o respuesta recibida…">
+                <button type="button" class="lj-yn-ibtn" data-ea-save-res="${esc(it.item_id)}" style="background:#15803d;color:#fff;border-color:#15803d;font-size:11px">💾 Guardar</button>
+              </div>
+            </div>
+          </div>` : "";
         return `
-        <div class="lj-yn-item ${it.checked ? "done" : ""}">
+        <div class="lj-yn-item ${it.checked ? "done" : ""}" style="${isUrg ? "border-left:4px solid #dc2626;" : ""}">
           <div class="lj-yn-item-top">
             <input type="checkbox" class="lj-yn-chk" data-chk-id="${esc(it.item_id)}" ${it.checked ? "checked" : ""}>
-            <div class="lj-yn-item-txt">${esc(it.text)}</div>
+            <div class="lj-yn-item-txt clickable" data-toggle-ea="${esc(it.item_id)}" title="Clic para asignar por Texto, Correo o Llamada y actualizar resolución">${esc(it.text)}${it.assigned_to ? ` <span style="font-size:10.5px;font-weight:700;color:#78350f">→ ${esc(it.assigned_to)}</span>` : ""}</div>
+            <button type="button" class="lj-yn-ibtn" data-urg-id="${esc(it.item_id)}" title="Marcar / Quitar Urgente" style="padding:1px 6px;${isUrg ? "background:#fee2e2;color:#b91c1c;border-color:#dc2626;" : "opacity:.55;"}">🚨</button>
             <span class="lj-yn-ch-badge">${esc(it.tag_label_es || it.channel_tag)}</span>
             <button type="button" class="lj-yn-ibtn" data-del-chk="${esc(it.item_id)}" title="Quitar punto" style="padding:1px 6px">✕</button>
           </div>
@@ -634,16 +744,121 @@
               <span class="lj-yn-led ${esc(ds)}"></span>
               <span>${lightLbl}${it.sent_at_human && ds !== "not_sent" ? " · " + esc(it.sent_at_human.slice(-5)) : ""}</span>
             </button>
+            <button type="button" class="lj-yn-ibtn" data-toggle-ea="${esc(it.item_id)}" style="font-size:10.5px;padding:2px 7px;background:${isOpenEa ? "#422006" : "#fef08a"};color:${isOpenEa ? "#fef08a" : "#422006"}">⚡ ${isOpenEa ? "Cerrar" : "Asignar / Resolver"}</button>
             <button type="button" class="lj-yn-ibtn" data-open-ireply="${esc(it.item_id)}" style="font-size:10.5px;padding:2px 7px">💬 +Respuesta${itemReplies.length ? ` (${itemReplies.length})` : ""}</button>
           </div>
+          ${eaPanelHtml}
           <div class="lj-yn-ireply-form" id="ljYnIReply_${esc(it.item_id)}" style="display:none;padding-left:26px;gap:4px;flex-wrap:wrap">
             <input class="lj-yn-in" data-ireply-sender="${esc(it.item_id)}" style="width:110px;padding:4px 7px;font-size:11px" placeholder="Quién…">
             <input class="lj-yn-in" data-ireply-msg="${esc(it.item_id)}" style="flex:1;min-width:130px;padding:4px 7px;font-size:11px" placeholder="Escribe la respuesta recibida…">
             <button type="button" class="lj-yn-ibtn" data-save-ireply="${esc(it.item_id)}" style="background:#0369a1;color:#fff;border-color:#0369a1;font-size:11px">Guardar</button>
           </div>
+          ${resBoxHtml}
           ${repliesHtml}
         </div>`;
       }).join("");
+
+      box.querySelectorAll("[data-toggle-ea]").forEach((el) => {
+        el.onclick = () => {
+          const iid = el.dataset.toggleEa;
+          STATE.expandedItemId = (STATE.expandedItemId === iid) ? "" : iid;
+          renderYellowPad();
+        };
+      });
+
+      box.querySelectorAll("[data-urg-id]").forEach((btn) => {
+        btn.onclick = () => {
+          setSaveStatus("Actualizando prioridad…");
+          fetch("/api/tasks/checklist/urgent", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ item_id: btn.dataset.urgId }),
+          })
+            .then((r) => r.json())
+            .then((b) => {
+              if (b && b.ok) {
+                STATE.activeBundle = b;
+                setSaveStatus(b.is_urgent ? "🚨 Marcado Urgente" : "✓ Prioridad normal");
+                refreshAllNotes(false);
+              }
+            });
+        };
+      });
+
+      box.querySelectorAll("[data-ea-staff]").forEach((selEl) => {
+        selEl.onchange = () => {
+          const iid = selEl.dataset.eaStaff;
+          const opt = selEl.options[selEl.selectedIndex];
+          const cIn = box.querySelector(`[data-ea-contact="${iid}"]`);
+          if (cIn && opt && opt.dataset.contact !== undefined) {
+            cIn.value = opt.dataset.contact;
+          }
+        };
+      });
+
+      box.querySelectorAll("[data-ea-send]").forEach((btn) => {
+        btn.onclick = () => {
+          const iid = btn.dataset.eaId;
+          const ch = btn.dataset.eaSend;
+          const staffSel = box.querySelector(`[data-ea-staff="${iid}"]`);
+          const cIn = box.querySelector(`[data-ea-contact="${iid}"]`);
+          const mIn = box.querySelector(`[data-ea-msg="${iid}"]`);
+          const stEl = box.querySelector(`[data-ea-status="${iid}"]`);
+          const to_name = (staffSel && staffSel.value) || "Equipo";
+          const to_contact = (cIn && cIn.value || "").trim();
+          const message = (mIn && mIn.value || "").trim();
+          if (!message) return;
+          btn.disabled = true;
+          setSaveStatus(`Enviando por ${ch.toUpperCase()}…`);
+          fetch("/api/tasks/checklist/assign_dispatch", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ item_id: iid, channel: ch, to_name, to_contact, message }),
+          })
+            .then((r) => r.json())
+            .then((b) => {
+              if (b && b.ok) {
+                STATE.activeBundle = b;
+                setSaveStatus(b.dispatched ? "🟢 Enviado y registrado" : "🔴 No enviado (revisar contacto)");
+                refreshAllNotes(false).then(() => {
+                  const st2 = document.querySelector(`[data-ea-status="${iid}"]`);
+                  if (st2) {
+                    st2.style.display = "block";
+                    st2.style.background = b.dispatched ? "#dcfce7" : "#fee2e2";
+                    st2.style.color = b.dispatched ? "#14532d" : "#7f1d1d";
+                    st2.textContent = b.dispatch_detail || (b.dispatched ? "🟢 Enviado" : "🔴 No enviado");
+                  }
+                });
+              }
+            })
+            .finally(() => { btn.disabled = false; });
+        };
+      });
+
+      box.querySelectorAll("[data-ea-save-res]").forEach((btn) => {
+        btn.onclick = () => {
+          const iid = btn.dataset.eaSaveRes;
+          const stSel = box.querySelector(`[data-ea-res-st="${iid}"]`);
+          const txtIn = box.querySelector(`[data-ea-res-txt="${iid}"]`);
+          const resolution_text = (txtIn && txtIn.value || "").trim();
+          if (!resolution_text) return;
+          const resolution_status = (stSel && stSel.value) || "resolved";
+          setSaveStatus("Guardando resolución…");
+          fetch("/api/tasks/checklist/resolution", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ item_id: iid, resolution_text, resolution_status }),
+          })
+            .then((r) => r.json())
+            .then((b) => {
+              if (b && b.ok) {
+                STATE.activeBundle = b;
+                setSaveStatus("✅ Resolución actualizada");
+                refreshAllNotes(false);
+              }
+            });
+        };
+      });
 
       box.querySelectorAll("[data-light-id]").forEach((btn) => {
         btn.onclick = () => {
@@ -921,8 +1136,14 @@
     };
 
     document.getElementById("ljYnTaskSelect").onchange = (ev) => {
+      STATE.expandedItemId = "";
       openForTask(ev.target.value);
     };
+
+    const chkUrgEl = document.getElementById("ljYnChkUrgent");
+    if (chkUrgEl) chkUrgEl.onchange = (ev) => { STATE.onlyUrgent = Boolean(ev.target.checked); renderYellowPad(); };
+    const chkPendEl = document.getElementById("ljYnChkPending");
+    if (chkPendEl) chkPendEl.onchange = (ev) => { STATE.onlyPending = Boolean(ev.target.checked); renderYellowPad(); };
 
     document.getElementById("ljYnNewTaskBtn").onclick = () => {
       const bx = document.getElementById("ljYnNewTaskBox");

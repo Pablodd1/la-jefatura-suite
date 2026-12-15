@@ -57,6 +57,11 @@ CREATE TABLE IF NOT EXISTS task_checklists (
     sent_channel TEXT DEFAULT '',
     last_reply_text TEXT DEFAULT '',
     last_reply_at REAL,
+    is_urgent INTEGER DEFAULT 0,
+    assigned_to TEXT DEFAULT '',
+    resolution_text TEXT DEFAULT '',
+    resolution_status TEXT DEFAULT 'pending',
+    resolved_at REAL,
     created_at REAL,
     updated_at REAL
 );
@@ -100,6 +105,11 @@ def _ensure_columns(conn: sqlite3.Connection) -> None:
         ("sent_channel", "TEXT DEFAULT ''"),
         ("last_reply_text", "TEXT DEFAULT ''"),
         ("last_reply_at", "REAL"),
+        ("is_urgent", "INTEGER DEFAULT 0"),
+        ("assigned_to", "TEXT DEFAULT ''"),
+        ("resolution_text", "TEXT DEFAULT ''"),
+        ("resolution_status", "TEXT DEFAULT 'pending'"),
+        ("resolved_at", "REAL"),
     ]
     for col_name, col_def in migrations:
         if col_name not in cols:
@@ -205,6 +215,12 @@ def _format_item(row: sqlite3.Row | dict[str, Any], replies_by_item: dict[str, l
         "last_reply_text": d.get("last_reply_text") or (item_replies[0]["message"] if item_replies else ""),
         "last_reply_at": d.get("last_reply_at") or (item_replies[0]["created_at"] if item_replies else None),
         "last_reply_at_human": _fmt_ts(d.get("last_reply_at") or (item_replies[0]["created_at"] if item_replies else None)),
+        "is_urgent": bool(d.get("is_urgent")) or tag == "urgent",
+        "assigned_to": d.get("assigned_to") or "",
+        "resolution_text": d.get("resolution_text") or "",
+        "resolution_status": (d.get("resolution_status") or ("resolved" if d.get("checked") else "pending")),
+        "resolved_at": d.get("resolved_at"),
+        "resolved_at_human": _fmt_ts(d.get("resolved_at")),
         "replies": item_replies,
         "created_at": d.get("created_at"),
         "updated_at": d.get("updated_at"),
@@ -594,6 +610,137 @@ def log_task_reply(
     conn.close()
     bundle = get_task_note_bundle(tid, db_path=db_path)
     return {**bundle, "reply_id": rid}
+
+
+def toggle_item_urgent(
+    item_id: str,
+    urgent: bool | None = None,
+    db_path: str | None = None,
+) -> dict[str, Any]:
+    """Toggle or set the urgent flag on a Nota Amarilla checklist item."""
+    iid = (item_id or "").strip()
+    if not iid:
+        return {"ok": False, "error": "item_id_required"}
+    conn = _con(db_path)
+    row = conn.execute("SELECT task_id, is_urgent, channel_tag FROM task_checklists WHERE item_id=?", (iid,)).fetchone()
+    if not row:
+        conn.close()
+        return {"ok": False, "error": "item_not_found"}
+    tid = row["task_id"]
+    cur_urg = bool(row["is_urgent"]) or (row["channel_tag"] == "urgent")
+    next_urg = (1 if urgent else 0) if urgent is not None else (0 if cur_urg else 1)
+    next_tag = row["channel_tag"]
+    if not next_urg and next_tag == "urgent":
+        next_tag = "todo"
+    conn.execute(
+        "UPDATE task_checklists SET is_urgent=?, channel_tag=?, updated_at=? WHERE item_id=?",
+        (next_urg, next_tag, time.time(), iid),
+    )
+    conn.commit()
+    conn.close()
+    bundle = get_task_note_bundle(tid, db_path=db_path)
+    return {**bundle, "updated_item_id": iid, "is_urgent": bool(next_urg)}
+
+
+def update_item_assignment_meta(
+    item_id: str,
+    assigned_to: str = "",
+    contact: str = "",
+    dispatch_status: str = "sent",
+    channel: str = "",
+    log_message: str = "",
+    db_path: str | None = None,
+) -> dict[str, Any]:
+    """Persist assignee, contact, sent/not_sent light, and outbound assignment log on a checklist item."""
+    iid = (item_id or "").strip()
+    if not iid:
+        return {"ok": False, "error": "item_id_required"}
+    conn = _con(db_path)
+    row = conn.execute("SELECT task_id FROM task_checklists WHERE item_id=?", (iid,)).fetchone()
+    if not row:
+        conn.close()
+        return {"ok": False, "error": "item_not_found"}
+    tid = row["task_id"]
+    now = time.time()
+    disp = dispatch_status if dispatch_status in ("not_sent", "sent", "replied") else "not_sent"
+    sent_ts = now if disp in ("sent", "replied") else None
+    conn.execute(
+        """UPDATE task_checklists
+           SET assigned_to=?, contact=CASE WHEN ?!='' THEN ? ELSE contact END,
+               dispatch_status=?, sent_at=COALESCE(?, sent_at), sent_channel=?,
+               resolution_status=CASE WHEN resolution_status='pending' AND ?='sent' THEN 'in_progress' ELSE resolution_status END,
+               updated_at=?
+           WHERE item_id=?""",
+        (
+            (assigned_to or "").strip()[:120],
+            (contact or "").strip()[:120],
+            (contact or "").strip()[:120],
+            disp,
+            sent_ts,
+            (channel or "").strip()[:40],
+            disp,
+            now,
+            iid,
+        ),
+    )
+    if (log_message or "").strip():
+        rid = "RPL-" + uuid.uuid4().hex[:8]
+        conn.execute(
+            "INSERT INTO yellow_note_replies (reply_id, task_id, item_id, direction, channel, sender, message, created_at) VALUES (?,?,?,?,?,?,?,?)",
+            (rid, tid, iid, "sent", (channel or "text").strip()[:40], f"CEO → {(assigned_to or contact or 'Equipo').strip()[:80]}", log_message.strip()[:1200], now),
+        )
+    conn.commit()
+    conn.close()
+    return get_task_note_bundle(tid, db_path=db_path)
+
+
+def update_item_resolution(
+    item_id: str,
+    resolution_text: str,
+    resolution_status: str = "resolved",
+    sender: str = "",
+    channel: str = "",
+    mark_checked: bool | None = None,
+    db_path: str | None = None,
+) -> dict[str, Any]:
+    """Update the resolution & response directly under a Nota Amarilla item and log it."""
+    iid = (item_id or "").strip()
+    clean_res = (resolution_text or "").strip()[:2000]
+    if not iid:
+        return {"ok": False, "error": "item_id_required"}
+    if not clean_res:
+        return {"ok": False, "error": "empty_resolution"}
+    st_clean = (resolution_status or "resolved").strip().lower()
+    if st_clean not in ("pending", "in_progress", "resolved"):
+        st_clean = "resolved"
+    conn = _con(db_path)
+    row = conn.execute("SELECT task_id, checked, sent_channel, assigned_to FROM task_checklists WHERE item_id=?", (iid,)).fetchone()
+    if not row:
+        conn.close()
+        return {"ok": False, "error": "item_not_found"}
+    tid = row["task_id"]
+    now = time.time()
+    next_checked = (1 if mark_checked else 0) if mark_checked is not None else (1 if st_clean == "resolved" else int(row["checked"] or 0))
+    resolved_ts = now if st_clean == "resolved" else None
+    ch_val = (channel or row["sent_channel"] or "update").strip()[:40]
+    snd_val = (sender or row["assigned_to"] or "Resolución / Respuesta").strip()[:120]
+    conn.execute(
+        """UPDATE task_checklists
+           SET resolution_text=?, resolution_status=?, resolved_at=COALESCE(?, resolved_at),
+               checked=?, dispatch_status='replied', last_reply_text=?, last_reply_at=?, updated_at=?
+           WHERE item_id=?""",
+        (clean_res, st_clean, resolved_ts, next_checked, clean_res[:500], now, now, iid),
+    )
+    rid = "RPL-" + uuid.uuid4().hex[:8]
+    prefix = "✅ RESOLUCIÓN: " if st_clean == "resolved" else "🔄 AVANCE: "
+    conn.execute(
+        "INSERT INTO yellow_note_replies (reply_id, task_id, item_id, direction, channel, sender, message, created_at) VALUES (?,?,?,?,?,?,?,?)",
+        (rid, tid, iid, "reply", ch_val, snd_val, prefix + clean_res, now),
+    )
+    conn.commit()
+    conn.close()
+    bundle = get_task_note_bundle(tid, db_path=db_path)
+    return {**bundle, "updated_item_id": iid, "reply_id": rid}
 
 
 def update_sticky_state(

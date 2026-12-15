@@ -919,6 +919,76 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                 direction=body.get("direction", "reply"),
             )
             self._send(200 if r.get("ok") else 400, r)
+        elif path == "/api/tasks/checklist/urgent":
+            import yellow_note_checklist
+            urg_arg = body.get("urgent") if "urgent" in body else None
+            r = yellow_note_checklist.toggle_item_urgent(body.get("item_id", ""), urgent=urg_arg)
+            self._send(200 if r.get("ok") else 400, r)
+        elif path == "/api/tasks/checklist/resolution":
+            import yellow_note_checklist
+            chk_arg = body.get("mark_checked") if "mark_checked" in body else None
+            r = yellow_note_checklist.update_item_resolution(
+                item_id=body.get("item_id", ""),
+                resolution_text=body.get("resolution_text") or body.get("response") or body.get("text") or "",
+                resolution_status=body.get("resolution_status", "resolved"),
+                sender=body.get("sender", ""),
+                channel=body.get("channel", ""),
+                mark_checked=chk_arg,
+            )
+            self._send(200 if r.get("ok") else 400, r)
+        elif path == "/api/tasks/checklist/assign_dispatch":
+            import yellow_note_checklist
+            iid = str(body.get("item_id") or "").strip()
+            ch = str(body.get("channel") or "text").strip().lower()
+            to_name = str(body.get("to_name") or body.get("who") or "Equipo").strip()
+            to_contact = str(body.get("to_contact") or body.get("contact") or "").strip()
+            msg_txt = str(body.get("message") or body.get("text") or "").strip()
+            if not iid or not msg_txt:
+                self._send(400, {"ok": False, "error": "item_id_and_message_required"})
+                return
+            dispatched = False
+            detail = ""
+            if ch == "call":
+                if not to_contact:
+                    detail = f"Falta teléfono (+1/+57) de {to_name} para llamar."
+                else:
+                    c_res = voice_calls_engine.initiate_ai_phone_call(
+                        contact_name=to_name, to_phone=to_contact, objective=msg_txt, company="all", auto_execute=True
+                    )
+                    dispatched = bool(c_res.get("ok"))
+                    detail = f"📞 Llamada IA #{c_res.get('call_id')} a {to_name} ({to_contact})" if dispatched else f"Llamada no iniciada: {c_res.get('error', 'revisar número')}"
+            elif ch == "email":
+                if "@" not in to_contact:
+                    detail = f"Falta correo válido (@) de {to_name} para enviar email."
+                else:
+                    e_id = google_workspace.send_gmail_smtp(
+                        to_contact, f"⚡ Asignación CEO — Nota Amarilla ({to_name})", msg_txt
+                    )
+                    dispatched = bool(e_id)
+                    detail = f"✉️ Correo enviado a {to_contact}" if dispatched else f"Correo no enviado a {to_contact} (revisar SMTP)"
+            else:
+                # text / sms / telegram / whatsapp
+                if to_contact and re.search(r"\+?\d{9,}", to_contact):
+                    s_res = text_messaging.send_text_message(
+                        to_phone=to_contact, message=f"⚡ Tarea CEO para {to_name}: {msg_txt}", contact_name=to_name, company="all", channel="sms"
+                    )
+                    dispatched = bool(s_res.get("ok"))
+                    detail = f"💬 Texto SMS enviado a {to_name} ({to_contact})" if dispatched else f"Texto SMS falló ({s_res.get('error', 'revisar número')})"
+                else:
+                    t_res = text_messaging.send_text_message(
+                        to_phone=to_contact or "8897658040", message=f"⚡ Tarea CEO para {to_name}: {msg_txt}", contact_name=to_name, company="all", channel="telegram"
+                    )
+                    dispatched = bool(t_res.get("ok"))
+                    detail = f"💬 Texto Telegram enviado a {to_name}" if dispatched else "Texto Telegram no enviado"
+            bundle = yellow_note_checklist.update_item_assignment_meta(
+                item_id=iid,
+                assigned_to=to_name,
+                contact=to_contact,
+                dispatch_status="sent" if dispatched else "not_sent",
+                channel=ch,
+                log_message=f"[{ch.upper()}] {detail} — «{msg_txt[:220]}»",
+            )
+            self._send(200 if bundle.get("ok") else 400, {**bundle, "dispatched": dispatched, "dispatch_detail": detail})
         elif path == "/api/tasks/checklist/pin":
             import yellow_note_checklist
             r = yellow_note_checklist.update_sticky_state(
