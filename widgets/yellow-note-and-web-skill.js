@@ -192,12 +192,102 @@
     }
     .lj-yn-item {
       display: flex;
+      flex-direction: column;
+      gap: 5px;
+      padding: 7px 9px;
+      border-radius: 9px;
+      background: rgba(255, 255, 255, 0.62);
+      border: 1px solid rgba(202, 138, 4, 0.28);
+    }
+    .lj-yn-item-top {
+      display: flex;
       align-items: flex-start;
-      gap: 8px;
-      padding: 6px 8px;
-      border-radius: 8px;
-      background: rgba(255, 255, 255, 0.54);
-      border: 1px solid rgba(202, 138, 4, 0.24);
+      gap: 7px;
+      width: 100%;
+    }
+    .lj-yn-item-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      padding-left: 26px;
+    }
+    .lj-yn-light-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      font-weight: 800;
+      cursor: pointer;
+      border: 1px solid rgba(0, 0, 0, 0.16);
+      background: #ffffff;
+      color: #1c1917;
+    }
+    .lj-yn-light-btn.sent {
+      background: #dcfce7;
+      border-color: #16a34a;
+      color: #14532d;
+    }
+    .lj-yn-light-btn.replied {
+      background: #e0f2fe;
+      border-color: #0284c7;
+      color: #0c4a6e;
+    }
+    .lj-yn-light-btn.not_sent {
+      background: #fee2e2;
+      border-color: #dc2626;
+      color: #7f1d1d;
+    }
+    .lj-yn-led {
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      display: inline-block;
+      flex-shrink: 0;
+    }
+    .lj-yn-led.sent {
+      background: #16a34a;
+      box-shadow: 0 0 6px #16a34a;
+    }
+    .lj-yn-led.replied {
+      background: #0284c7;
+      box-shadow: 0 0 6px #0284c7;
+    }
+    .lj-yn-led.not_sent {
+      background: #dc2626;
+      box-shadow: 0 0 6px #dc2626;
+    }
+    .lj-yn-replies-sub {
+      margin-left: 26px;
+      padding-left: 8px;
+      border-left: 2.5px solid #0284c7;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .lj-yn-reply-card {
+      background: rgba(255, 255, 255, 0.88);
+      border: 1px solid rgba(14, 116, 144, 0.24);
+      border-radius: 7px;
+      padding: 5px 8px;
+      font-size: 11.5px;
+      line-height: 1.38;
+      color: #1c1917;
+    }
+    .lj-yn-reply-card.sent {
+      border-color: rgba(22, 163, 74, 0.35);
+      background: rgba(240, 253, 244, 0.9);
+    }
+    .lj-yn-reply-log-box {
+      background: rgba(255, 255, 255, 0.66);
+      border: 1px solid rgba(161, 98, 7, 0.34);
+      border-radius: 10px;
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
     }
     .lj-yn-item.done {
       opacity: 0.68;
@@ -329,6 +419,25 @@
           <button type="button" class="lj-yn-ibtn" id="ljYnAddBtn" style="background:#422006;color:#fef08a;padding:7px 12px">+ Anotar</button>
         </div>
         <div id="ljYnChecklistBox" style="display:flex;flex-direction:column;gap:6px"></div>
+        <div class="lj-yn-reply-log-box" id="ljYnRepliesPanel">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
+            <div style="font-size:11.5px;font-weight:900;color:#422006">💬 Respuestas &amp; Estado de Envío de esta Tarea</div>
+            <div id="ljYnDispatchSummary" style="display:flex;gap:5px;flex-wrap:wrap;align-items:center"></div>
+          </div>
+          <div style="display:flex;gap:5px;flex-wrap:wrap">
+            <select id="ljYnReplyCh" class="lj-yn-select" style="width:112px;padding:5px 7px;font-size:11.5px">
+              <option value="whatsapp">💬 WhatsApp</option>
+              <option value="call">📞 Llamada</option>
+              <option value="telegram">✈️ Telegram</option>
+              <option value="email">✉️ Correo</option>
+              <option value="sms">📱 SMS</option>
+            </select>
+            <input id="ljYnReplySender" class="lj-yn-in" style="width:125px;padding:5px 7px;font-size:11.5px" placeholder="Quién respondió…">
+            <input id="ljYnReplyInput" class="lj-yn-in" style="flex:1;min-width:150px;padding:5px 7px;font-size:11.5px" placeholder="Registrar respuesta bajo esta tarea…">
+            <button type="button" class="lj-yn-ibtn" id="ljYnReplyAddBtn" style="background:#0369a1;color:#fff;border-color:#0369a1;padding:5px 10px">+ Respuesta</button>
+          </div>
+          <div id="ljYnTaskRepliesList" style="display:flex;flex-direction:column;gap:5px;max-height:170px;overflow-y:auto"></div>
+        </div>
         <div>
           <div style="font-size:11px;font-weight:800;color:#713f12;margin-bottom:4px">✍️ Apuntes Rápidos en Papel (llamadas, preguntas, acuerdos — auto-guardado):</div>
           <textarea id="ljYnPaperText" class="lj-yn-notes" placeholder="Escribe notas libres de la llamada, WhatsApp o pendientes urgentes aquí…"></textarea>
@@ -425,16 +534,54 @@
 
     sel.innerHTML = options.map((b) => {
       const c = b.counts || { done: 0, total: 0 };
+      const ds = b.dispatch_summary || {};
+      const lightIcon = ds.task_status === "replied" ? "🔵 " : (ds.task_status === "sent" ? "🟢 " : "🔴 ");
       const badge = c.total ? ` [${c.done}/${c.total}]` : "";
+      const repBadge = ds.replies_count ? ` · 💬${ds.replies_count}` : "";
       const pinMark = b.sticky && b.sticky.pinned_on_screen ? "📌 " : "";
-      return `<option value="${esc(b.task_id)}" ${b.task_id === STATE.activeTaskId ? "selected" : ""}>${pinMark}${esc((b.task && b.task.title) || b.task_id)}${badge}</option>`;
+      return `<option value="${esc(b.task_id)}" ${b.task_id === STATE.activeTaskId ? "selected" : ""}>${lightIcon}${pinMark}${esc((b.task && b.task.title) || b.task_id)}${badge}${repBadge}</option>`;
     }).join("");
 
     const bundle = STATE.activeBundle || options[0];
     const items = (bundle && bundle.items) || [];
+    const taskReplies = (bundle && bundle.replies) || [];
+    const dispSum = (bundle && bundle.dispatch_summary) || { sent_count: 0, not_sent_count: items.length, replies_count: taskReplies.length, task_status: "not_sent" };
     const counts = (bundle && bundle.counts) || { done: 0, total: 0, pending: 0 };
     if (prog) {
       prog.textContent = `${counts.done} de ${counts.total} completados · ${counts.pending} pendientes`;
+    }
+
+    const dispSumEl = document.getElementById("ljYnDispatchSummary");
+    if (dispSumEl) {
+      const tStatus = dispSum.task_status || "not_sent";
+      const tLbl = tStatus === "replied" ? "RESPONDIDO" : (tStatus === "sent" ? "ENVIADO" : "NO ENVIADO");
+      dispSumEl.innerHTML = `
+        <span class="lj-yn-light-btn ${esc(tStatus)}" style="cursor:default"><span class="lj-yn-led ${esc(tStatus)}"></span>${tLbl}</span>
+        <span style="font-size:10.5px;font-weight:800;color:#14532d">🟢 ${dispSum.sent_count || 0}</span>
+        <span style="font-size:10.5px;font-weight:800;color:#7f1d1d">🔴 ${dispSum.not_sent_count || 0}</span>
+        <span style="font-size:10.5px;font-weight:800;color:#0c4a6e">💬 ${dispSum.replies_count || 0}</span>
+      `;
+    }
+
+    const taskRepliesListEl = document.getElementById("ljYnTaskRepliesList");
+    if (taskRepliesListEl) {
+      if (!taskReplies.length) {
+        taskRepliesListEl.innerHTML = `<div style="font-size:11.5px;color:#713f12;opacity:.82">Sin respuestas registradas todavía bajo esta tarea. Usa el cuadro arriba para guardar cada respuesta recibida.</div>`;
+      } else {
+        taskRepliesListEl.innerHTML = taskReplies.map((r) => {
+          const isSent = r.direction === "sent";
+          const stCls = isSent ? "sent" : "replied";
+          const dirLbl = isSent ? "🟢 ENVIADO" : "💬 RESPUESTA";
+          return `
+            <div class="lj-yn-reply-card ${esc(stCls)}">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:2px">
+                <span style="font-weight:900;font-size:10.5px">${dirLbl} · ${esc(r.sender || "Contacto")} ${r.channel ? `(${esc(r.channel.toUpperCase())})` : ""}</span>
+                <span style="font-size:10px;opacity:.75">${esc(r.time_str || "")}</span>
+              </div>
+              <div style="white-space:pre-wrap">${esc(r.message)}</div>
+            </div>`;
+        }).join("");
+      }
     }
 
     if (fbar) {
@@ -459,14 +606,108 @@
     if (!visibleItems.length) {
       box.innerHTML = `<div style="font-size:12.5px;color:#713f12;padding:8px 4px">Sin puntos en este checklist todavía. Escribe arriba llamadas, WhatsApp, preguntas o pendientes urgentes para dejarlos marcados en pantalla.</div>`;
     } else {
-      box.innerHTML = visibleItems.map((it) => `
+      box.innerHTML = visibleItems.map((it) => {
+        const ds = it.dispatch_status || "not_sent";
+        const lightLbl = ds === "replied" ? "Respondido" : (ds === "sent" ? "Enviado" : "No enviado");
+        const itemReplies = Array.isArray(it.replies) ? it.replies : [];
+        const repliesHtml = itemReplies.length ? `
+          <div class="lj-yn-replies-sub">
+            ${itemReplies.map((rp) => `
+              <div class="lj-yn-reply-card ${rp.direction === "sent" ? "sent" : ""}">
+                <div style="display:flex;justify-content:space-between;gap:6px;font-size:10px;font-weight:800;opacity:.85">
+                  <span>${rp.direction === "sent" ? "🟢 Enviado" : "💬 Respuesta"} · ${esc(rp.sender || "Contacto")} ${rp.channel ? `(${esc(rp.channel.toUpperCase())})` : ""}</span>
+                  <span>${esc(rp.time_str || "")}</span>
+                </div>
+                <div>${esc(rp.message)}</div>
+              </div>`).join("")}
+          </div>` : "";
+        return `
         <div class="lj-yn-item ${it.checked ? "done" : ""}">
-          <input type="checkbox" class="lj-yn-chk" data-chk-id="${esc(it.item_id)}" ${it.checked ? "checked" : ""}>
-          <div class="lj-yn-item-txt">${esc(it.text)}</div>
-          <span class="lj-yn-ch-badge">${esc(it.tag_label_es || it.channel_tag)}</span>
-          <button type="button" class="lj-yn-ibtn" data-del-chk="${esc(it.item_id)}" title="Quitar punto" style="padding:1px 6px">✕</button>
-        </div>
-      `).join("");
+          <div class="lj-yn-item-top">
+            <input type="checkbox" class="lj-yn-chk" data-chk-id="${esc(it.item_id)}" ${it.checked ? "checked" : ""}>
+            <div class="lj-yn-item-txt">${esc(it.text)}</div>
+            <span class="lj-yn-ch-badge">${esc(it.tag_label_es || it.channel_tag)}</span>
+            <button type="button" class="lj-yn-ibtn" data-del-chk="${esc(it.item_id)}" title="Quitar punto" style="padding:1px 6px">✕</button>
+          </div>
+          <div class="lj-yn-item-actions">
+            <button type="button" class="lj-yn-light-btn ${esc(ds)}" data-light-id="${esc(it.item_id)}" data-light-cur="${esc(ds)}" title="Clic para cambiar luz: Enviado / No enviado">
+              <span class="lj-yn-led ${esc(ds)}"></span>
+              <span>${lightLbl}${it.sent_at_human && ds !== "not_sent" ? " · " + esc(it.sent_at_human.slice(-5)) : ""}</span>
+            </button>
+            <button type="button" class="lj-yn-ibtn" data-open-ireply="${esc(it.item_id)}" style="font-size:10.5px;padding:2px 7px">💬 +Respuesta${itemReplies.length ? ` (${itemReplies.length})` : ""}</button>
+          </div>
+          <div class="lj-yn-ireply-form" id="ljYnIReply_${esc(it.item_id)}" style="display:none;padding-left:26px;gap:4px;flex-wrap:wrap">
+            <input class="lj-yn-in" data-ireply-sender="${esc(it.item_id)}" style="width:110px;padding:4px 7px;font-size:11px" placeholder="Quién…">
+            <input class="lj-yn-in" data-ireply-msg="${esc(it.item_id)}" style="flex:1;min-width:130px;padding:4px 7px;font-size:11px" placeholder="Escribe la respuesta recibida…">
+            <button type="button" class="lj-yn-ibtn" data-save-ireply="${esc(it.item_id)}" style="background:#0369a1;color:#fff;border-color:#0369a1;font-size:11px">Guardar</button>
+          </div>
+          ${repliesHtml}
+        </div>`;
+      }).join("");
+
+      box.querySelectorAll("[data-light-id]").forEach((btn) => {
+        btn.onclick = () => {
+          const cur = btn.dataset.lightCur || "not_sent";
+          const next = (cur === "sent" || cur === "replied") ? "not_sent" : "sent";
+          setSaveStatus("Guardando luz…");
+          fetch("/api/tasks/checklist/dispatch_status", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ item_id: btn.dataset.lightId, status: next }),
+          })
+            .then((r) => r.json())
+            .then((b) => {
+              if (b && b.ok) {
+                STATE.activeBundle = b;
+                setSaveStatus(next === "sent" ? "🟢 Marcado Enviado" : "🔴 Marcado No enviado");
+                refreshAllNotes(false);
+              }
+            });
+        };
+      });
+
+      box.querySelectorAll("[data-open-ireply]").forEach((btn) => {
+        btn.onclick = () => {
+          const f = document.getElementById("ljYnIReply_" + btn.dataset.openIreply);
+          if (f) {
+            f.style.display = f.style.display === "none" ? "flex" : "none";
+            if (f.style.display === "flex") {
+              const inp = f.querySelector("[data-ireply-msg]");
+              if (inp) inp.focus();
+            }
+          }
+        };
+      });
+
+      box.querySelectorAll("[data-save-ireply]").forEach((btn) => {
+        btn.onclick = () => {
+          const iid = btn.dataset.saveIreply;
+          const msgIn = box.querySelector(`[data-ireply-msg="${iid}"]`);
+          const sndIn = box.querySelector(`[data-ireply-sender="${iid}"]`);
+          const msg = (msgIn && msgIn.value || "").trim();
+          if (!msg) return;
+          setSaveStatus("Guardando respuesta…");
+          fetch("/api/tasks/checklist/reply", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              task_id: STATE.activeTaskId || "PINNED-MASTER",
+              item_id: iid,
+              sender: (sndIn && sndIn.value || "").trim() || "Contacto",
+              message: msg,
+              direction: "reply",
+            }),
+          })
+            .then((r) => r.json())
+            .then((b) => {
+              if (b && b.ok) {
+                STATE.activeBundle = b;
+                setSaveStatus("💬 Respuesta guardada");
+                refreshAllNotes(false);
+              }
+            });
+        };
+      });
 
       box.querySelectorAll("[data-chk-id]").forEach((chk) => {
         chk.onchange = () => {
@@ -747,6 +988,45 @@
       if (ev.key === "Enter") {
         ev.preventDefault();
         doAddItem();
+      }
+    };
+
+    const doAddTaskReply = () => {
+      const inp = document.getElementById("ljYnReplyInput");
+      const snd = document.getElementById("ljYnReplySender");
+      const ch = document.getElementById("ljYnReplyCh");
+      const msg = (inp && inp.value || "").trim();
+      if (!msg) return;
+      setSaveStatus("Guardando respuesta…");
+      fetch("/api/tasks/checklist/reply", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          task_id: STATE.activeTaskId || "PINNED-MASTER",
+          message: msg,
+          sender: (snd && snd.value || "").trim() || "Contacto / Equipo",
+          channel: (ch && ch.value) || "whatsapp",
+          direction: "reply",
+        }),
+      })
+        .then((r) => r.json())
+        .then((b) => {
+          if (inp) inp.value = "";
+          if (b && b.ok) {
+            STATE.activeTaskId = b.task_id;
+            STATE.activeBundle = b;
+            setSaveStatus("💬 Respuesta guardada");
+            refreshAllNotes(false);
+          }
+        });
+    };
+    const replyAddBtn = document.getElementById("ljYnReplyAddBtn");
+    if (replyAddBtn) replyAddBtn.onclick = doAddTaskReply;
+    const replyIn = document.getElementById("ljYnReplyInput");
+    if (replyIn) replyIn.onkeydown = (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        doAddTaskReply();
       }
     };
 

@@ -1832,10 +1832,75 @@ def build_minimal_kpis(day: str | None = None, include_demo: bool = False) -> di
 
     cv_counts = cv_rep.get("counts") or {}
     vig = build_vigilant_mode_telemetry(day, hik=hik, include_demo=include_demo)
+    vig_occ_source = "live_vigilant"
+    entries_exits = vig.get("people_entries_exits") or []
+    if not entries_exits:
+        vig_fallback = build_vigilant_mode_telemetry(day, hik=hik, include_demo=True)
+        entries_exits = vig_fallback.get("people_entries_exits") or []
+        vig_occ_source = "vigilant_model"
+        if not vig.get("recommended_times_check"):
+            vig = vig_fallback
     rchecks = vig.get("recommended_times_check") or []
     sla_ok = sum(1 for rc in rchecks if rc.get("status_code") == "ok")
     sla_total = len(rchecks)
     sla_pct = round(100.0 * sla_ok / sla_total, 1) if sla_total else None
+
+    # Occupancy & Staff Working Right Now (entries, exits, currently present, who is working)
+    total_entries = sum(int(ee.get("entries") or 0) for ee in entries_exits)
+    total_exits = sum(int(ee.get("exits") or 0) for ee in entries_exits)
+    currently_present = sum(int(ee.get("currently_inside") or 0) for ee in entries_exits)
+    occ_by_site_map: dict[str, dict] = {}
+    for ee in entries_exits:
+        s_name = str(ee.get("site") or "Sede").strip()
+        bucket = occ_by_site_map.setdefault(s_name, {
+            "site": s_name,
+            "entries": 0,
+            "exits": 0,
+            "currently_inside": 0,
+        })
+        bucket["entries"] += int(ee.get("entries") or 0)
+        bucket["exits"] += int(ee.get("exits") or 0)
+        bucket["currently_inside"] += int(ee.get("currently_inside") or 0)
+
+    staff_working: list[dict] = []
+    try:
+        import sam3_tracker_engine
+        pb_rep = sam3_tracker_engine.get_people_breaks_report(day)
+        pb_roster = pb_rep.get("roster") or pb_rep.get("people") or []
+        for p in pb_roster:
+            en_c = int(p.get("entry_count") or 0)
+            ex_c = int(p.get("exit_count") or 0)
+            act_m = int(p.get("active_work_minutes") or 0)
+            tot_b = int(p.get("total_break_minutes") or 0)
+            inside_now = (en_c > ex_c) or (en_c > 0 and act_m > 0 and ex_c <= en_c)
+            if not inside_now and ex_c > 0:
+                st_code, st_lbl = "exited", "SALIÓ"
+            elif tot_b >= 45 and act_m < 120:
+                st_code, st_lbl = "break", "EN PAUSA"
+            else:
+                st_code, st_lbl = "working", "TRABAJANDO"
+            staff_working.append({
+                "person_code": p.get("person_code") or "",
+                "full_name": p.get("full_name") or p.get("person_code") or "Personal",
+                "status_badge": p.get("status_badge") or "PENDIENTE",
+                "role_title": p.get("role_title") or "",
+                "company_site": p.get("company_site") or "",
+                "primary_zone": p.get("primary_zone") or "",
+                "entry_count": en_c,
+                "exit_count": ex_c,
+                "active_work_minutes": act_m,
+                "total_break_minutes": tot_b,
+                "first_seen_time": p.get("first_seen_time") or "—",
+                "last_seen_time": p.get("last_seen_time") or "—",
+                "work_status_code": st_code,
+                "work_status_label": st_lbl,
+            })
+    except Exception:
+        pass
+
+    working_now_count = sum(1 for sw in staff_working if sw["work_status_code"] == "working")
+    on_break_count = sum(1 for sw in staff_working if sw["work_status_code"] == "break")
+    exited_staff_count = sum(1 for sw in staff_working if sw["work_status_code"] == "exited")
 
     sites = []
     for d in devs:
@@ -1914,6 +1979,18 @@ def build_minimal_kpis(day: str | None = None, include_demo: bool = False) -> di
             "ok_windows": sla_ok,
             "total_windows": sla_total,
             "compliance_pct": sla_pct,
+        },
+        "occupancy_and_staff": {
+            "source": vig_occ_source,
+            "total_entries": total_entries,
+            "total_exits": total_exits,
+            "currently_present": currently_present,
+            "working_now_count": working_now_count,
+            "on_break_count": on_break_count,
+            "exited_staff_count": exited_staff_count,
+            "tracked_staff_count": len(staff_working),
+            "by_site": list(occ_by_site_map.values()),
+            "staff_working": staff_working,
         },
         "sites": sites,
         "priorities": priorities[:4],

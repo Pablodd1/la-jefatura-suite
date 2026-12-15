@@ -52,10 +52,28 @@ CREATE TABLE IF NOT EXISTS task_checklists (
     contact TEXT DEFAULT '',
     checked INTEGER DEFAULT 0,
     position INTEGER DEFAULT 0,
+    dispatch_status TEXT DEFAULT 'not_sent',
+    sent_at REAL,
+    sent_channel TEXT DEFAULT '',
+    last_reply_text TEXT DEFAULT '',
+    last_reply_at REAL,
     created_at REAL,
     updated_at REAL
 );
 CREATE INDEX IF NOT EXISTS ix_task_checklists_tid ON task_checklists(task_id, position);
+
+CREATE TABLE IF NOT EXISTS yellow_note_replies (
+    reply_id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL,
+    item_id TEXT DEFAULT '',
+    direction TEXT DEFAULT 'reply',
+    channel TEXT DEFAULT '',
+    sender TEXT DEFAULT '',
+    message TEXT NOT NULL,
+    created_at REAL
+);
+CREATE INDEX IF NOT EXISTS ix_yellow_note_replies_tid ON yellow_note_replies(task_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS ix_yellow_note_replies_iid ON yellow_note_replies(item_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS yellow_sticky_notes (
     task_id TEXT PRIMARY KEY,
@@ -74,6 +92,23 @@ def _db_path(db_path: str | None = None) -> str:
     return str(db_path or os.environ.get("MC_DB_PATH") or DEFAULT_DB)
 
 
+def _ensure_columns(conn: sqlite3.Connection) -> None:
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(task_checklists)").fetchall()}
+    migrations = [
+        ("dispatch_status", "TEXT DEFAULT 'not_sent'"),
+        ("sent_at", "REAL"),
+        ("sent_channel", "TEXT DEFAULT ''"),
+        ("last_reply_text", "TEXT DEFAULT ''"),
+        ("last_reply_at", "REAL"),
+    ]
+    for col_name, col_def in migrations:
+        if col_name not in cols:
+            try:
+                conn.execute(f"ALTER TABLE task_checklists ADD COLUMN {col_name} {col_def}")
+            except Exception:
+                pass
+
+
 def _con(db_path: str | None = None) -> sqlite3.Connection:
     target = _db_path(db_path)
     os.makedirs(os.path.dirname(target), exist_ok=True)
@@ -85,7 +120,17 @@ def _con(db_path: str | None = None) -> sqlite3.Connection:
     except Exception:
         pass
     conn.executescript(SCHEMA)
+    _ensure_columns(conn)
     return conn
+
+
+def _fmt_ts(ts: float | None) -> str:
+    if not ts:
+        return ""
+    try:
+        return time.strftime("%Y-%m-%d %H:%M", time.localtime(float(ts)))
+    except Exception:
+        return ""
 
 
 def _iso_now() -> str:
@@ -112,12 +157,37 @@ def infer_channel_tag(text: str, explicit_tag: str = "") -> str:
     return "todo"
 
 
-def _format_item(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
+def _format_reply(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
+    d = dict(row)
+    direction = (d.get("direction") or "reply").strip().lower()
+    if direction not in ("sent", "reply"):
+        direction = "reply"
+    return {
+        "reply_id": d["reply_id"],
+        "task_id": d["task_id"],
+        "item_id": d.get("item_id") or "",
+        "direction": direction,
+        "channel": d.get("channel") or "",
+        "sender": d.get("sender") or "",
+        "message": d.get("message") or "",
+        "created_at": d.get("created_at"),
+        "time_str": _fmt_ts(d.get("created_at")),
+    }
+
+
+def _format_item(row: sqlite3.Row | dict[str, Any], replies_by_item: dict[str, list[dict[str, Any]]] | None = None) -> dict[str, Any]:
     d = dict(row)
     tag = d.get("channel_tag") if d.get("channel_tag") in ALLOWED_TAGS else "todo"
     meta = ALLOWED_TAGS[tag]
+    disp = (d.get("dispatch_status") or "not_sent").strip().lower()
+    if disp not in ("not_sent", "sent", "replied"):
+        disp = "not_sent"
+    iid = d["item_id"]
+    item_replies = (replies_by_item or {}).get(iid, [])
+    if item_replies and any(r.get("direction") == "reply" for r in item_replies) and disp != "replied":
+        disp = "replied"
     return {
-        "item_id": d["item_id"],
+        "item_id": iid,
         "task_id": d["task_id"],
         "text": d["text"],
         "channel_tag": tag,
@@ -127,8 +197,40 @@ def _format_item(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
         "contact": d.get("contact") or "",
         "checked": bool(d.get("checked")),
         "position": int(d.get("position") or 0),
+        "dispatch_status": disp,
+        "is_sent": disp in ("sent", "replied"),
+        "sent_at": d.get("sent_at"),
+        "sent_at_human": _fmt_ts(d.get("sent_at")),
+        "sent_channel": d.get("sent_channel") or "",
+        "last_reply_text": d.get("last_reply_text") or (item_replies[0]["message"] if item_replies else ""),
+        "last_reply_at": d.get("last_reply_at") or (item_replies[0]["created_at"] if item_replies else None),
+        "last_reply_at_human": _fmt_ts(d.get("last_reply_at") or (item_replies[0]["created_at"] if item_replies else None)),
+        "replies": item_replies,
         "created_at": d.get("created_at"),
         "updated_at": d.get("updated_at"),
+    }
+
+
+def _build_dispatch_summary(items: list[dict[str, Any]], replies: list[dict[str, Any]]) -> dict[str, Any]:
+    sent_cnt = sum(1 for x in items if x.get("dispatch_status") in ("sent", "replied"))
+    not_sent_cnt = sum(1 for x in items if x.get("dispatch_status") == "not_sent")
+    replied_items_cnt = sum(1 for x in items if x.get("dispatch_status") == "replied")
+    reply_msgs = [r for r in replies if r.get("direction") == "reply"]
+    sent_msgs = [r for r in replies if r.get("direction") == "sent"]
+    if reply_msgs or replied_items_cnt > 0:
+        task_status = "replied"
+    elif sent_cnt > 0 or sent_msgs:
+        task_status = "sent"
+    else:
+        task_status = "not_sent"
+    return {
+        "sent_count": sent_cnt,
+        "not_sent_count": not_sent_cnt,
+        "replied_items_count": replied_items_cnt,
+        "replies_count": len(replies),
+        "inbound_replies_count": len(reply_msgs),
+        "task_status": task_status,
+        "is_sent": task_status in ("sent", "replied"),
     }
 
 
@@ -143,11 +245,22 @@ def get_task_note_bundle(task_id: str, db_path: str | None = None) -> dict[str, 
         "SELECT * FROM task_checklists WHERE task_id=? ORDER BY checked ASC, position ASC, created_at ASC",
         (tid,),
     ).fetchall()
+    reply_rows = conn.execute(
+        "SELECT * FROM yellow_note_replies WHERE task_id=? ORDER BY created_at DESC LIMIT 80",
+        (tid,),
+    ).fetchall()
     conn.close()
 
-    items = [_format_item(r) for r in items_rows]
+    replies = [_format_reply(r) for r in reply_rows]
+    replies_by_item: dict[str, list[dict[str, Any]]] = {}
+    for rep in replies:
+        if rep["item_id"]:
+            replies_by_item.setdefault(rep["item_id"], []).append(rep)
+
+    items = [_format_item(r, replies_by_item=replies_by_item) for r in items_rows]
     done_cnt = sum(1 for x in items if x["checked"])
     total_cnt = len(items)
+    dispatch_summary = _build_dispatch_summary(items, replies)
     sticky = dict(s_row) if s_row else {
         "task_id": tid,
         "pinned_on_screen": 0,
@@ -180,6 +293,8 @@ def get_task_note_bundle(task_id: str, db_path: str | None = None) -> dict[str, 
             "updated_at": sticky.get("updated_at"),
         },
         "items": items,
+        "replies": replies,
+        "dispatch_summary": dispatch_summary,
         "counts": {
             "total": total_cnt,
             "done": done_cnt,
@@ -195,11 +310,20 @@ def list_all_yellow_notes(db_path: str | None = None) -> dict[str, Any]:
     tasks_rows = conn.execute("SELECT * FROM tasks ORDER BY CASE WHEN status='done' THEN 1 ELSE 0 END, rowid DESC LIMIT 80").fetchall()
     chk_rows = conn.execute("SELECT * FROM task_checklists ORDER BY checked ASC, position ASC, created_at ASC").fetchall()
     sticky_rows = conn.execute("SELECT * FROM yellow_sticky_notes").fetchall()
+    reply_rows = conn.execute("SELECT * FROM yellow_note_replies ORDER BY created_at DESC LIMIT 300").fetchall()
     conn.close()
+
+    replies_by_task: dict[str, list[dict[str, Any]]] = {}
+    replies_by_item: dict[str, list[dict[str, Any]]] = {}
+    for rr in reply_rows:
+        rep = _format_reply(rr)
+        replies_by_task.setdefault(rep["task_id"], []).append(rep)
+        if rep["item_id"]:
+            replies_by_item.setdefault(rep["item_id"], []).append(rep)
 
     by_task: dict[str, list[dict[str, Any]]] = {}
     for r in chk_rows:
-        it = _format_item(r)
+        it = _format_item(r, replies_by_item=replies_by_item)
         by_task.setdefault(it["task_id"], []).append(it)
 
     sticky_map: dict[str, dict[str, Any]] = {r["task_id"]: dict(r) for r in sticky_rows}
@@ -207,7 +331,7 @@ def list_all_yellow_notes(db_path: str | None = None) -> dict[str, Any]:
 
     # Include any virtual sticky note IDs (e.g. PINNED-MASTER) not yet in tasks table
     all_ids: list[str] = list(task_map.keys())
-    for extra_id in list(sticky_map.keys()) + list(by_task.keys()):
+    for extra_id in list(sticky_map.keys()) + list(by_task.keys()) + list(replies_by_task.keys()):
         if extra_id not in task_map and extra_id not in all_ids:
             all_ids.insert(0, extra_id)
 
@@ -225,9 +349,11 @@ def list_all_yellow_notes(db_path: str | None = None) -> dict[str, Any]:
             "severity": "high",
         }
         items = by_task.get(tid, [])
+        t_replies = replies_by_task.get(tid, [])
         st = sticky_map.get(tid) or {}
         done_c = sum(1 for i in items if i["checked"])
         tot_c = len(items)
+        disp_sum = _build_dispatch_summary(items, t_replies)
         bundle = {
             "task_id": tid,
             "task": t_obj,
@@ -241,7 +367,13 @@ def list_all_yellow_notes(db_path: str | None = None) -> dict[str, Any]:
                 "updated_at": st.get("updated_at"),
             },
             "items": items,
-            "counts": {"total": tot_c, "done": done_c, "pending": tot_c - done_c},
+            "replies": t_replies,
+            "dispatch_summary": disp_sum,
+            "counts": {
+                "total": tot_c,
+                "done": done_c,
+                "pending": tot_c - done_c,
+            },
         }
         summaries.append(bundle)
         if bundle["sticky"]["pinned_on_screen"]:
@@ -335,9 +467,133 @@ def delete_checklist_item(item_id: str, db_path: str | None = None) -> dict[str,
         return {"ok": False, "error": "item_not_found"}
     tid = row["task_id"]
     conn.execute("DELETE FROM task_checklists WHERE item_id=?", (iid,))
+    conn.execute("DELETE FROM yellow_note_replies WHERE item_id=?", (iid,))
     conn.commit()
     conn.close()
     return get_task_note_bundle(tid, db_path=db_path)
+
+
+def set_item_dispatch_status(
+    item_id: str,
+    status: str | None = None,
+    channel: str = "",
+    note: str = "",
+    sender: str = "CEO",
+    db_path: str | None = None,
+) -> dict[str, Any]:
+    """Set or toggle the sent/not_sent/replied status light on a checklist item."""
+    iid = (item_id or "").strip()
+    if not iid:
+        return {"ok": False, "error": "item_id_required"}
+    conn = _con(db_path)
+    row = conn.execute(
+        "SELECT task_id, dispatch_status, channel_tag, sent_at, sent_channel FROM task_checklists WHERE item_id=?",
+        (iid,),
+    ).fetchone()
+    if not row:
+        conn.close()
+        return {"ok": False, "error": "item_not_found"}
+    tid = row["task_id"]
+    cur_status = (row["dispatch_status"] or "not_sent").strip().lower()
+    if status is None or not str(status).strip():
+        next_status = "not_sent" if cur_status in ("sent", "replied") else "sent"
+    else:
+        st_clean = str(status).strip().lower()
+        if st_clean in ("sent", "enviado", "true", "1"):
+            next_status = "sent"
+        elif st_clean in ("replied", "respondido", "reply"):
+            next_status = "replied"
+        else:
+            next_status = "not_sent"
+
+    now = time.time()
+    ch_val = (channel or row["sent_channel"] or row["channel_tag"] or "").strip()[:40]
+    sent_ts = now if next_status in ("sent", "replied") else None
+    conn.execute(
+        "UPDATE task_checklists SET dispatch_status=?, sent_at=?, sent_channel=?, updated_at=? WHERE item_id=?",
+        (next_status, sent_ts, ch_val, now, iid),
+    )
+    clean_note = (note or "").strip()[:1200]
+    if clean_note:
+        rid = "RPL-" + uuid.uuid4().hex[:8]
+        direction = "reply" if next_status == "replied" else "sent"
+        conn.execute(
+            "INSERT INTO yellow_note_replies (reply_id, task_id, item_id, direction, channel, sender, message, created_at) VALUES (?,?,?,?,?,?,?,?)",
+            (rid, tid, iid, direction, ch_val, (sender or "CEO").strip()[:120], clean_note, now),
+        )
+        if direction == "reply":
+            conn.execute(
+                "UPDATE task_checklists SET last_reply_text=?, last_reply_at=? WHERE item_id=?",
+                (clean_note[:500], now, iid),
+            )
+    conn.commit()
+    conn.close()
+    bundle = get_task_note_bundle(tid, db_path=db_path)
+    return {**bundle, "updated_item_id": iid, "dispatch_status": next_status}
+
+
+def log_task_reply(
+    task_id: str,
+    message: str,
+    item_id: str = "",
+    sender: str = "",
+    channel: str = "",
+    direction: str = "reply",
+    db_path: str | None = None,
+) -> dict[str, Any]:
+    """Log a reply (or sent dispatch) under a task (and optional checklist item) in Nota Amarilla."""
+    clean_msg = (message or "").strip()[:2000]
+    if not clean_msg:
+        return {"ok": False, "error": "empty_reply_message"}
+    tid = (task_id or "").strip() or "PINNED-MASTER"
+    iid = (item_id or "").strip()
+    dir_clean = (direction or "reply").strip().lower()
+    if dir_clean not in ("sent", "reply"):
+        dir_clean = "reply"
+    ch_val = (channel or "").strip()[:40]
+    snd_val = (sender or ("CEO" if dir_clean == "sent" else "Contacto / Equipo")).strip()[:120]
+    now = time.time()
+    rid = "RPL-" + uuid.uuid4().hex[:8]
+
+    conn = _con(db_path)
+    if iid:
+        chk_row = conn.execute("SELECT task_id, channel_tag FROM task_checklists WHERE item_id=?", (iid,)).fetchone()
+        if chk_row:
+            tid = chk_row["task_id"]
+            if not ch_val:
+                ch_val = chk_row["channel_tag"] or ""
+    exists = conn.execute("SELECT id FROM tasks WHERE id=?", (tid,)).fetchone()
+    if not exists:
+        conn.execute(
+            "INSERT INTO tasks (id, title, company, owner, due, status, severity, notes, done) VALUES (?,?,?,?,?,?,?,?,?)",
+            (tid, "📒 Nota Amarilla — Pendientes & Seguimientos del CEO", "all", "CEO", "", "pending", "high", "source:yellow_note", None),
+        )
+    conn.execute(
+        "INSERT INTO yellow_note_replies (reply_id, task_id, item_id, direction, channel, sender, message, created_at) VALUES (?,?,?,?,?,?,?,?)",
+        (rid, tid, iid, dir_clean, ch_val or "whatsapp", snd_val, clean_msg, now),
+    )
+    if iid:
+        next_disp = "replied" if dir_clean == "reply" else "sent"
+        if dir_clean == "reply":
+            conn.execute(
+                "UPDATE task_checklists SET dispatch_status=?, sent_at=COALESCE(sent_at, ?), sent_channel=CASE WHEN sent_channel='' THEN ? ELSE sent_channel END, last_reply_text=?, last_reply_at=?, updated_at=? WHERE item_id=?",
+                (next_disp, now, ch_val or "whatsapp", clean_msg[:500], now, now, iid),
+            )
+        else:
+            conn.execute(
+                "UPDATE task_checklists SET dispatch_status=?, sent_at=?, sent_channel=?, updated_at=? WHERE item_id=?",
+                (next_disp, now, ch_val or "whatsapp", now, iid),
+            )
+    conn.execute(
+        """INSERT INTO yellow_sticky_notes (task_id, pinned_on_screen, minimized, expanded_big, paper_note_text, pos_x, pos_y, updated_at)
+           VALUES (?, 1, 0, 1, '', -1, -1, ?)
+           ON CONFLICT(task_id) DO UPDATE SET updated_at=excluded.updated_at""",
+        (tid, now),
+    )
+    conn.commit()
+    conn.close()
+    bundle = get_task_note_bundle(tid, db_path=db_path)
+    return {**bundle, "reply_id": rid}
 
 
 def update_sticky_state(

@@ -1811,7 +1811,127 @@
           ${lp.detail_es ? `<div style="font-size:11px;color:var(--txt2)">${esc(lp.detail_es)}</div>` : ""}
         </div>`).join("") : `<div class="muted" style="font-size:12px">Sin patrones aprendidos reportados.</div>`;
 
+      const occStaff = (minKpi && minKpi.occupancy_and_staff) || {};
+      const entriesTotal = occStaff.total_entries != null
+        ? occStaff.total_entries
+        : n.entriesExits.reduce((acc, x) => acc + Number(x.entries || 0), 0);
+      const exitsTotal = occStaff.total_exits != null
+        ? occStaff.total_exits
+        : n.entriesExits.reduce((acc, x) => acc + Number(x.exits || 0), 0);
+      const presentNow = occStaff.currently_present != null
+        ? occStaff.currently_present
+        : n.entriesExits.reduce((acc, x) => acc + Number(x.currently_inside || 0), 0);
+      const occBySite = (Array.isArray(occStaff.by_site) && occStaff.by_site.length)
+        ? occStaff.by_site
+        : n.entriesExits.map((ee) => ({
+            site: ee.site || ee.cam || "Sede",
+            entries: Number(ee.entries || 0),
+            exits: Number(ee.exits || 0),
+            currently_inside: Number(ee.currently_inside || 0),
+          }));
+      const staffWorkingList = (Array.isArray(occStaff.staff_working) && occStaff.staff_working.length)
+        ? occStaff.staff_working
+        : n.pbRoster.map((p) => {
+            const enC = Number(p.entry_count || 0);
+            const exC = Number(p.exit_count || 0);
+            const actM = Number(p.active_work_minutes || 0);
+            const totB = Number(p.total_break_minutes || 0);
+            const insideNow = (enC > exC) || (enC > 0 && actM > 0 && exC <= enC);
+            const stCode = (!insideNow && exC > 0) ? "exited" : ((totB >= 45 && actM < 120) ? "break" : "working");
+            const stLbl = stCode === "working" ? "TRABAJANDO" : (stCode === "break" ? "EN PAUSA" : "SALIÓ");
+            return {
+              person_code: p.person_code || "",
+              full_name: p.full_name || p.person_code || "Personal",
+              status_badge: p.status_badge || "PENDIENTE",
+              role_title: p.role_title || "",
+              company_site: p.company_site || "",
+              primary_zone: p.primary_zone || "",
+              entry_count: enC,
+              exit_count: exC,
+              active_work_minutes: actM,
+              total_break_minutes: totB,
+              first_seen_time: p.first_seen_time || "—",
+              last_seen_time: p.last_seen_time || "—",
+              work_status_code: stCode,
+              work_status_label: stLbl,
+            };
+          });
+      const workingNowCount = occStaff.working_now_count != null
+        ? occStaff.working_now_count
+        : staffWorkingList.filter((w) => w.work_status_code === "working").length;
+      const onBreakCount = occStaff.on_break_count != null
+        ? occStaff.on_break_count
+        : staffWorkingList.filter((w) => w.work_status_code === "break").length;
+      const workingNamesPreview = staffWorkingList
+        .filter((w) => w.work_status_code === "working")
+        .slice(0, 3)
+        .map((w) => w.full_name)
+        .join(", ") || "Ver lista abajo";
+
       const minimalTabHtml = `
+        <div class="lj-subcard" style="border-left:4px solid var(--acc)">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+            <h4 style="margin:0">👥 Entradas, Salidas, Presentes Ahora &amp; Quién Está Trabajando</h4>
+            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+              ${provBadge(occStaff.source === "live_vigilant" ? "live" : "sim", occStaff.source === "live_vigilant" ? "OCUPACIÓN EN VIVO" : "MODELO VIGILANTE + SQLITE")}
+              <button type="button" class="lj-mini-btn" data-camtab="ops">👷 Ver Pausas e Identificar →</button>
+            </div>
+          </div>
+          <div class="lj-mkpi-grid">
+            <div class="lj-mkpi-card">
+              <div class="lj-mkpi-top"><span>⬇️ Entradas Hoy</span></div>
+              <div class="lj-mkpi-val" style="color:#15803d">${entriesTotal}</div>
+              <div class="lj-mkpi-sub">Ingresos acumulados en ${occBySite.length} sedes/accesos</div>
+            </div>
+            <div class="lj-mkpi-card">
+              <div class="lj-mkpi-top"><span>⬆️ Salidas Hoy</span></div>
+              <div class="lj-mkpi-val" style="color:#b45309">${exitsTotal}</div>
+              <div class="lj-mkpi-sub">Egresos registrados hoy en cámaras</div>
+            </div>
+            <div class="lj-mkpi-card">
+              <div class="lj-mkpi-top"><span>🟢 Presentes Ahora</span><span class="lj-sem ok" style="font-size:9px">EN SITIO</span></div>
+              <div class="lj-mkpi-val">${presentNow}</div>
+              <div class="lj-mkpi-sub">Personas dentro en este momento</div>
+            </div>
+            <div class="lj-mkpi-card">
+              <div class="lj-mkpi-top"><span>👷 Trabajando Ahora</span><span class="lj-sem ok" style="font-size:9px">${workingNowCount}/${staffWorkingList.length}</span></div>
+              <div class="lj-mkpi-val">${workingNowCount}</div>
+              <div class="lj-mkpi-sub">${esc(workingNamesPreview)}${onBreakCount ? ` · 🟡 ${onBreakCount} en pausa` : ""}</div>
+            </div>
+          </div>
+
+          ${occBySite.length ? `
+            <div style="display:flex;gap:7px;flex-wrap:wrap;margin-top:8px">
+              ${occBySite.map((s) => `
+                <div style="background:var(--inset);border:1px solid var(--hair);border-radius:9px;padding:6px 10px;font-size:11.5px">
+                  <b>${esc(s.site)}</b>: <span style="color:#15803d;font-weight:800">↓${s.entries} ent</span> · <span style="color:#b45309;font-weight:800">↑${s.exits} sal</span> · <b>🟢 ${s.currently_inside} presentes</b>
+                </div>
+              `).join("")}
+            </div>
+          ` : ""}
+
+          <div style="margin-top:10px">
+            <div style="font-size:12px;font-weight:800;color:var(--txt);margin-bottom:6px">👷 Quién Está Trabajando en Este Momento (${staffWorkingList.length} rastreados)</div>
+            ${staffWorkingList.length ? `
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:8px">
+                ${staffWorkingList.map((sw) => {
+                  const badgeCls = sw.work_status_code === "working" ? "ok" : (sw.work_status_code === "break" ? "warn" : "crit");
+                  const dot = sw.work_status_code === "working" ? "🟢" : (sw.work_status_code === "break" ? "🟡" : "⚪");
+                  return `
+                    <div style="background:var(--panel);border:1px solid var(--hair);border-left:3px solid ${sw.work_status_code === "working" ? "var(--ok)" : (sw.work_status_code === "break" ? "var(--warn)" : "var(--dim)")};border-radius:10px;padding:8px 10px">
+                      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+                        <div style="font-size:12.5px;font-weight:900;color:var(--txt)">${dot} ${esc(sw.full_name)} <span class="lj-cam-code" style="font-size:9.5px">${esc(sw.person_code)}</span></div>
+                        <span class="lj-sem ${badgeCls}" style="font-size:9px">${esc(sw.work_status_label)}</span>
+                      </div>
+                      <div style="font-size:11px;color:var(--txt2);margin-top:3px">${esc(sw.role_title || "Operario")} · <b>${esc(sw.company_site || "")}</b> ${sw.primary_zone ? `(${esc(sw.primary_zone)})` : ""}</div>
+                      <div class="muted" style="font-size:10.5px;margin-top:3px">↓${sw.entry_count} ent / ↑${sw.exit_count} sal · Activo: <b>${sw.active_work_minutes}m</b> · ${esc(sw.first_seen_time)} → ${esc(sw.last_seen_time)}</div>
+                    </div>`;
+                }).join("")}
+              </div>
+            ` : `<div class="muted" style="font-size:12px">Sin personal identificado en turno todavía. Abre <b>👷 Personal &amp; Muelles</b> para asignar nombres.</div>`}
+          </div>
+        </div>
+
         <div class="lj-mkpi-grid">
           <div class="lj-mkpi-card">
             <div class="lj-mkpi-top"><span>Disponibilidad Flota</span>${provBadge(liveProv, n.isCachedFallback ? "CACHÉ" : (n.devices.length ? "EN VIVO" : "SIN SYNC"))}</div>

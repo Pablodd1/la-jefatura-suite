@@ -898,6 +898,27 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             import yellow_note_checklist
             r = yellow_note_checklist.delete_checklist_item(body.get("item_id", ""))
             self._send(200 if r.get("ok") else 400, r)
+        elif path == "/api/tasks/checklist/dispatch_status":
+            import yellow_note_checklist
+            r = yellow_note_checklist.set_item_dispatch_status(
+                item_id=body.get("item_id", ""),
+                status=body.get("status") if "status" in body else None,
+                channel=body.get("channel", ""),
+                note=body.get("note", ""),
+                sender=body.get("sender", "CEO"),
+            )
+            self._send(200 if r.get("ok") else 400, r)
+        elif path == "/api/tasks/checklist/reply":
+            import yellow_note_checklist
+            r = yellow_note_checklist.log_task_reply(
+                task_id=body.get("task_id", ""),
+                message=body.get("message") or body.get("reply") or body.get("text") or "",
+                item_id=body.get("item_id", ""),
+                sender=body.get("sender", ""),
+                channel=body.get("channel", ""),
+                direction=body.get("direction", "reply"),
+            )
+            self._send(200 if r.get("ok") else 400, r)
         elif path == "/api/tasks/checklist/pin":
             import yellow_note_checklist
             r = yellow_note_checklist.update_sticky_state(
