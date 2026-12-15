@@ -2501,10 +2501,17 @@
           fetch("/api/computer/pair_invite", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ label: "Computadora Principal del CEO" }) })
             .then((r) => r.json())
             .then((inv) => {
+              const isMacOrUnix = /mac|linux/i.test(navigator.platform || navigator.userAgent || "");
+              const unixBlock = `
+                <div style="font-size:11.5px;font-weight:800;margin:6px 0 3px">🍎 Mac / Linux (Terminal · <code>python3</code>):</div>
+                <pre style="margin:0 0 6px;padding:9px 11px;border-radius:8px;background:var(--panel);border:1px solid var(--hair);font-size:11.5px;white-space:pre-wrap;user-select:all">${esc(inv.install_command_unix || inv.install_command_win)}</pre>`;
+              const winBlock = `
+                <div style="font-size:11.5px;font-weight:800;margin:6px 0 3px">🪟 Windows (PowerShell · <code>python</code>):</div>
+                <pre style="margin:0 0 6px;padding:9px 11px;border-radius:8px;background:var(--panel);border:1px solid var(--hair);font-size:11.5px;white-space:pre-wrap;user-select:all">${esc(inv.install_command_win)}</pre>`;
               box.innerHTML = `
                 <div style="font-weight:800;font-size:13px;margin-bottom:6px">🔑 Código de Vinculación (válido 15 min): <span style="color:var(--acc);font-family:monospace;font-size:15px">${esc(inv.pair_code)}</span></div>
-                <div class="muted" style="font-size:12px;margin-bottom:6px">Copia y pega este comando una sola vez en PowerShell (Windows) o Terminal (Mac):</div>
-                <pre style="margin:0 0 6px;padding:9px 11px;border-radius:8px;background:var(--panel);border:1px solid var(--hair);font-size:11.5px;white-space:pre-wrap;user-select:all">${esc(inv.install_command_win)}</pre>
+                <div class="muted" style="font-size:12px;margin-bottom:4px">Copia y pega el comando de tu sistema operativo una sola vez:</div>
+                ${isMacOrUnix ? (unixBlock + winBlock) : (winBlock + unixBlock)}
                 <div class="muted" style="font-size:11px">Conexión 100% saliente HTTPS (cero puertos abiertos en tu router).</div>`;
             });
         };
