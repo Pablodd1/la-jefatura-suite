@@ -442,7 +442,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             import computer_control_bridge
             ep = google_workspace.list_email_providers_status() or {}
             provs = ep.get("providers") or {}
-            wa_br = meta_whatsapp.bridge_status() or {}
+            wa_br = meta_whatsapp.get_status() or {}
             cam_mk = camera_report.build_minimal_kpis(include_demo=False) or {}
             pc_ov = computer_control_bridge.get_overview(include_screenshots=False) or {}
 
