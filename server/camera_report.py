@@ -230,7 +230,7 @@ def _fmt_min(m):
     return f"{m // 60} h {m % 60:02d} min" if m >= 60 else f"{m} min"
 
 
-def build_report(day: str | None = None, save: bool = True, include_demo: bool = True) -> dict:
+def build_report(day: str | None = None, save: bool = True, include_demo: bool = False) -> dict:
     day = day or _day()
     c = _db()
     t0 = time.mktime(time.strptime(day, "%Y-%m-%d"))
@@ -850,7 +850,7 @@ def build_example_report(day: str | None = None, base_live: dict | None = None, 
     }
 
 
-def build_vigilant_mode_telemetry(day: str | None = None, hik: dict | None = None, include_demo: bool = True) -> dict:
+def build_vigilant_mode_telemetry(day: str | None = None, hik: dict | None = None, include_demo: bool = False) -> dict:
     """
     CAMERAS VIGILANT MODE (24/7):
     Captures and structures:
@@ -1269,6 +1269,11 @@ def build_vigilant_mode_telemetry(day: str | None = None, hik: dict | None = Non
         rc_item["measured_source"] = hik_src if "IDEO" in str(rc_item.get("measured_time", "")) else "simulated_ai_example"
 
     if not include_demo:
+        # Strict zero-simulation path: strip any historical seeded/example repost text and return ONLY real telemetry
+        repost_history = [
+            rp for rp in repost_history
+            if not any(tok in (str(rp.get("summary_es") or "") + " " + str(rp.get("title_es") or "")).lower() for tok in ("217", "ejemplo", "simulated", "carlos méndez", "diana sofía"))
+        ]
         # Strict zero-simulation path: only real SQLite cam_vigilant_log + real Hik-Connect device alerts
         real_suspects = []
         for d in (hik.get("devices") or []):
@@ -1800,16 +1805,18 @@ def build_camera_pdf(day: str | None = None, mode: str = "example", lang: str = 
         return text_body.encode("utf-8")
 
 
-def get_report(day: str | None = None, mode: str | None = None, include_demo: bool = True) -> dict:
+def get_report(day: str | None = None, mode: str | None = None, include_demo: bool = False) -> dict:
     day = day or _day()
     if mode in ("example", "demo", "1", "true"):
-        return build_example_report(day, include_demo=include_demo)
+        return build_example_report(day, include_demo=True)
     c = _db()
     r = c.execute("SELECT data_json FROM cam_reports WHERE day=?", (day,)).fetchone()
     c.close()
     if r and day != _day():
         d = json.loads(r[0])
-        if include_demo and "example_report" not in d:
+        if not include_demo:
+            d["example_report"] = None
+        elif "example_report" not in d:
             d["example_report"] = build_example_report(day, base_live=d, include_demo=True)
         return d
     return build_report(day, include_demo=include_demo)  # today is always rebuilt live

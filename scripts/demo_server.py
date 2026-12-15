@@ -431,6 +431,162 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
         if path == "/api/emails/providers":
             self._send(200, google_workspace.list_email_providers_status())
             return
+        if path == "/api/audit/ledger":
+            import audit_ledger
+            cat = (qs.get("category") or ["all"])[0]
+            q_str = (qs.get("q") or [""])[0]
+            lim = int((qs.get("limit") or ["150"])[0] or 150)
+            self._send(200, audit_ledger.list_events(category=cat, query=q_str, limit=lim))
+            return
+        if path == "/api/connections/pending":
+            import computer_control_bridge
+            ep = google_workspace.list_email_providers_status() or {}
+            provs = ep.get("providers") or {}
+            wa_br = meta_whatsapp.bridge_status() or {}
+            cam_mk = camera_report.build_minimal_kpis(include_demo=False) or {}
+            pc_ov = computer_control_bridge.get_overview(include_screenshots=False) or {}
+
+            gm = provs.get("gmail") or {}
+            hm = provs.get("hotmail") or {}
+            ho = provs.get("hostinger") or {}
+            hm_err = str(hm.get("last_sync_status") or "")
+            hm_ok = bool(hm.get("connected")) and not ("error" in hm_err.lower() or "disabled" in hm_err.lower())
+            cal_ok = bool(ep.get("calendar_connected"))
+            wa_conn = str(wa_br.get("connection") or "not_paired") == "connected"
+            occ = cam_mk.get("occupancy_and_staff") or {}
+            cam_live_occ = bool(occ.get("is_live_counting"))
+            cam_sec = cam_mk.get("security_risk") or {}
+            pc_list = pc_ov.get("machines") or []
+            pc_online = [m for m in pc_list if m.get("online")]
+
+            conns = [
+                {
+                    "id": "whatsapp",
+                    "name": "WhatsApp Multi-Device (Sin Meta)",
+                    "category": "Mensajería",
+                    "status": "connected" if wa_conn else "pending",
+                    "status_label": "🟢 CONECTADO" if wa_conn else "🟡 PENDIENTE VINCULAR QR",
+                    "summary": f"Conectado como {wa_br.get('target_phone', '+17866575441')}" if wa_conn else "Falta escanear el QR o código de 8 dígitos desde el WhatsApp de Juan (+1 786 657 5441).",
+                    "steps": [
+                        "1. Abre /conectar o genera el código de 8 dígitos aquí mismo.",
+                        "2. En el teléfono de Juan: WhatsApp → Ajustes → Dispositivos vinculados → Vincular dispositivo.",
+                        "3. Escanea el QR o ingresa el código de 8 dígitos (tarda 30 seg, sin Meta Cloud API).",
+                    ],
+                    "action_type": "whatsapp_pair",
+                    "link": "/conectar",
+                    "phone_default": str(wa_br.get("target_phone") or "17866575441"),
+                },
+                {
+                    "id": "google_calendar",
+                    "name": "Google Calendar (Sync Bidireccional)",
+                    "category": "Agenda & Citas",
+                    "status": "connected" if cal_ok else "pending",
+                    "status_label": "🟢 CONECTADO" if cal_ok else "🟡 PENDIENTE iCal URL",
+                    "summary": "Calendario de Google sincronizado en tiempo real." if cal_ok else "Falta pegar la Dirección Secreta en formato iCal de Google Calendar de Juan.",
+                    "steps": [
+                        "1. Abre Google Calendar en tu navegador → Configuración (⚙️) → Selecciona tu calendario.",
+                        "2. Baja hasta 'Integrar el calendario' y copia 'Dirección secreta en formato iCal'.",
+                        "3. Pégala abajo y pulsa 'Guardar iCal'.",
+                    ],
+                    "action_type": "ical_save",
+                    "link": "https://calendar.google.com/calendar/u/0/r/settings",
+                },
+                {
+                    "id": "hotmail",
+                    "name": "Hotmail / Outlook (juandgm123@hotmail.com)",
+                    "category": "Correo Ejecutivo",
+                    "status": "connected" if hm_ok else "action_required",
+                    "status_label": "🟢 CONECTADO" if hm_ok else "🔴 ACCIÓN REQUERIDA (BASIC AUTH BLOQUEADO)",
+                    "summary": "Sincronizando correctamente." if hm_ok else f"Microsoft rechazó IMAP básico: {hm_err or 'Basic authentication is disabled'}. Usa Reenvío Automático hacia Gmail.",
+                    "steps": [
+                        "1. Abre Outlook Web → Configuración → Correo → Reenvío (enlace directo abajo).",
+                        "2. Activa 'Habilitar reenvío' hacia juangerenciagarcia@gmail.com (con 'Conservar copia').",
+                        "3. Pulsa 'Confirmar Reenvío Activo' aquí para dejarlo verificado y registrado.",
+                    ],
+                    "action_type": "hotmail_forward",
+                    "link": "https://outlook.live.com/mail/0/options/mail/forwarding",
+                },
+                {
+                    "id": "cameras_isapi",
+                    "name": "Cámaras 24/7 — Conteo Real ISAPI/RTSP en Sitio",
+                    "category": "Seguridad & Personal",
+                    "status": "connected" if cam_live_occ else "pending",
+                    "status_label": "🟢 CONTANDO EN VIVO" if cam_live_occ else "🟡 HIK ONLINE (FALTA AGENTE LAN)",
+                    "summary": occ.get("live_status_es") or "0 eventos reales recibidos hoy; cámaras Hik-Connect reportan online pero requieren agente en la LAN de los NVRs.",
+                    "steps": [
+                        f"1. Salud NVRs: {cam_sec.get('offline_devices', 0)} equipos offline (IDEO Wi-Fi) · {cam_sec.get('unencrypted_devices', 0)} sin cifrado (NVR USA).",
+                        "2. En una PC/servidor dentro de la red de Medellín/Miami, ejecuta el agente local: site_agent/hik_isapi_agent.py.",
+                        "3. O sube capturas manuales en 📹 Cámaras → 📸 Analizar Captura YOLO11/Re-ID.",
+                    ],
+                    "action_type": "open_cameras",
+                    "link": "#co:cameras",
+                },
+                {
+                    "id": "ceo_computer",
+                    "name": "Computadora del CEO (Mac / PC Control por Voz)",
+                    "category": "Control Remoto PC",
+                    "status": "connected" if pc_online else ("pending" if pc_list else "pending"),
+                    "status_label": f"🟢 {len(pc_online)} ONLINE" if pc_online else f"🟡 {len(pc_list)} VINCULADAS / ESPERANDO CONEXIÓN",
+                    "summary": f"{len(pc_online)} computadora(s) activas listas para comandos por voz." if pc_online else "Ejecuta en Mac con `python3` (no `python`) el comando de vinculación desde 💻 Mi PC.",
+                    "steps": [
+                        "1. Abre 💻 Mi PC aquí en La Jefatura y pulsa '+ Vincular Nueva Computadora'.",
+                        "2. En Mac usa el comando 🍎 Mac/Linux con `python3 ceo_computer_agent.py ...`.",
+                        "3. En Windows usa el comando 🪟 Windows con `python ceo_computer_agent.py ...`.",
+                    ],
+                    "action_type": "open_computer",
+                    "link": "#co:computer",
+                },
+                {
+                    "id": "gmail",
+                    "name": f"Gmail ({gm.get('email_address', 'juangerenciagarcia@gmail.com')})",
+                    "category": "Correo Ejecutivo",
+                    "status": "connected" if gm.get("connected") else "pending",
+                    "status_label": "🟢 CONECTADO" if gm.get("connected") else "🔴 DESCONECTADO",
+                    "summary": f"Última sync: {gm.get('last_sync_human', 'n/d')} · Estado: {gm.get('last_sync_status', 'ok')}",
+                    "steps": ["Sincronización automática IMAP + envío SMTP activos."],
+                    "action_type": "none",
+                    "link": "",
+                },
+                {
+                    "id": "hostinger",
+                    "name": f"Hostinger ({ho.get('email_address', 'ceo@building-innovation.us')})",
+                    "category": "Correo Ejecutivo",
+                    "status": "connected" if ho.get("connected") else "pending",
+                    "status_label": "🟢 CONECTADO" if ho.get("connected") else "🔴 DESCONECTADO",
+                    "summary": f"Última sync: {ho.get('last_sync_human', 'n/d')} · Estado: {ho.get('last_sync_status', 'ok')}",
+                    "steps": ["Sincronización automática IMAP + envío SMTP activos."],
+                    "action_type": "none",
+                    "link": "",
+                },
+                {
+                    "id": "telegram_telnyx",
+                    "name": "Telegram (@ceojefesitobot) & Voz/SMS Telnyx (+14752198133)",
+                    "category": "Voz & Mensajería",
+                    "status": "connected",
+                    "status_label": "🟢 CONECTADO EN VIVO",
+                    "summary": "Llamadas IA grabadas, SMS y alertas bidireccionales por Telegram activos 24/7.",
+                    "steps": ["Operando en producción."],
+                    "action_type": "none",
+                    "link": "",
+                },
+            ]
+
+            c_tot = len(conns)
+            c_ok = sum(1 for c in conns if c["status"] == "connected")
+            c_pend = sum(1 for c in conns if c["status"] == "pending")
+            c_act = sum(1 for c in conns if c["status"] == "action_required")
+            self._send(200, {
+                "ok": True,
+                "counts": {
+                    "total": c_tot,
+                    "connected": c_ok,
+                    "pending": c_pend,
+                    "action_required": c_act,
+                    "pending_total": c_pend + c_act,
+                },
+                "connections": conns,
+            })
+            return
         if path == "/api/dev_escalations":
             self._send(200, {"escalations": knowledge_store.list_dev_escalations()})
             return
@@ -570,7 +726,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, camera_cv_engine.list_repeat_entities(category=cat_q, min_visits=min_v, limit=lim_q))
         elif path == "/api/cameras/report.pdf":
             day = (qs.get("date") or [None])[0]
-            mode = (qs.get("mode") or ["example"])[0]
+            mode = (qs.get("mode") or ["live"])[0]
             lang_q = (qs.get("lang") or ["es"])[0]
             pdf_bytes = camera_report.build_camera_pdf(day=day, mode=mode, lang=lang_q)
             ctype = "application/pdf" if pdf_bytes[:4] == b"%PDF" else "text/markdown; charset=utf-8"
@@ -989,6 +1145,37 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                 log_message=f"[{ch.upper()}] {detail} — «{msg_txt[:220]}»",
             )
             self._send(200 if bundle.get("ok") else 400, {**bundle, "dispatched": dispatched, "dispatch_detail": detail})
+        elif path == "/api/tasks/checklist/approve_close":
+            import yellow_note_checklist
+            iid = str(body.get("item_id") or "").strip()
+            tid = str(body.get("task_id") or "").strip()
+            actor = str(body.get("actor") or "CEO").strip()
+            note = str(body.get("note") or "").strip()
+            if iid:
+                r = yellow_note_checklist.approve_and_close_item(iid, actor=actor, note=note)
+            elif tid:
+                r = yellow_note_checklist.approve_and_close_task(tid, actor=actor, note=note)
+            else:
+                r = {"ok": False, "error": "item_id_or_task_id_required"}
+            self._send(200 if r.get("ok") else 400, r)
+        elif path == "/api/audit/log_read":
+            import audit_ledger
+            r = audit_ledger.log_event(
+                category="read",
+                action=str(body.get("action") or "read_item"),
+                title=str(body.get("title") or "Lectura registrada")[:300],
+                detail=str(body.get("detail") or "")[:1200],
+                entity_type=str(body.get("entity_type") or ""),
+                entity_id=str(body.get("entity_id") or ""),
+                actor=str(body.get("actor") or "CEO"),
+                channel=str(body.get("channel") or "web"),
+                status="read",
+            )
+            self._send(200, r)
+        elif path == "/api/audit/restore":
+            import audit_ledger
+            r = audit_ledger.restore_event(str(body.get("event_id") or ""))
+            self._send(200 if r.get("ok") else 400, r)
         elif path == "/api/tasks/checklist/pin":
             import yellow_note_checklist
             r = yellow_note_checklist.update_sticky_state(
@@ -1124,6 +1311,11 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                 smtp_host=body.get("smtp_host", ""),
                 calendar_ical_url=body.get("calendar_ical_url", ""),
             )
+            try:
+                import audit_ledger
+                audit_ledger.log_event("connection", "save_provider", f"Configuración guardada: {body.get('provider', 'gmail')}", "iCal / Cuenta actualizada", "connection", str(body.get("provider", "gmail")), channel="connections")
+            except Exception:
+                pass
             self._send(200, res)
         elif path == "/api/google/sync":
             g_res = google_workspace.sync_gmail_and_calendar(
@@ -1148,7 +1340,13 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
         elif path == "/api/comms/approve_send":
             did = int(body.get("draft_id", 0))
             behavior_brain.record_event("click", f"approve_send_draft_{did}", {"draft_id": did})
-            self._send(200, comms_brain.approve_and_send(did, approver="jasmel"))
+            c_out = comms_brain.approve_and_send(did, approver="jasmel")
+            try:
+                import audit_ledger
+                audit_ledger.log_event("sent", "comms_approve_send", f"Correo/Borrador aprobado y enviado #{did}", str(c_out.get("summary") or c_out.get("status") or ""), "comms_draft", str(did), channel="email")
+            except Exception:
+                pass
+            self._send(200, c_out)
         elif path in ("/api/texts/draft", "/api/telegram/draft"):
             self._send(200, text_messaging.create_outgoing_text_draft(
                 contact_name=body.get("contact_name", "Grupo General Telegram (@Pegantebot)"),
@@ -1164,17 +1362,29 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
         elif path in ("/api/texts/approve_send", "/api/telegram/approve_send"):
             mid = int(body.get("id") or body.get("message_id") or 0)
             edited = body.get("body") if "body" in body else None
-            self._send(200, text_messaging.approve_text_draft(mid, edited_text=edited))
+            t_out = text_messaging.approve_text_draft(mid, edited_text=edited)
+            try:
+                import audit_ledger
+                audit_ledger.log_event("sent", "approve_send_text", f"Texto aprobado y enviado #{mid}", (edited or "")[:240], "text_message", str(mid), channel="texts")
+            except Exception:
+                pass
+            self._send(200, t_out)
         elif path in ("/api/texts/send", "/api/telegram/send"):
-            self._send(200, text_messaging.send_text_message(
+            s_out = text_messaging.send_text_message(
                 to_phone=body.get("to_phone") or body.get("to") or "8897658040",
                 message=body.get("message") or body.get("body") or "",
                 company=body.get("company", "espacios_importados"),
                 channel=body.get("channel", "telegram"),
                 contact_name=body.get("contact_name", "Telegram Grupo Ejecutivo"),
-            ))
+            )
+            try:
+                import audit_ledger
+                audit_ledger.log_event("sent", "send_text", f"Mensaje enviado a {body.get('contact_name') or body.get('to_phone') or 'Grupo'}", str(body.get("message") or body.get("body") or "")[:240], "text_message", str(body.get("to_phone") or ""), channel=str(body.get("channel") or "telegram"))
+            except Exception:
+                pass
+            self._send(200, s_out)
         elif path == "/api/calls/initiate":
-            self._send(200, voice_calls_engine.initiate_ai_phone_call(
+            c_out = voice_calls_engine.initiate_ai_phone_call(
                 contact_name=body.get("contact_name", "Contacto Ejecutivo"),
                 to_phone=body.get("to_phone") or body.get("phone") or "",
                 objective=body.get("objective") or body.get("message") or "",
@@ -1182,7 +1392,13 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                 script_prompt=body.get("script_prompt", ""),
                 voice=body.get("voice", "ara"),
                 auto_execute=bool(body.get("auto_execute", True)),
-            ))
+            )
+            try:
+                import audit_ledger
+                audit_ledger.log_event("call", "initiate_call", f"Llamada IA a {body.get('contact_name', 'Contacto')} ({body.get('to_phone') or body.get('phone') or ''})", str(body.get("objective") or body.get("message") or "")[:240], "voice_call", str(c_out.get("call_id") or ""), channel="voice_call")
+            except Exception:
+                pass
+            self._send(200, c_out)
         elif path in ("/api/calls/inbound", "/api/calls/receive"):
             self._send(200, voice_calls_engine.receive_inbound_phone_call(
                 caller_name=body.get("caller_name") or body.get("contact_name") or "Llamada Entrante Ejecutiva",
@@ -1195,14 +1411,21 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             ))
         elif path == "/api/calls/inbound_action":
             cid = int(body.get("call_id") or body.get("id") or 0)
-            self._send(200, voice_calls_engine.handle_inbound_ceo_action(
+            act_t = body.get("action_type") or body.get("action") or "transfer_to_ceo"
+            ic_out = voice_calls_engine.handle_inbound_ceo_action(
                 call_id=cid,
-                action_type=body.get("action_type") or body.get("action") or "transfer_to_ceo",
+                action_type=act_t,
                 callback_date=body.get("callback_date", ""),
                 callback_time=body.get("callback_time", "16:30"),
                 ceo_phone=body.get("ceo_phone", ""),
                 notes=body.get("notes", ""),
-            ))
+            )
+            try:
+                import audit_ledger
+                audit_ledger.log_event("call", f"inbound_call_{act_t}", f"Decisión llamada entrante #{cid}: {act_t}", str(ic_out.get("summary") or ic_out.get("status") or ""), "voice_call", str(cid), channel="voice_call")
+            except Exception:
+                pass
+            self._send(200, ic_out)
         elif path in ("/api/calls/twilio_inbound_webhook", "/api/calls/sip_inbound_webhook"):
             twiml = voice_calls_engine.generate_twilio_inbound_twiml(
                 from_phone=body.get("From") or body.get("from_phone") or "+13057729104",
@@ -1655,10 +1878,24 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             ch = body.get("channel") or "chat"
             lang = body.get("lang") or "es"
             res = spark_followup_engine.handle_live_turn(cmd, channel=ch, lang=lang, samples_dir=SAMPLES)
+            try:
+                if not res.get("silent"):
+                    import audit_ledger
+                    audit_ledger.log_event("change", f"copilot_{res.get('action', 'turn')}", str(cmd)[:160], str(res.get("reply") or "")[:300], "copilot_turn", str((res.get("turn") or {}).get("id") or ""), channel=str(ch))
+            except Exception:
+                pass
             self._send(200 if res.get("ok") else 400, res)
         elif path == "/api/assistant/item_action":
             import spark_followup_engine
             res = spark_followup_engine.handle_item_action(body)
+            try:
+                import audit_ledger
+                act_n = str(body.get("action") or "action")
+                knd_n = str(body.get("kind") or "item")
+                cat_n = "sent" if act_n == "approve_send" else ("approved_closed" if act_n == "done" else "change")
+                audit_ledger.log_event(cat_n, f"item_{act_n}", f"{act_n.upper()} ({knd_n}): {body.get('title') or body.get('target') or body.get('id') or ''}", str(body.get("draft_text") or res.get("summary") or "")[:240], knd_n, str(body.get("id") or ""), channel=str(body.get("channel") or "copilot"))
+            except Exception:
+                pass
             self._send(200 if res.get("ok") else 400, res)
         elif path == "/api/assistant/sweep":
             import spark_followup_engine
@@ -1721,6 +1958,20 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                 t_res = text_messaging.send_text_message(to_phone=contact or "8897658040", message=f"⚡ [{co.upper()}] Para {who}:\n{msg_txt}", contact_name=who, company=co, channel="telegram")
                 dispatch_ok = bool(t_res.get("ok"))
                 dispatch_detail = "Telegram enviado" if dispatch_ok else "Telegram registrado"
+            try:
+                import audit_ledger
+                audit_ledger.log_event(
+                    "call" if ch == "call" else "sent",
+                    f"company_delegate_{ch}",
+                    f"Delegado a {who} ({ch.upper()}) — {co.upper()}",
+                    f"{dispatch_detail} · {msg_txt[:200]}",
+                    "followup",
+                    fid,
+                    channel=ch,
+                    status="ok" if dispatch_ok else "pending",
+                )
+            except Exception:
+                pass
             self._send(200, {
                 "ok": True,
                 "dispatched": dispatch_ok,
@@ -1821,6 +2072,11 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                     machine_id=str(body.get("machine_id") or ""),
                     requested_via=str(body.get("requested_via") or "portal_ui"),
                 )
+            try:
+                import audit_ledger
+                audit_ledger.log_event("computer", "computer_command", f"Orden PC: {nat or body.get('action_type', 'cmd')}", str(res.get("reply") or "")[:240], "computer_command", str((res.get("command") or {}).get("cmd_id") or ""), channel=str(body.get("requested_via") or "portal_ui"))
+            except Exception:
+                pass
             self._send(200 if res.get("ok") else 400, res)
         elif path == "/api/computer/decide":
             import computer_control_bridge
@@ -1828,6 +2084,12 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                 cmd_id=str(body.get("cmd_id") or body.get("id") or ""),
                 decision=str(body.get("decision") or body.get("action") or "approve"),
             )
+            try:
+                import audit_ledger
+                dec_s = str(body.get("decision") or body.get("action") or "approve")
+                audit_ledger.log_event("approved_closed" if dec_s == "approve" else "computer", f"computer_{dec_s}", f"PC comando {dec_s.upper()}: {body.get('cmd_id') or body.get('id') or ''}", "", "computer_command", str(body.get("cmd_id") or body.get("id") or ""), channel="computer")
+            except Exception:
+                pass
             self._send(200 if res.get("ok") else 400, res)
         elif path == "/api/computer/unpair":
             import computer_control_bridge

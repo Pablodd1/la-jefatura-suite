@@ -439,14 +439,16 @@
           <span class="lj-yn-save-pill" id="ljYnSaveBadge">✓ Guardado</span>
         </div>
         <div class="lj-yn-hdr-btns">
+          <button type="button" class="lj-yn-ibtn" id="ljYnOpenAuditBtn" title="Ver Auditoría Total de transacciones, enviados, lecturas y aprobados">📋 Auditoría</button>
           <button type="button" class="lj-yn-ibtn" id="ljYnSizeBtn" title="Alternar tamaño Grande / Compacto">🔍 Grande</button>
           <button type="button" class="lj-yn-ibtn" id="ljYnMinBtn" title="Minimizar en esquina">_ Minimizar</button>
           <button type="button" class="lj-yn-ibtn" id="ljYnUnpinBtn" title="Desfijar de la pantalla">✕</button>
         </div>
       </div>
       <div class="lj-yn-body">
-        <div style="display:flex;gap:6px;align-items:center">
-          <select id="ljYnTaskSelect" class="lj-yn-select" style="flex:1"></select>
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+          <select id="ljYnTaskSelect" class="lj-yn-select" style="flex:1;min-width:160px"></select>
+          <button type="button" class="lj-yn-ibtn" id="ljYnApproveTaskBtn" style="padding:7px 10px;background:#dcfce7;color:#14532d;border-color:#16a34a" title="Aprobar y cerrar esta tarea (se quita de la lista y queda registrada en Auditoría Total)">✅ Cerrar Tarea</button>
           <button type="button" class="lj-yn-ibtn" id="ljYnNewTaskBtn" style="padding:7px 10px;background:#fef08a">+ Nueva Tarea</button>
         </div>
         <div id="ljYnNewTaskBox" style="display:none;gap:6px;flex-direction:column;background:rgba(255,255,255,0.75);padding:8px;border-radius:8px;border:1px solid #ca8a04">
@@ -746,6 +748,7 @@
             </button>
             <button type="button" class="lj-yn-ibtn" data-toggle-ea="${esc(it.item_id)}" style="font-size:10.5px;padding:2px 7px;background:${isOpenEa ? "#422006" : "#fef08a"};color:${isOpenEa ? "#fef08a" : "#422006"}">⚡ ${isOpenEa ? "Cerrar" : "Asignar / Resolver"}</button>
             <button type="button" class="lj-yn-ibtn" data-open-ireply="${esc(it.item_id)}" style="font-size:10.5px;padding:2px 7px">💬 +Respuesta${itemReplies.length ? ` (${itemReplies.length})` : ""}</button>
+            <button type="button" class="lj-yn-ibtn" data-approve-close-item="${esc(it.item_id)}" style="font-size:10.5px;padding:2px 7px;background:#dcfce7;color:#14532d;border-color:#16a34a" title="Aprobar y cerrar (se quita de la lista y se registra en Auditoría Total)">✅ Aprobar / Cerrar</button>
           </div>
           ${eaPanelHtml}
           <div class="lj-yn-ireply-form" id="ljYnIReply_${esc(it.item_id)}" style="display:none;padding-left:26px;gap:4px;flex-wrap:wrap">
@@ -763,6 +766,32 @@
           const iid = el.dataset.toggleEa;
           STATE.expandedItemId = (STATE.expandedItemId === iid) ? "" : iid;
           renderYellowPad();
+        };
+      });
+
+      box.querySelectorAll("[data-approve-close-item]").forEach((btn) => {
+        btn.onclick = () => {
+          const iid = btn.dataset.approveCloseItem;
+          btn.disabled = true;
+          setSaveStatus("Cerrando y auditando…");
+          fetch("/api/tasks/checklist/approve_close", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ item_id: iid, actor: "CEO" }),
+          })
+            .then((r) => r.json())
+            .then((b) => {
+              if (b && b.ok) {
+                STATE.activeBundle = b;
+                if (STATE.expandedItemId === iid) STATE.expandedItemId = "";
+                setSaveStatus("✅ Aprobado y guardado en Auditoría");
+                refreshAllNotes(false);
+                if (window.LJWorkspace && typeof window.LJWorkspace.refreshBadges === "function") {
+                  window.LJWorkspace.refreshBadges();
+                }
+              }
+            })
+            .catch(() => { btn.disabled = false; });
         };
       });
 
@@ -1139,6 +1168,42 @@
       STATE.expandedItemId = "";
       openForTask(ev.target.value);
     };
+
+    const auditBtn = document.getElementById("ljYnOpenAuditBtn");
+    if (auditBtn) {
+      auditBtn.onclick = () => {
+        if (typeof window.ljSetWorkspaceView === "function") window.ljSetWorkspaceView("co:audit");
+      };
+    }
+
+    const appTaskBtn = document.getElementById("ljYnApproveTaskBtn");
+    if (appTaskBtn) {
+      appTaskBtn.onclick = () => {
+        const tid = STATE.activeTaskId || "PINNED-MASTER";
+        appTaskBtn.disabled = true;
+        setSaveStatus("Cerrando tarea y auditando…");
+        fetch("/api/tasks/checklist/approve_close", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ task_id: tid, actor: "CEO" }),
+        })
+          .then((r) => r.json())
+          .then((res) => {
+            if (res && res.ok) {
+              STATE.activeTaskId = "";
+              STATE.activeBundle = null;
+              STATE.expandedItemId = "";
+              setSaveStatus("✅ Tarea cerrada y registrada en Auditoría");
+              refreshAllNotes(false);
+              if (window.LJWorkspace && typeof window.LJWorkspace.refreshBadges === "function") {
+                window.LJWorkspace.refreshBadges();
+              }
+              if (typeof window.ljRefreshCleanPlanner === "function") window.ljRefreshCleanPlanner();
+            }
+          })
+          .finally(() => { appTaskBtn.disabled = false; });
+      };
+    }
 
     const chkUrgEl = document.getElementById("ljYnChkUrgent");
     if (chkUrgEl) chkUrgEl.onchange = (ev) => { STATE.onlyUrgent = Boolean(ev.target.checked); renderYellowPad(); };

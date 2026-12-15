@@ -62,6 +62,9 @@ CREATE TABLE IF NOT EXISTS task_checklists (
     resolution_text TEXT DEFAULT '',
     resolution_status TEXT DEFAULT 'pending',
     resolved_at REAL,
+    archived INTEGER DEFAULT 0,
+    approved_at REAL,
+    approved_by TEXT DEFAULT '',
     created_at REAL,
     updated_at REAL
 );
@@ -110,6 +113,9 @@ def _ensure_columns(conn: sqlite3.Connection) -> None:
         ("resolution_text", "TEXT DEFAULT ''"),
         ("resolution_status", "TEXT DEFAULT 'pending'"),
         ("resolved_at", "REAL"),
+        ("archived", "INTEGER DEFAULT 0"),
+        ("approved_at", "REAL"),
+        ("approved_by", "TEXT DEFAULT ''"),
     ]
     for col_name, col_def in migrations:
         if col_name not in cols:
@@ -145,6 +151,38 @@ def _fmt_ts(ts: float | None) -> str:
 
 def _iso_now() -> str:
     return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
+
+
+def _audit_safe(
+    category: str,
+    action: str,
+    title: str,
+    detail: str = "",
+    entity_type: str = "",
+    entity_id: str = "",
+    actor: str = "CEO",
+    channel: str = "yellow_note",
+    status: str = "ok",
+    undo_payload: dict[str, Any] | None = None,
+    db_path: str | None = None,
+) -> None:
+    try:
+        import audit_ledger
+        audit_ledger.log_event(
+            category=category,
+            action=action,
+            title=title,
+            detail=detail,
+            entity_type=entity_type,
+            entity_id=entity_id,
+            actor=actor,
+            channel=channel,
+            status=status,
+            undo_payload=undo_payload,
+            db_path=db_path,
+        )
+    except Exception:
+        pass
 
 
 def infer_channel_tag(text: str, explicit_tag: str = "") -> str:
@@ -258,7 +296,7 @@ def get_task_note_bundle(task_id: str, db_path: str | None = None) -> dict[str, 
     t_row = conn.execute("SELECT * FROM tasks WHERE id=?", (tid,)).fetchone()
     s_row = conn.execute("SELECT * FROM yellow_sticky_notes WHERE task_id=?", (tid,)).fetchone()
     items_rows = conn.execute(
-        "SELECT * FROM task_checklists WHERE task_id=? ORDER BY checked ASC, position ASC, created_at ASC",
+        "SELECT * FROM task_checklists WHERE task_id=? AND COALESCE(archived, 0)=0 ORDER BY checked ASC, position ASC, created_at ASC",
         (tid,),
     ).fetchall()
     reply_rows = conn.execute(
@@ -323,10 +361,11 @@ def get_task_note_bundle(task_id: str, db_path: str | None = None) -> dict[str, 
 def list_all_yellow_notes(db_path: str | None = None) -> dict[str, Any]:
     """Return all tasks with checklist summaries plus all pinned Yellow Sticky Notes."""
     conn = _con(db_path)
-    tasks_rows = conn.execute("SELECT * FROM tasks ORDER BY CASE WHEN status='done' THEN 1 ELSE 0 END, rowid DESC LIMIT 80").fetchall()
-    chk_rows = conn.execute("SELECT * FROM task_checklists ORDER BY checked ASC, position ASC, created_at ASC").fetchall()
+    tasks_rows = conn.execute("SELECT * FROM tasks WHERE COALESCE(status, 'pending') != 'done' ORDER BY rowid DESC LIMIT 80").fetchall()
+    chk_rows = conn.execute("SELECT * FROM task_checklists WHERE COALESCE(archived, 0)=0 ORDER BY checked ASC, position ASC, created_at ASC").fetchall()
     sticky_rows = conn.execute("SELECT * FROM yellow_sticky_notes").fetchall()
     reply_rows = conn.execute("SELECT * FROM yellow_note_replies ORDER BY created_at DESC LIMIT 300").fetchall()
+    closed_task_ids = {r[0] for r in conn.execute("SELECT id FROM tasks WHERE status='done'").fetchall()}
     conn.close()
 
     replies_by_task: dict[str, list[dict[str, Any]]] = {}
@@ -348,7 +387,7 @@ def list_all_yellow_notes(db_path: str | None = None) -> dict[str, Any]:
     # Include any virtual sticky note IDs (e.g. PINNED-MASTER) not yet in tasks table
     all_ids: list[str] = list(task_map.keys())
     for extra_id in list(sticky_map.keys()) + list(by_task.keys()) + list(replies_by_task.keys()):
-        if extra_id not in task_map and extra_id not in all_ids:
+        if extra_id not in task_map and extra_id not in all_ids and extra_id not in closed_task_ids:
             all_ids.insert(0, extra_id)
 
     summaries: list[dict[str, Any]] = []
@@ -444,6 +483,7 @@ def add_checklist_item(
         )
     conn.commit()
     conn.close()
+    _audit_safe("change", "add_checklist_item", f"Nota Amarilla: +punto «{clean_txt[:120]}»", f"Tag={tag}, Tarea={tid}", "yellow_note_item", iid, db_path=db_path)
     bundle = get_task_note_bundle(tid, db_path=db_path)
     return {**bundle, "added_item_id": iid}
 
@@ -469,6 +509,7 @@ def toggle_checklist_item(
     )
     conn.commit()
     conn.close()
+    _audit_safe("change", "toggle_checklist_item", f"Checklist {'completado' if new_val else 'reabierto'} ({iid})", f"Tarea={tid}", "yellow_note_item", iid, db_path=db_path)
     return get_task_note_bundle(tid, db_path=db_path)
 
 
@@ -477,15 +518,17 @@ def delete_checklist_item(item_id: str, db_path: str | None = None) -> dict[str,
     if not iid:
         return {"ok": False, "error": "item_id_required"}
     conn = _con(db_path)
-    row = conn.execute("SELECT task_id FROM task_checklists WHERE item_id=?", (iid,)).fetchone()
+    row = conn.execute("SELECT task_id, text FROM task_checklists WHERE item_id=?", (iid,)).fetchone()
     if not row:
         conn.close()
         return {"ok": False, "error": "item_not_found"}
     tid = row["task_id"]
+    item_txt = row["text"] or iid
     conn.execute("DELETE FROM task_checklists WHERE item_id=?", (iid,))
     conn.execute("DELETE FROM yellow_note_replies WHERE item_id=?", (iid,))
     conn.commit()
     conn.close()
+    _audit_safe("change", "delete_checklist_item", f"Eliminado de Nota Amarilla: {item_txt[:140]}", f"Tarea={tid}", "yellow_note_item", iid, db_path=db_path)
     return get_task_note_bundle(tid, db_path=db_path)
 
 
@@ -544,6 +587,7 @@ def set_item_dispatch_status(
             )
     conn.commit()
     conn.close()
+    _audit_safe("sent" if next_status == "sent" else ("reply" if next_status == "replied" else "change"), "dispatch_light", f"Estado {next_status.upper()} ({iid})", clean_note or f"Canal={ch_val}", "yellow_note_item", iid, channel=ch_val or "yellow_note", db_path=db_path)
     bundle = get_task_note_bundle(tid, db_path=db_path)
     return {**bundle, "updated_item_id": iid, "dispatch_status": next_status}
 
@@ -608,6 +652,7 @@ def log_task_reply(
     )
     conn.commit()
     conn.close()
+    _audit_safe("sent" if dir_clean == "sent" else "reply", "log_reply", f"{snd_val}: {clean_msg[:130]}", f"Tarea={tid} Item={iid or '-'} Canal={ch_val or 'whatsapp'}", "yellow_note_reply", rid, actor=snd_val, channel=ch_val or "whatsapp", db_path=db_path)
     bundle = get_task_note_bundle(tid, db_path=db_path)
     return {**bundle, "reply_id": rid}
 
@@ -638,6 +683,7 @@ def toggle_item_urgent(
     )
     conn.commit()
     conn.close()
+    _audit_safe("change", "toggle_urgent", f"Urgencia {'ACTIVADA' if next_urg else 'desactivada'} ({iid})", f"Tarea={tid}", "yellow_note_item", iid, db_path=db_path)
     bundle = get_task_note_bundle(tid, db_path=db_path)
     return {**bundle, "updated_item_id": iid, "is_urgent": bool(next_urg)}
 
@@ -691,6 +737,8 @@ def update_item_assignment_meta(
         )
     conn.commit()
     conn.close()
+    aud_cat = "call" if (channel or "").lower() == "call" else ("sent" if disp == "sent" else "change")
+    _audit_safe(aud_cat, f"assign_{channel or 'task'}", f"Asignado a {assigned_to or contact or 'Equipo'} ({disp.upper()})", log_message or f"Item={iid}", "yellow_note_item", iid, channel=channel or "yellow_note", status="ok" if disp == "sent" else "pending", db_path=db_path)
     return get_task_note_bundle(tid, db_path=db_path)
 
 
@@ -739,8 +787,99 @@ def update_item_resolution(
     )
     conn.commit()
     conn.close()
+    _audit_safe("change", "update_resolution", f"Resolución ({st_clean}) en {iid}: {clean_res[:130]}", f"Sender={snd_val}, Canal={ch_val}", "yellow_note_item", iid, actor=snd_val, channel=ch_val, db_path=db_path)
     bundle = get_task_note_bundle(tid, db_path=db_path)
     return {**bundle, "updated_item_id": iid, "reply_id": rid}
+
+
+def approve_and_close_item(
+    item_id: str,
+    actor: str = "CEO",
+    note: str = "",
+    db_path: str | None = None,
+) -> dict[str, Any]:
+    """Approve & Close a single checklist item: removes from Nota Amarilla and logs to Master Audit Ledger."""
+    iid = (item_id or "").strip()
+    if not iid:
+        return {"ok": False, "error": "item_id_required"}
+    conn = _con(db_path)
+    row = conn.execute("SELECT task_id, text, assigned_to, sent_channel FROM task_checklists WHERE item_id=?", (iid,)).fetchone()
+    if not row:
+        conn.close()
+        return {"ok": False, "error": "item_not_found"}
+    tid = row["task_id"]
+    txt = row["text"] or iid
+    now = time.time()
+    conn.execute(
+        """UPDATE task_checklists
+           SET checked=1, archived=1, resolution_status='resolved',
+               resolved_at=COALESCE(resolved_at, ?), approved_at=?, approved_by=?,
+               resolution_text=CASE WHEN ?!='' THEN ? ELSE resolution_text END,
+               updated_at=?
+           WHERE item_id=?""",
+        (now, now, (actor or "CEO").strip()[:80], (note or "").strip(), (note or "").strip()[:1500], now, iid),
+    )
+    conn.commit()
+    conn.close()
+    _audit_safe(
+        "approved_closed",
+        "approve_close_item",
+        f"✅ Aprobado / Cerrado: {txt[:160]}",
+        f"Tarea={tid} · Por={actor}" + (f" · Nota: {note[:200]}" if note else ""),
+        entity_type="yellow_note_item",
+        entity_id=iid,
+        actor=actor,
+        channel="yellow_note",
+        status="closed",
+        undo_payload={"item_id": iid, "task_id": tid},
+        db_path=db_path,
+    )
+    bundle = get_task_note_bundle(tid, db_path=db_path)
+    return {**bundle, "closed_item_id": iid}
+
+
+def approve_and_close_task(
+    task_id: str,
+    actor: str = "CEO",
+    note: str = "",
+    db_path: str | None = None,
+) -> dict[str, Any]:
+    """Approve & Close an entire task from Nota Amarilla and log permanently in Master Audit Ledger."""
+    tid = (task_id or "").strip()
+    if not tid:
+        return {"ok": False, "error": "task_id_required"}
+    conn = _con(db_path)
+    t_row = conn.execute("SELECT title FROM tasks WHERE id=?", (tid,)).fetchone()
+    t_title = (t_row["title"] if t_row else None) or tid
+    now = time.time()
+    conn.execute("UPDATE tasks SET status='done', done=? WHERE id=?", (now, tid))
+    conn.execute(
+        "UPDATE task_checklists SET archived=1, checked=1, approved_at=COALESCE(approved_at, ?), approved_by=?, updated_at=? WHERE task_id=?",
+        (now, (actor or "CEO").strip()[:80], now, tid),
+    )
+    conn.execute(
+        """INSERT INTO yellow_sticky_notes (task_id, pinned_on_screen, minimized, expanded_big, paper_note_text, pos_x, pos_y, updated_at)
+           VALUES (?, 0, 1, 1, '', -1, -1, ?)
+           ON CONFLICT(task_id) DO UPDATE SET pinned_on_screen=0, minimized=1, updated_at=excluded.updated_at""",
+        (tid, now),
+    )
+    conn.commit()
+    conn.close()
+    _audit_safe(
+        "approved_closed",
+        "approve_close_task",
+        f"✅ Tarea Aprobada y Cerrada: {t_title[:160]}",
+        f"ID={tid} · Por={actor}" + (f" · Nota: {note[:200]}" if note else ""),
+        entity_type="yellow_note_task",
+        entity_id=tid,
+        actor=actor,
+        channel="yellow_note",
+        status="closed",
+        undo_payload={"task_id": tid},
+        db_path=db_path,
+    )
+    all_notes = list_all_yellow_notes(db_path=db_path)
+    return {**all_notes, "closed_task_id": tid}
 
 
 def update_sticky_state(
@@ -837,6 +976,7 @@ def create_task_with_checklist(
         )
     conn.commit()
     conn.close()
+    _audit_safe("change", "create_task_with_checklist", f"Nueva Tarea en Nota Amarilla: {clean_title[:140]}", f"{len(items or [])} punto(s) iniciales", "yellow_note_task", tid, db_path=db_path)
     return get_task_note_bundle(tid, db_path=db_path)
 
 

@@ -917,12 +917,16 @@
     { id: "tab:calls", label: "📞 Calls", badgeId: "wtBadgeCalls" },
     { id: "tab:tasks_cal", label: "📅 Tasks & Cal", badgeId: "wtBadgePlan" },
     { id: "co:computer", label: "💻 Mi PC", badgeId: "wtBadgeComputer" },
+    { id: "co:connections", label: "🔌 Conexiones", badgeId: "wtBadgeConn" },
+    { id: "co:audit", label: "📋 Auditoría", badgeId: "wtBadgeAudit" },
   ];
 
   const VIEW_TITLES = {
     "home": "Home · Resultados del Día",
     "co:personal": "🏡 Vida Privada · Memoria Ejecutiva & Portales",
     "co:computer": "💻 Control de Mi Computadora (Voz y Chat)",
+    "co:connections": "🔌 Conexiones Pendientes · Pasos & Confirmación En Vivo",
+    "co:audit": "📋 Auditoría Total · Transacciones, Aprobados & Recuperación",
     "co:unitec": "🏛️ UNITEC USA",
     "co:building": "🏗️ BuildingApp AI",
     "co:espacios": "🏭 Espacios Importados & Pick-In",
@@ -1011,7 +1015,9 @@
       fetch("/api/cameras/status").then((r) => r.json()).catch(() => ({})),
       fetch("/api/ceo/csuite_intelligence?ai=0").then((r) => r.json()).catch(() => ({})),
       fetch("/api/os/space?space=all").then((r) => r.json()).catch(() => ({})),
-    ]).then(([q, em, tx, wa, cl, cam, intel, osSp]) => {
+      fetch("/api/connections/pending").then((r) => r.json()).catch(() => ({})),
+      fetch("/api/audit/ledger?limit=5").then((r) => r.json()).catch(() => ({})),
+    ]).then(([q, em, tx, wa, cl, cam, intel, osSp, connPend, audLeg]) => {
       if (intel && intel.ok) UI_STATE.intelCache = intel;
       if (cam && cam.ok) UI_STATE.camerasCache = cam;
       if (osSp && osSp.ok) UI_STATE.osSpaceCache = osSp;
@@ -1058,6 +1064,10 @@
       setB("wtBadgeEspacios", epCams != null ? `${epCams} Cám` : "—");
       setB("wtBadgeNexus", `${crm.leads_activos ?? 0} Leads`);
       setB("wtBadgeCameras", hcSum.total_channels != null ? `${hcSum.live_signal_channels ?? 0}/${hcSum.total_channels}` : "—");
+      const pendConn = (connPend && connPend.counts && connPend.counts.pending_total != null) ? connPend.counts.pending_total : null;
+      setB("wtBadgeConn", pendConn != null ? (pendConn > 0 ? `${pendConn} Pend` : "OK") : "—");
+      const audTot = (audLeg && audLeg.counts && audLeg.counts.total != null) ? audLeg.counts.total : null;
+      setB("wtBadgeAudit", audTot != null ? String(audTot) : "—");
 
       if (UI_STATE.activeView === "home") {
         renderHomeExtremities(q, em, tx, wa, cl, cam, intel);
@@ -1915,9 +1925,9 @@
             <div class="lj-mkpi-sub">Únicas: <b>${cvCounts.unique_people ?? 0}</b> pers. (Rep. ${cvCounts.repeat_people_entities ?? 0}) · <b>${cvCounts.unique_vehicles ?? 0}</b> carros · <b>${cvAlerts.length}</b> alertas</div>
           </div>
           <div class="lj-mkpi-card">
-            <div class="lj-mkpi-top"><span>SLA &amp; Eficiencia Demo</span>${provBadge("sim", "EJEMPLO IA")}</div>
-            <div class="lj-mkpi-val">${n.timeChecks.length ? Math.round((slaOkCount / n.timeChecks.length) * 100) + "%" : "—"}</div>
-            <div class="lj-mkpi-sub">Metas OK: <b>${slaOkCount}/${n.timeChecks.length}</b> · Uso muelles prom: <b>${dockAvgUtil}%</b> · Pausas: <b>${n.pbTot.all_break_minutes_total}m</b></div>
+            <div class="lj-mkpi-top"><span>🔒 Cifrado &amp; Discos HDD</span>${provBadge(n.unencryptedDevs.length ? "warn" : "live", n.unencryptedDevs.length ? "REVISAR CIFRADO" : "CIFRADO OK")}</div>
+            <div class="lj-mkpi-val">${esc(n.storageTb || "0 TB")}</div>
+            <div class="lj-mkpi-sub">Cifrados: <b>${Math.max(0, (n.totDev ?? n.devices.length) - n.unencryptedDevs.length)}/${n.totDev ?? n.devices.length}</b> · Sin cifrar: <b>${n.unencryptedDevs.length}</b> · Reglas SLA: <b>${slaOkCount}/${n.timeChecks.length}</b></div>
           </div>
         </div>
 
@@ -2011,7 +2021,7 @@
               <button type="button" class="lj-mini-btn pri" id="ljCamSyncNowBtn">🔄 Sincronizar</button>
               <button type="button" class="lj-mini-btn" id="ljCamPollNowBtn">⏱️ Poll SQLite</button>
               <button type="button" class="lj-mini-btn" id="ljCamRepostNowBtn">📡 Repostear (TG/Email)</button>
-              <a href="/api/cameras/report.pdf?mode=example&lang=es" target="_blank" class="lj-mini-btn" style="text-decoration:none">📄 PDF</a>
+              <a href="/api/cameras/report.pdf?mode=live&lang=es" target="_blank" class="lj-mini-btn" style="text-decoration:none">📄 PDF</a>
               <button type="button" class="lj-mini-btn" id="ljCamAlertTechBtn">💬 Técnico</button>
               <button type="button" class="lj-mini-btn" id="ljCamBackHomeBtn">← Home</button>
             </div>
@@ -2042,7 +2052,7 @@
             <div class="lj-subcard" id="ljCamEntriesCard">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
                 <h4>🚶 B. Entradas, Salidas, JEV AI (/v1/decide) &amp; Distribución 24h</h4>
-                <div style="display:flex;gap:5px;flex-wrap:wrap">${provBadge("sim")}${provBadge("target")}</div>
+                <div style="display:flex;gap:5px;flex-wrap:wrap">${provBadge(isLiveCounting ? "live" : "sqlite", isLiveCounting ? "TELEMETRÍA EN VIVO" : "SQLITE REAL (0 MOCK)")}${provBadge("target")}</div>
               </div>
               <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0 8px">
                 <input id="ljCamEntriesSearch" class="lj-search-in" style="flex:1;min-width:190px" placeholder="🔍 Filtrar entradas (cámara, sede, persona, vehículo, alerta)..." oninput="window.ljFilterCamEntries && window.ljFilterCamEntries()">
@@ -2693,6 +2703,277 @@
       });
   }
 
+  function renderConnectionsCenterPane(host) {
+    const expectedView = "co:connections";
+    host.innerHTML = `<div class="lj-focus-shell"><div class="muted">Verificando estado real de todas las conexiones e integraciones…</div></div>`;
+    fetch("/api/connections/pending")
+      .then((r) => r.json())
+      .then((res) => {
+        if (UI_STATE.activeView !== expectedView) return;
+        const conns = (res && Array.isArray(res.connections)) ? res.connections : [];
+        const cnt = (res && res.counts) || { total: conns.length, connected: 0, pending: 0, action_required: 0, pending_total: 0 };
+        const pendingList = conns.filter((c) => c.status !== "connected");
+        const connectedList = conns.filter((c) => c.status === "connected");
+
+        const renderConnCard = (c) => {
+          const isOk = c.status === "connected";
+          const isCrit = c.status === "action_required";
+          const semCls = isOk ? "ok" : (isCrit ? "crit" : "warn");
+          const borderCol = isOk ? "var(--ok)" : (isCrit ? "var(--crit)" : "var(--warn)");
+          const stepsHtml = (c.steps || []).map((st) => `<div style="font-size:12px;color:var(--txt2);line-height:1.45">${esc(st)}</div>`).join("");
+
+          let inlineTools = "";
+          if (c.action_type === "ical_save") {
+            inlineTools = `
+              <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+                <input id="ljConnIcalIn" class="lj-search-in" style="flex:1;min-width:220px" placeholder="Pega aquí la URL secreta iCal (https://calendar.google.com/calendar/ical/...)">
+                <button type="button" class="lj-mini-btn pri" id="ljConnIcalSaveBtn">💾 Guardar iCal</button>
+                <a href="${esc(c.link || "https://calendar.google.com/calendar/u/0/r/settings")}" target="_blank" rel="noopener" class="lj-mini-btn" style="text-decoration:none">🔗 Abrir Google Calendar</a>
+              </div>`;
+          } else if (c.action_type === "whatsapp_pair") {
+            inlineTools = `
+              <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+                <input id="ljConnWaPhoneIn" class="lj-search-in" style="width:170px" value="${esc(c.phone_default || "17866575441")}" placeholder="+17866575441">
+                <button type="button" class="lj-mini-btn pri" id="ljConnWaPairBtn">🔑 Generar Código 8 Dígitos</button>
+                <a href="${esc(c.link || "/conectar")}" target="_blank" rel="noopener" class="lj-mini-btn" style="text-decoration:none">📱 Abrir Escáner QR (/conectar)</a>
+              </div>
+              <div id="ljConnWaPairOut" style="display:none;margin-top:6px;padding:8px 10px;border-radius:8px;background:var(--panel);border:1px solid var(--acc);font-size:12px;font-weight:800"></div>`;
+          } else if (c.action_type === "hotmail_forward") {
+            inlineTools = `
+              <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+                <a href="${esc(c.link)}" target="_blank" rel="noopener" class="lj-mini-btn pri" style="text-decoration:none">🔗 Abrir Reenvío Outlook Web</a>
+                <button type="button" class="lj-mini-btn" id="ljConnHotmailConfirmBtn">✓ Confirmar Reenvío Activo</button>
+              </div>`;
+          } else if (c.action_type === "open_cameras") {
+            inlineTools = `
+              <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+                <button type="button" class="lj-mini-btn pri" onclick="ljSetWorkspaceView('co:cameras')">📹 Abrir Cámaras &amp; Subir Captura CV</button>
+              </div>`;
+          } else if (c.action_type === "open_computer") {
+            inlineTools = `
+              <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+                <button type="button" class="lj-mini-btn pri" onclick="ljSetWorkspaceView('co:computer')">💻 Abrir Control de Mi PC (Mac python3 / Win)</button>
+              </div>`;
+          }
+
+          return `
+            <div class="lj-subcard" style="border-left:4px solid ${borderCol};gap:8px">
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap">
+                <div>
+                  <div style="font-size:15px;font-weight:900;color:var(--txt)">${esc(c.name)}</div>
+                  <div class="muted" style="font-size:11px">${esc(c.category || "")}</div>
+                </div>
+                <span class="lj-sem ${semCls}">${esc(c.status_label || c.status)}</span>
+              </div>
+              <div style="font-size:12.5px;color:var(--txt);line-height:1.42">${esc(c.summary || "")}</div>
+              ${stepsHtml ? `<div style="background:var(--inset);border:1px solid var(--hair);border-radius:10px;padding:9px 11px;display:flex;flex-direction:column;gap:4px">${stepsHtml}</div>` : ""}
+              ${inlineTools}
+            </div>`;
+        };
+
+        host.innerHTML = `
+          <div class="lj-focus-shell">
+            <div class="lj-focus-head">
+              <div>
+                <h2 style="margin:0;font-size:19px;font-weight:900;color:var(--txt)">🔌 Centro de Conexiones Pendientes &amp; Confirmación</h2>
+                <div class="muted" style="font-size:12px;margin-top:3px">Qué falta conectar, paso a paso, enlaces directos y formularios para dejar el sistema al 100%.</div>
+              </div>
+              <div style="display:flex;gap:7px;flex-wrap:wrap">
+                <button type="button" class="lj-mini-btn pri" id="ljConnRefreshBtn">🔄 Verificar Conexiones</button>
+                <a href="/conectar" target="_blank" class="lj-mini-btn" style="text-decoration:none">🔗 Portal /conectar</a>
+                <button type="button" class="lj-mini-btn" onclick="ljSetWorkspaceView('home')">← Home</button>
+              </div>
+            </div>
+
+            <div class="lj-mkpi-grid">
+              <div class="lj-mkpi-card"><div class="lj-mkpi-top"><span>Total Integraciones</span></div><div class="lj-mkpi-val">${cnt.total ?? conns.length}</div><div class="lj-mkpi-sub">Monitoreadas en vivo</div></div>
+              <div class="lj-mkpi-card"><div class="lj-mkpi-top"><span>🟢 Conectadas</span></div><div class="lj-mkpi-val" style="color:#15803d">${cnt.connected ?? connectedList.length}</div><div class="lj-mkpi-sub">Operando en producción</div></div>
+              <div class="lj-mkpi-card"><div class="lj-mkpi-top"><span>🟡 Pendientes Confirmar</span></div><div class="lj-mkpi-val" style="color:#b45309">${cnt.pending ?? 0}</div><div class="lj-mkpi-sub">Pasos listos abajo</div></div>
+              <div class="lj-mkpi-card"><div class="lj-mkpi-top"><span>🔴 Acción Requerida</span></div><div class="lj-mkpi-val" style="color:#b91c1c">${cnt.action_required ?? 0}</div><div class="lj-mkpi-sub">Requiere ajuste del usuario</div></div>
+            </div>
+
+            ${pendingList.length ? `
+              <div class="lj-ext-sec-lbl">⏳ Pendientes por Conectar o Confirmar (${pendingList.length})</div>
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:12px">
+                ${pendingList.map(renderConnCard).join("")}
+              </div>` : `<div class="lj-subcard" style="border-left:4px solid var(--ok)"><b>🟢 ¡100% Conectado!</b> Todas las integraciones están activas y verificadas.</div>`}
+
+            <div class="lj-ext-sec-lbl" style="margin-top:6px">🟢 Conectadas &amp; Operando en Vivo (${connectedList.length})</div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:10px">
+              ${connectedList.map(renderConnCard).join("")}
+            </div>
+          </div>`;
+
+        const refBtn = document.getElementById("ljConnRefreshBtn");
+        if (refBtn) refBtn.onclick = () => { renderConnectionsCenterPane(host); refreshLivePaneBadges(); };
+
+        const icalSaveBtn = document.getElementById("ljConnIcalSaveBtn");
+        if (icalSaveBtn) {
+          icalSaveBtn.onclick = () => {
+            const url = ((document.getElementById("ljConnIcalIn") || {}).value || "").trim();
+            if (!url) return;
+            icalSaveBtn.disabled = true;
+            icalSaveBtn.textContent = "Guardando…";
+            fetch("/api/emails/providers/save", {
+              method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ provider: "gmail", calendar_ical_url: url }),
+            }).then(() => { renderConnectionsCenterPane(host); refreshLivePaneBadges(); });
+          };
+        }
+
+        const waBtn = document.getElementById("ljConnWaPairBtn");
+        if (waBtn) {
+          waBtn.onclick = () => {
+            const phone = ((document.getElementById("ljConnWaPhoneIn") || {}).value || "17866575441").trim();
+            const outBox = document.getElementById("ljConnWaPairOut");
+            waBtn.disabled = true;
+            fetch("/api/whatsapp/request_pairing", {
+              method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ phone }),
+            })
+              .then((r) => r.json())
+              .then((d) => {
+                if (outBox) {
+                  outBox.style.display = "block";
+                  outBox.textContent = d.pairing_code
+                    ? `🔑 Código 8 dígitos: ${d.pairing_code} — Ingrésalo en WhatsApp → Dispositivos vinculados → Vincular con número.`
+                    : (d.message || d.summary || JSON.stringify(d));
+                }
+              })
+              .finally(() => { waBtn.disabled = false; });
+          };
+        }
+
+        const hmBtn = document.getElementById("ljConnHotmailConfirmBtn");
+        if (hmBtn) {
+          hmBtn.onclick = () => {
+            fetch("/api/audit/log_read", {
+              method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "confirm_hotmail_forwarding", title: "Hotmail: CEO confirmó reenvío hacia Gmail", channel: "connections" }),
+            }).then(() => {
+              hmBtn.textContent = "✓ Registrado en Auditoría";
+              refreshLivePaneBadges();
+            });
+          };
+        }
+      });
+  }
+
+  function renderMasterAuditPane(host, catFilter = "all", queryStr = "") {
+    const expectedView = "co:audit";
+    host.innerHTML = `<div class="lj-focus-shell"><div class="muted">Cargando Auditoría Total (aprobados, cerrados, enviados, llamadas, lecturas y cambios)…</div></div>`;
+    fetch(`/api/audit/ledger?category=${encodeURIComponent(catFilter)}&q=${encodeURIComponent(queryStr)}&limit=150`)
+      .then((r) => r.json())
+      .then((res) => {
+        if (UI_STATE.activeView !== expectedView) return;
+        const events = (res && Array.isArray(res.events)) ? res.events : [];
+        const cnt = (res && res.counts) || { total: 0, approved_closed: 0, sent: 0, call: 0, change: 0, read: 0, reply: 0, computer: 0, connection: 0 };
+
+        const cats = [
+          { id: "all", lbl: `Todos (${cnt.total || 0})` },
+          { id: "approved_closed", lbl: `✅ Aprobados/Cerrados (${cnt.approved_closed || 0})` },
+          { id: "sent", lbl: `📤 Enviados (${cnt.sent || 0})` },
+          { id: "call", lbl: `📞 Llamadas (${cnt.call || 0})` },
+          { id: "reply", lbl: `💬 Respuestas (${cnt.reply || 0})` },
+          { id: "change", lbl: `✏️ Cambios (${cnt.change || 0})` },
+          { id: "read", lbl: `👁️ Lecturas (${cnt.read || 0})` },
+          { id: "computer", lbl: `💻 Mi PC (${cnt.computer || 0})` },
+          { id: "connection", lbl: `🔌 Conexiones (${cnt.connection || 0})` },
+        ];
+
+        const catBadge = (cat) => {
+          const map = {
+            approved_closed: ["ok", "✅ APROBADO / CERRADO"],
+            sent: ["ok", "📤 ENVIADO"],
+            call: ["warn", "📞 LLAMADA"],
+            reply: ["ok", "💬 RESPUESTA"],
+            change: ["warn", "✏️ CAMBIO"],
+            read: ["ok", "👁️ LEÍDO"],
+            computer: ["warn", "💻 MI PC"],
+            connection: ["ok", "🔌 CONEXIÓN"],
+          };
+          const [cls, lbl] = map[cat] || ["ok", String(cat || "LOG").toUpperCase()];
+          return `<span class="lj-sem ${cls}" style="font-size:9px">${lbl}</span>`;
+        };
+
+        host.innerHTML = `
+          <div class="lj-focus-shell">
+            <div class="lj-focus-head">
+              <div>
+                <h2 style="margin:0;font-size:19px;font-weight:900;color:var(--txt)">📋 Auditoría Total · Registro de Todo Lo Ocurrido</h2>
+                <div class="muted" style="font-size:12px;margin-top:3px">Cada tarea aprobada/cerrada en Nota Amarilla, cambio, lectura, envío, texto, correo, llamada y comando PC queda guardado aquí para revisar o restaurar.</div>
+              </div>
+              <div style="display:flex;gap:7px;flex-wrap:wrap">
+                <button type="button" class="lj-mini-btn pri" id="ljAuditRefreshBtn">🔄 Actualizar</button>
+                <button type="button" class="lj-mini-btn" style="background:#fef08a;color:#422006;border-color:#ca8a04;font-weight:800" onclick="window.LJYellowNote && window.LJYellowNote.openForTask()">📒 Abrir Nota Amarilla</button>
+                <button type="button" class="lj-mini-btn" onclick="ljSetWorkspaceView('home')">← Home</button>
+              </div>
+            </div>
+
+            <div class="lj-mkpi-grid">
+              <div class="lj-mkpi-card"><div class="lj-mkpi-top"><span>Total Transacciones</span></div><div class="lj-mkpi-val">${cnt.total || 0}</div><div class="lj-mkpi-sub">Historial persistente SQLite</div></div>
+              <div class="lj-mkpi-card"><div class="lj-mkpi-top"><span>✅ Aprobados / Cerrados</span></div><div class="lj-mkpi-val" style="color:#15803d">${cnt.approved_closed || 0}</div><div class="lj-mkpi-sub">Restaurables en 1 clic si hubo error</div></div>
+              <div class="lj-mkpi-card"><div class="lj-mkpi-top"><span>📤 Enviados &amp; Llamadas</span></div><div class="lj-mkpi-val">${(cnt.sent || 0) + (cnt.call || 0)}</div><div class="lj-mkpi-sub">${cnt.sent || 0} envíos · ${cnt.call || 0} llamadas · ${cnt.reply || 0} resp.</div></div>
+              <div class="lj-mkpi-card"><div class="lj-mkpi-top"><span>👁️ Lecturas &amp; Cambios</span></div><div class="lj-mkpi-val">${(cnt.read || 0) + (cnt.change || 0)}</div><div class="lj-mkpi-sub">${cnt.read || 0} lecturas · ${cnt.change || 0} ediciones</div></div>
+            </div>
+
+            <div class="lj-subcard">
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+                <input id="ljAuditSearchIn" class="lj-search-in" style="flex:1;min-width:220px" value="${esc(queryStr)}" placeholder="🔍 Buscar por contacto, tarea, acción, canal o detalle…">
+                <button type="button" class="lj-mini-btn pri" id="ljAuditSearchBtn">Buscar</button>
+              </div>
+              <div class="lj-filter-row" style="margin-top:4px">
+                ${cats.map((c) => `<button type="button" class="lj-fpill ${catFilter === c.id ? "active" : ""}" data-audcat="${esc(c.id)}">${esc(c.lbl)}</button>`).join("")}
+              </div>
+              <div style="display:flex;flex-direction:column;gap:7px;margin-top:6px">
+                ${events.length ? events.map((ev) => {
+                  const canRestore = ev.category === "approved_closed" && !ev.undone && (ev.entity_type === "yellow_note_item" || ev.entity_type === "yellow_note_task");
+                  return `
+                    <div class="lj-task-row" style="align-items:center;flex-wrap:wrap;justify-content:space-between">
+                      <div style="flex:1;min-width:240px">
+                        <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-bottom:3px">
+                          ${catBadge(ev.category)}
+                          <span class="lj-cam-code">${esc(ev.channel || "web")}</span>
+                          <span class="muted" style="font-size:11px">${esc(ev.time_str || "")} · Actor: <b>${esc(ev.actor || "CEO")}</b></span>
+                          ${ev.undone ? `<span class="lj-sem warn" style="font-size:9px">RESTAURADO</span>` : ""}
+                        </div>
+                        <div style="font-size:13px;font-weight:800;color:var(--txt)">${esc(ev.title)}</div>
+                        ${ev.detail ? `<div style="font-size:11.5px;color:var(--txt2);margin-top:2px">${esc(ev.detail)}</div>` : ""}
+                      </div>
+                      ${canRestore ? `<button type="button" class="lj-mini-btn pri" data-aud-restore="${esc(ev.event_id)}">↩ Restaurar a Nota Amarilla</button>` : ""}
+                    </div>`;
+                }).join("") : `<div class="muted" style="padding:14px;font-size:12.5px">No hay registros en esta categoría todavía. Cada lectura, envío, llamada, cambio y cierre se guardará aquí automáticamente.</div>`}
+              </div>
+            </div>
+          </div>`;
+
+        const refBtn = document.getElementById("ljAuditRefreshBtn");
+        if (refBtn) refBtn.onclick = () => renderMasterAuditPane(host, catFilter, queryStr);
+        const sBtn = document.getElementById("ljAuditSearchBtn");
+        const sIn = document.getElementById("ljAuditSearchIn");
+        if (sBtn && sIn) sBtn.onclick = () => renderMasterAuditPane(host, catFilter, sIn.value.trim());
+        if (sIn) sIn.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); renderMasterAuditPane(host, catFilter, sIn.value.trim()); } };
+        host.querySelectorAll("[data-audcat]").forEach((b) => {
+          b.onclick = () => renderMasterAuditPane(host, b.dataset.audcat, (document.getElementById("ljAuditSearchIn") || {}).value || "");
+        });
+        host.querySelectorAll("[data-aud-restore]").forEach((b) => {
+          b.onclick = () => {
+            b.disabled = true;
+            fetch("/api/audit/restore", {
+              method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ event_id: b.dataset.audRestore }),
+            })
+              .then((r) => r.json())
+              .then(() => {
+                if (window.LJYellowNote && typeof window.LJYellowNote.refresh === "function") window.LJYellowNote.refresh(true);
+                refreshLivePaneBadges();
+                renderMasterAuditPane(host, catFilter, queryStr);
+              });
+          };
+        });
+      });
+  }
+
   function renderCompanyFocusPane(co) {
     const host = document.getElementById("ljCompanyFocusPane");
     if (!host) return;
@@ -2706,6 +2987,14 @@
     }
     if (co === "computer") {
       renderComputerControlPane(host);
+      return;
+    }
+    if (co === "connections") {
+      renderConnectionsCenterPane(host);
+      return;
+    }
+    if (co === "audit") {
+      renderMasterAuditPane(host);
       return;
     }
 
@@ -3344,7 +3633,17 @@
       b.onclick = () => { UI_STATE.emailFilter = b.dataset.ef; UI_STATE.selectedEmailIdx = 0; paintEmailSplit(pane); };
     });
     pane.querySelectorAll("[data-eidx]").forEach((b) => {
-      b.onclick = () => { UI_STATE.selectedEmailIdx = Number(b.dataset.eidx); paintEmailSplit(pane); };
+      b.onclick = () => {
+        UI_STATE.selectedEmailIdx = Number(b.dataset.eidx);
+        const em = filtered[UI_STATE.selectedEmailIdx];
+        if (em) {
+          fetch("/api/audit/log_read", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "read_email", title: `Leído email: ${em.subject || ""}`, detail: `De: ${em.sender || ""} (${em.provider || "email"})`, entity_type: "email", entity_id: String(em.id || ""), channel: "email" }),
+          }).catch(() => {});
+        }
+        paintEmailSplit(pane);
+      };
     });
 
     if (sel) {
@@ -3573,7 +3872,17 @@
       b.onclick = () => { UI_STATE.textFilter = b.dataset.tf; UI_STATE.selectedTextIdx = 0; paintTextsSplit(pane); };
     });
     pane.querySelectorAll("[data-tidx]").forEach((b) => {
-      b.onclick = () => { UI_STATE.selectedTextIdx = Number(b.dataset.tidx); paintTextsSplit(pane); };
+      b.onclick = () => {
+        UI_STATE.selectedTextIdx = Number(b.dataset.tidx);
+        const m = filtered[UI_STATE.selectedTextIdx];
+        if (m) {
+          fetch("/api/audit/log_read", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "read_text", title: `Leído mensaje de ${m.contact || ""}`, detail: `${m.channel || "text"}: ${(m.incoming || "").slice(0, 120)}`, entity_type: "text_message", entity_id: String(m.id || ""), channel: String(m.channel || "texts") }),
+          }).catch(() => {});
+        }
+        paintTextsSplit(pane);
+      };
     });
 
     if (sel) {
@@ -4076,6 +4385,14 @@
       } else if (v === "co:cameras") {
         const h = document.getElementById("ljCompanyFocusPane");
         if (h) renderCamerasFullPane(h);
+        targetEl = h;
+      } else if (v === "co:connections") {
+        const h = document.getElementById("ljCompanyFocusPane");
+        if (h) renderConnectionsCenterPane(h);
+        targetEl = h;
+      } else if (v === "co:audit") {
+        const h = document.getElementById("ljCompanyFocusPane");
+        if (h) renderMasterAuditPane(h);
         targetEl = h;
       } else if (v.startsWith("co:")) {
         renderCompanyFocusPane(v.slice(3));
