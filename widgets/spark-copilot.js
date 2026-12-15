@@ -547,6 +547,57 @@
     `;
   }
 
+  const STOP_VOICE_RE = /(?:^|\b)(?:stop|parar|para|pausa|c[aá]llate|silencio|basta|detente|espera|quiet|shut\s+up|mute|no\s+hables|c[aá]lla)(?:\b|$)/i;
+
+  function isStopVoiceCmd(txt) {
+    const clean = String(txt || "").trim();
+    if (!clean) return false;
+    const words = clean.split(/\s+/).filter(Boolean);
+    if (words.length <= 5 && STOP_VOICE_RE.test(clean)) return true;
+    return /^(?:por\s+favor\s+|oye\s+|hey\s+|ya\s+)?(?:stop|parar|para|c[aá]llate|silencio|basta|detente|quiet|shut\s+up)\b/i.test(clean);
+  }
+
+  function toConciseSpoken(text, maxChars = 310) {
+    const raw = String(text || "").trim();
+    if (!raw) return "";
+    const cleaned = raw
+      .split(/\n+/)
+      .map((ln) => ln.replace(/^\s*[-•*✅📌📋📞📅⏰🌐💻🧠⚠️🔇🟢🔴🔵]+\s*/, "").replace(/\*\*/g, "").trim())
+      .filter(Boolean)
+      .join(". ")
+      .replace(/\s+/g, " ")
+      .replace(/\.{2,}/g, ".")
+      .trim();
+    if (cleaned.length <= maxChars) return cleaned;
+    const cut = cleaned.slice(0, maxChars);
+    const dot = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("! "), cut.lastIndexOf("? "));
+    if (dot > 110) return cut.slice(0, dot + 1).trim();
+    return cut.replace(/\s+\S*$/, "").trim() + ".";
+  }
+
+  function formatExecutiveReplyHtml(rawText) {
+    const txt = String(rawText || "").trim();
+    if (!txt) return "";
+    const lines = txt.split(/\n+/).map((l) => l.trim()).filter(Boolean);
+    if (lines.length === 1 && lines[0].length <= 160) {
+      return `<div>${esc(lines[0])}</div>`;
+    }
+    const items = lines.length > 1
+      ? lines
+      : lines[0].split(/(?<=[.!?])\s+/).filter(Boolean);
+    const head = items[0] || "";
+    const rest = items.slice(1, 6);
+    if (!rest.length) {
+      return `<div style="line-height:1.48">${esc(head)}</div>`;
+    }
+    return `
+      <div style="font-weight:800;margin-bottom:4px;line-height:1.4">${esc(head.replace(/^\s*[-•*]+\s*/, ""))}</div>
+      <ul style="margin:0;padding:0 0 0 16px;display:flex;flex-direction:column;gap:3px;line-height:1.42">
+        ${rest.map((r) => `<li>${esc(r.replace(/^\s*[-•*]+\s*/, ""))}</li>`).join("")}
+      </ul>
+    `;
+  }
+
   function renderChat() {
     const body = document.getElementById("ljcChatBody");
     if (!body) return;
@@ -573,10 +624,11 @@
         (t.role === "user" ? "TÚ" : "✨ CEO COPILOT");
       const cardsHtml = (t.cards || []).map((c) => renderCardHtml(c, `c${idx++}`)).join("");
       const speakMini = t.role !== "user" ? `<button type="button" class="ljc-icon-btn" style="float:right;padding:2px 6px;font-size:10px" data-speak-text="${esc(t.text || "")}" title="Escuchar esta respuesta">🔊</button>` : "";
+      const bodyHtml = t.role === "user" ? `<div>${esc(t.text)}</div>` : formatExecutiveReplyHtml(t.text);
       return `
         <div class="ljc-msg ${t.role === "user" ? "user" : "assistant"}">
           <div class="ljc-meta-tag">${speakMini}${chLbl}${t.time_label ? " · " + esc(t.time_label) : ""}</div>
-          <div>${esc(t.text)}</div>
+          ${bodyHtml}
           ${cardsHtml}
         </div>`;
     }).join("");
@@ -1039,9 +1091,76 @@
       .catch(() => next.resolve(null));
   }
 
+  function stopCopilotBargeIn() {
+    if (STATE.bargeRecog) {
+      const br = STATE.bargeRecog;
+      STATE.bargeRecog = null;
+      try {
+        br.onresult = null;
+        br.onend = null;
+        br.onerror = null;
+        br.stop();
+      } catch (_) {
+        try { if (typeof br.abort === "function") br.abort(); } catch (__) {}
+      }
+    }
+  }
+
+  function hardStopCopilotVoice(showNotice = true) {
+    STATE.voiceSessionActive = false;
+    stopCopilotBargeIn();
+    stopCopilotMic(true);
+    try { if (window.LJ && typeof window.LJ.stopAudio === "function") window.LJ.stopAudio(); } catch (_) {}
+    try { if (window.stopAllBotVoice) window.stopAllBotVoice(); } catch (_) {}
+    try { if (window.CEOSplash3D && typeof window.CEOSplash3D.stopAll === "function") window.CEOSplash3D.stopAll(); } catch (_) {}
+    const sub = document.getElementById("ljcSubLine");
+    if (sub) sub.textContent = getLang() === "en" ? "🔇 Silenced · Tap 🎙️ when ready" : "🔇 En silencio · Toca 🎙️ cuando quieras";
+    if (showNotice) {
+      showMicNotice(getLang() === "en" ? "🔇 Stopped and silenced. Ready whenever you want to talk." : "🔇 Detenido y en silencio. Toca 🎙️ o escribe cuando quieras continuar.", false);
+    }
+  }
+
+  function startCopilotBargeIn() {
+    stopCopilotBargeIn();
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) return;
+    try {
+      const br = new SR();
+      STATE.bargeRecog = br;
+      br.lang = getLang() === "en" ? "en-US" : "es-CO";
+      br.continuous = true;
+      br.interimResults = true;
+      br.maxAlternatives = 1;
+      br.onresult = (ev) => {
+        for (let i = ev.resultIndex; i < ev.results.length; i++) {
+          const seg = ((ev.results[i] && ev.results[i][0] && ev.results[i][0].transcript) || "").trim();
+          if (seg && isStopVoiceCmd(seg)) {
+            hardStopCopilotVoice(true);
+            return;
+          }
+        }
+      };
+      br.onerror = () => {};
+      br.onend = () => {
+        if (STATE.bargeRecog === br && window.LJ && typeof window.LJ.isSpeaking === "function" && window.LJ.isSpeaking()) {
+          try { br.start(); } catch (_) {}
+        }
+      };
+      br.start();
+    } catch (_) {}
+  }
+
   function sendLiveTurn(text, channel = "chat", speakAfter = false) {
     const cmd = (text || "").trim();
     if (!cmd) return Promise.resolve(null);
+    if (isStopVoiceCmd(cmd)) {
+      const inp0 = document.getElementById("ljcInput");
+      if (inp0) inp0.value = "";
+      hardStopCopilotVoice(true);
+      return Promise.resolve({ ok: true, action: "stop_voice", silent: true });
+    }
+    if (channel === "voice") STATE.voiceSessionActive = true;
+    else STATE.voiceSessionActive = false;
     if (STATE.busy) {
       const sub = document.getElementById("ljcSubLine");
       if (sub) sub.textContent = "Turno en cola…";
@@ -1107,8 +1226,22 @@
           }
           refreshAllViews(res);
           syncFromServer();
-          if ((speakAfter || STATE.voiceReply) && res.reply && window.LJ && typeof window.LJ.speak === "function") {
-            window.LJ.speak(res.reply, false, getLang());
+          if (res.silent || (res.ui && res.ui.stop_audio)) {
+            hardStopCopilotVoice(false);
+          } else if ((speakAfter || STATE.voiceReply) && res.reply && window.LJ && typeof window.LJ.speak === "function") {
+            const spokenTxt = res.spoken_summary || toConciseSpoken(res.reply, 310);
+            const keepHumanVoiceLoop = Boolean(channel === "voice" && STATE.voiceSessionActive);
+            startCopilotBargeIn();
+            window.LJ.speak(spokenTxt, false, getLang(), null, () => {
+              stopCopilotBargeIn();
+              if (keepHumanVoiceLoop && STATE.voiceSessionActive && STATE.open && !STATE.listening && !STATE.starting) {
+                setTimeout(() => {
+                  if (STATE.voiceSessionActive && STATE.open && !STATE.listening && !STATE.starting) {
+                    toggleMic();
+                  }
+                }, 320);
+              }
+            });
           }
           return res;
         }
@@ -1308,10 +1441,16 @@
       }
       combined = combined.trim();
       if (combined) {
+        if (isStopVoiceCmd(combined)) {
+          STATE.bufferedTranscript = "";
+          if (inp) inp.value = "";
+          hardStopCopilotVoice(true);
+          return;
+        }
         STATE.bufferedTranscript = combined;
         if (inp) inp.value = combined;
         if (STATE.silenceTimer) clearTimeout(STATE.silenceTimer);
-        STATE.silenceTimer = setTimeout(flushCopilotVoice, 2400);
+        STATE.silenceTimer = setTimeout(flushCopilotVoice, 1900);
       }
     };
 
@@ -1382,7 +1521,7 @@
       }
     };
     const stopBtn = document.getElementById("ljcStopSpeakBtn");
-    if (stopBtn) stopBtn.onclick = () => { if (window.LJ && typeof window.LJ.stopAudio === "function") window.LJ.stopAudio(); };
+    if (stopBtn) stopBtn.onclick = () => hardStopCopilotVoice(false);
     document.getElementById("ljcTabChat").onclick = () => { STATE.tab = "chat"; syncTabUI(); };
     document.getElementById("ljcTabQueue").onclick = () => { STATE.tab = "queue"; syncTabUI(); syncFromServer(); };
     document.getElementById("ljcTabLog").onclick = () => { STATE.tab = "log"; syncTabUI(); syncFromServer(); };

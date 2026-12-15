@@ -1772,6 +1772,30 @@ def _build_all_pending_roll_up(lang: str = "es") -> tuple[str, list[dict], dict]
     return reply, cards, {"refresh_workspace": True, "refresh_calendar": True}
 
 
+_STOP_VOICE_RE = re.compile(
+    r"^(?:por\s+favor\s+|oye\s+|hey\s+|ok\s+|okay\s+|ya\s+)?(?:stop|parar|para|pausa|callate|cállate|silencio|basta|detente|espera|quiet|shut\s+up|mute|no\s+hables|calla|shh)(?:\s+(?:por\s+favor|please|ya|ahora|now|talking|speaking))?[!.\s]*$",
+    re.I,
+)
+
+
+def _make_spoken_summary(text: str, lang: str = "es", max_chars: int = 340) -> str:
+    """Distill a structured display reply into a concise, human-paced spoken summary."""
+    raw = (text or "").strip()
+    if not raw:
+        return ""
+    lines = [re.sub(r"^\s*[-•*✅📌📋📞📅⏰🌐💻🧠⚠️🔇]+\s*", "", ln).strip() for ln in raw.splitlines() if ln.strip()]
+    joined = ". ".join(lines)
+    joined = re.sub(r"\s+", " ", joined)
+    joined = re.sub(r"\.{2,}", ".", joined).strip()
+    if len(joined) <= max_chars:
+        return joined
+    cut = joined[:max_chars]
+    last_dot = max(cut.rfind(". "), cut.rfind("! "), cut.rfind("? "))
+    if last_dot > 120:
+        return cut[: last_dot + 1].strip()
+    return cut.rsplit(" ", 1)[0].strip() + "."
+
+
 def handle_live_turn(command: str, channel: str = "chat", lang: str = "es", samples_dir: str = "") -> dict:
     import ceo_action_brain
     import knowledge_store
@@ -1782,6 +1806,29 @@ def handle_live_turn(command: str, channel: str = "chat", lang: str = "es", samp
 
     lang = "en" if str(lang).lower().startswith("en") else "es"
     low = _norm(cmd)
+
+    # 0. Instant Stop / Silence Guard ("stop", "parar", "cállate", "silencio", "basta")
+    if _STOP_VOICE_RE.match(low):
+        reply = (
+            "🔇 En silencio. Toca o háblame cuando quieras continuar."
+            if lang == "es"
+            else "🔇 Paused and silent. Tap or speak whenever you're ready."
+        )
+        queue_counts = get_active_queue(include_turns=False)["counts"]
+        return {
+            "ok": True,
+            "action": "stop_voice",
+            "silent": True,
+            "reply": reply,
+            "spoken_summary": "",
+            "cards": [],
+            "ui": {"stop_audio": True},
+            "counts": queue_counts,
+            "grounded": True,
+            "channel": channel,
+            "dev_escalation": None,
+        }
+
     record_turn(channel, "user", cmd, cards=[], lang=lang)
 
     reply = ""

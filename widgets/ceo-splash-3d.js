@@ -32,9 +32,13 @@
     micStream: null,
     micSource: null,
     recog: null,
+    bargeRecog: null,
+    speechEpoch: 0,
     listeningWanted: false,
     transcriptBuffer: "",
     silenceTimer: null,
+    summaryItemsEs: [],
+    summaryItemsEn: [],
     smoothedBass: 0,
     smoothedMid: 0,
     smoothedTreble: 0,
@@ -163,14 +167,111 @@
       min-height: 16px;
     }
     #ceoSplashCaption {
-      font-size: 14px;
-      line-height: 1.55;
+      font-size: 13.5px;
+      line-height: 1.5;
       font-weight: 450;
       color: #27272a !important;
       background: transparent !important;
-      max-width: 500px;
-      min-height: 44px;
+      max-width: 540px;
+      width: 100%;
+      min-height: 36px;
       transition: opacity 0.2s ease;
+    }
+    .splash-sum-card {
+      width: 100%;
+      text-align: left;
+      background: #fafafa !important;
+      border: 1px solid #e4e4e7 !important;
+      border-radius: 14px;
+      padding: 12px 15px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      box-shadow: 0 6px 22px rgba(0, 0, 0, 0.05);
+    }
+    .splash-sum-hdr {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      border-bottom: 1px solid #e4e4e7;
+      padding-bottom: 6px;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: #52525b !important;
+    }
+    .splash-sum-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 7px;
+    }
+    @media (max-width: 540px) {
+      .splash-sum-grid { grid-template-columns: 1fr; }
+    }
+    .splash-sum-tile {
+      background: #ffffff !important;
+      border: 1px solid #e4e4e7 !important;
+      border-radius: 10px;
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .splash-sum-tile b {
+      font-size: 11px;
+      color: #71717a !important;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .splash-sum-tile span {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: #18181b !important;
+      line-height: 1.35;
+    }
+    .splash-sum-bullets {
+      margin: 0;
+      padding: 0 0 0 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 12.8px;
+      color: #18181b !important;
+      line-height: 1.45;
+    }
+    #ceoSplashVoiceCtrls {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .splash-vbtn {
+      height: 34px;
+      padding: 0 14px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 800;
+      cursor: pointer;
+      border: 1px solid #d4d4d8 !important;
+      background: #ffffff !important;
+      color: #18181b !important;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .splash-vbtn.stop {
+      background: #fef2f2 !important;
+      border-color: #ef4444 !important;
+      color: #b91c1c !important;
+    }
+    .splash-vbtn.mic {
+      background: #18181b !important;
+      border-color: #18181b !important;
+      color: #ffffff !important;
     }
 
     #ceoSplashActionPills {
@@ -257,6 +358,10 @@
         <canvas id="ceoSplashCanvas" width="520" height="520"></canvas>
       </div>
       <div id="ceoSplashStateLabel">CARGANDO RESULTADOS DEL DÍA…</div>
+      <div id="ceoSplashVoiceCtrls">
+        <button type="button" class="splash-vbtn mic" id="ceoSplashTalkBtn">🎙️ Hablar</button>
+        <button type="button" class="splash-vbtn stop" id="ceoSplashStopBtn" title="Detener voz inmediatamente (o di 'Parar' / 'Stop' / 'Cállate')">⏹️ Parar</button>
+      </div>
       <div id="ceoSplashCaption"></div>
       <div id="ceoSplashActionPills"></div>
       <div id="ceoSplashQuickBar">
@@ -642,25 +747,101 @@
     });
   }
 
-  function setSplashUI(mode, stateText, captionText) {
+  function escSplash(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  const STOP_VOICE_REGEX = /(?:^|\b)(?:stop|parar|para|pausa|c[aá]llate|silencio|basta|detente|espera|quiet|shut\s+up|mute|no\s+hables|c[aá]lla)(?:\b|$)/i;
+
+  function isStopCommand(txt) {
+    const clean = String(txt || "").trim();
+    if (!clean) return false;
+    const words = clean.split(/\s+/).filter(Boolean);
+    if (words.length <= 5 && STOP_VOICE_REGEX.test(clean)) return true;
+    return /^(?:por\s+favor\s+|oye\s+|hey\s+|ya\s+)?(?:stop|parar|para|c[aá]llate|silencio|basta|detente|quiet|shut\s+up)\b/i.test(clean);
+  }
+
+  function toConciseSpokenText(text, maxChars = 300) {
+    const raw = String(text || "").trim();
+    if (!raw) return "";
+    const cleaned = raw
+      .split(/\n+/)
+      .map((ln) => ln.replace(/^\s*[-•*✅📌📋📞📅⏰🌐💻🧠⚠️🔇🟢🔴🔵]+\s*/, "").replace(/\*\*/g, "").trim())
+      .filter(Boolean)
+      .join(". ")
+      .replace(/\s+/g, " ")
+      .replace(/\.{2,}/g, ".")
+      .trim();
+    if (cleaned.length <= maxChars) return cleaned;
+    const cut = cleaned.slice(0, maxChars);
+    const dot = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("! "), cut.lastIndexOf("? "));
+    if (dot > 110) return cut.slice(0, dot + 1).trim();
+    return cut.replace(/\s+\S*$/, "").trim() + ".";
+  }
+
+  function renderSplashSummaryCard(title, tiles, bullets) {
+    const capEl = document.getElementById("ceoSplashCaption");
+    if (!capEl) return;
+    const tilesHtml = (tiles && tiles.length)
+      ? `<div class="splash-sum-grid">${tiles.map((t) => `<div class="splash-sum-tile"><b>${escSplash(t.label)}</b><span>${escSplash(t.value)}</span></div>`).join("")}</div>`
+      : "";
+    const bulletsHtml = (bullets && bullets.length)
+      ? `<ul class="splash-sum-bullets">${bullets.slice(0, 5).map((b) => `<li>${escSplash(b)}</li>`).join("")}</ul>`
+      : "";
+    capEl.innerHTML = `
+      <div class="splash-sum-card">
+        <div class="splash-sum-hdr"><span>${escSplash(title)}</span><span>${STATE.lang === "en" ? 'Say "Stop" anytime' : 'Di "Parar" o "Cállate" cuando quieras'}</span></div>
+        ${tilesHtml}
+        ${bulletsHtml}
+      </div>
+    `;
+  }
+
+  function renderSplashReplySummary(rawReply) {
+    const isEn = STATE.lang === "en";
+    const lines = String(rawReply || "")
+      .split(/\n+/)
+      .map((l) => l.replace(/^\s*[-•*]+\s*/, "").replace(/\*\*/g, "").trim())
+      .filter(Boolean);
+    if (!lines.length) return;
+    let bullets = lines;
+    if (lines.length === 1 && lines[0].length > 130) {
+      bullets = lines[0].split(/(?<=[.!?])\s+/).filter(Boolean).slice(0, 4);
+    }
+    renderSplashSummaryCard(isEn ? "✨ Executive Response" : "✨ Respuesta Resumida", [], bullets.slice(0, 5));
+  }
+
+  function setSplashUI(mode, stateText, captionText, isHtml = false) {
     STATE.mode = mode;
     const stEl = document.getElementById("ceoSplashStateLabel");
     const capEl = document.getElementById("ceoSplashCaption");
     if (stEl && stateText !== undefined) stEl.textContent = stateText;
-    if (capEl && captionText !== undefined) capEl.textContent = captionText;
+    if (capEl && captionText !== undefined) {
+      if (isHtml) capEl.innerHTML = captionText;
+      else capEl.textContent = captionText;
+    }
+    const stopBtn = document.getElementById("ceoSplashStopBtn");
+    if (stopBtn) stopBtn.style.opacity = mode === "speaking" ? "1" : "0.75";
   }
 
   async function fetchLiveExecutiveBriefAndSpeak() {
     try {
-      const [liveRes, callsRes, sparkRes] = await Promise.allSettled([
+      const [liveRes, callsRes, sparkRes, camMinRes] = await Promise.allSettled([
         fetch("/api/live/state?company=all").then((r) => (r.ok ? r.json() : null)),
         fetch("/api/calls/list?company=all").then((r) => (r.ok ? r.json() : null)),
         fetch("/api/assistant/splash_brief?lang=" + encodeURIComponent(STATE.lang)).then((r) => (r.ok ? r.json() : null)),
+        fetch("/api/cameras/minimal_kpis").then((r) => (r.ok ? r.json() : null)),
       ]);
 
       const live = (liveRes.status === "fulfilled" && liveRes.value) || {};
       const callsData = (callsRes.status === "fulfilled" && callsRes.value) || {};
       const sparkBrief = (sparkRes.status === "fulfilled" && sparkRes.value) || {};
+      const camMin = (camMinRes.status === "fulfilled" && camMinRes.value) || {};
+      const occ = camMin.occupancy_and_staff || {};
       if (sparkBrief.sparks && sparkBrief.sparks.length) {
         renderSplashActionPills(sparkBrief.sparks.slice(0, 3).map((sp) => ({
           kind: sp.kind || "spark",
@@ -679,40 +860,49 @@
 
       const camsLive = k.cameras_live || 53;
       const camsTotal = k.cameras_total || 55;
-      const uSessions = k.unitec_sessions || 4665;
       const uPhones = k.unitec_phones || 29;
       const bRenders = k.building_renders || 132;
-
-      let inboundEs = "";
-      let inboundEn = "";
-      if (pendingInbound.length > 0) {
-        const top = pendingInbound[0];
-        const shortCaller = (top.contact_name || "Contacto").split("(")[0].trim();
-        inboundEs = ` Tienes ${pendingInbound.length} llamada${pendingInbound.length > 1 ? "s" : ""} entrante${pendingInbound.length > 1 ? "s" : ""} contestada${pendingInbound.length > 1 ? "s" : ""} y transcrita${pendingInbound.length > 1 ? "s" : ""} por inteligencia artificial esperando tu aprobación, empezando por ${shortCaller}. Dime si te paso la llamada a tu celular ahora mismo o si la agendo para más tarde.`;
-        inboundEn = ` You have ${pendingInbound.length} inbound call${pendingInbound.length > 1 ? "s" : ""} answered and transcribed by AI awaiting your approval, starting with ${shortCaller}. Tell me if I should pass the call to your phone right now or schedule it for later.`;
-      } else {
-        inboundEs = ` Todas las llamadas entrantes están al día. Estoy escuchando tus órdenes.`;
-        inboundEn = ` All inbound calls are up to date. I am listening for your instructions.`;
-      }
-
       const sparkCnt = sparkBrief.counts || {};
-      const extraEs = sparkCnt.total_actionable
-        ? ` Además tienes ${sparkCnt.calendar || 0} eventos en calendario, ${sparkCnt.tasks || 0} tareas, ${sparkCnt.emails || 0} correos y ${sparkCnt.sparks || 0} seguimientos Spark listos.`
-        : "";
-      const extraEn = sparkCnt.total_actionable
-        ? ` You also have ${sparkCnt.calendar || 0} calendar events, ${sparkCnt.tasks || 0} open tasks, ${sparkCnt.emails || 0} tracked emails, and ${sparkCnt.sparks || 0} Spark follow-ups ready.`
+      const topCaller = pendingInbound.length
+        ? (pendingInbound[0].contact_name || "Contacto").split("(")[0].trim()
         : "";
 
+      STATE.summaryItemsEs = [
+        { label: "📹 Cámaras & Personal", value: `${camsLive}/${camsTotal} activas · ${occ.currently_present ?? 0} presentes · ${occ.working_now_count ?? 0} trabajando` },
+        { label: "📌 Pendientes Hoy", value: `${sparkCnt.calendar || 0} citas · ${sparkCnt.tasks || 0} tareas · ${sparkCnt.pending_vip_emails ?? sparkCnt.emails ?? 0} correos` },
+        { label: "🏛️ UNITEC & Building AI", value: `${uPhones} teléfonos reales · ${bRenders} renders IA` },
+        { label: "📞 Llamadas Entrantes", value: pendingInbound.length ? `${pendingInbound.length} por aprobar (${topCaller})` : "Todas al día" },
+      ];
+      STATE.summaryItemsEn = [
+        { label: "📹 Cameras & Staff", value: `${camsLive}/${camsTotal} online · ${occ.currently_present ?? 0} present · ${occ.working_now_count ?? 0} working` },
+        { label: "📌 Pending Today", value: `${sparkCnt.calendar || 0} events · ${sparkCnt.tasks || 0} tasks · ${sparkCnt.pending_vip_emails ?? sparkCnt.emails ?? 0} emails` },
+        { label: "🏛️ UNITEC & Building AI", value: `${uPhones} phone leads · ${bRenders} AI renders` },
+        { label: "📞 Inbound Calls", value: pendingInbound.length ? `${pendingInbound.length} awaiting approval (${topCaller})` : "All up to date" },
+      ];
+
+      // Concise, natural human-spoken executive summary (3 crisp sentences max)
       STATE.summaryScriptEs =
-        `Resultados del día en vivo: ${camsLive} de ${camsTotal} cámaras activas, UNITEC registra ${uSessions} sesiones con ${uPhones} teléfonos reales, y Building AI suma ${bRenders} renders IA.` +
-        extraEs + inboundEs;
+        `Resumen rápido: ${camsLive} de ${camsTotal} cámaras activas con ${occ.currently_present ?? 0} personas presentes y ${occ.working_now_count ?? 0} trabajando. ` +
+        `Tienes ${sparkCnt.calendar || 0} citas y ${sparkCnt.tasks || 0} tareas pendientes. ` +
+        (pendingInbound.length
+          ? `Además hay ${pendingInbound.length} llamadas entrantes, empezando por ${topCaller}. ¿Qué hacemos primero?`
+          : `Todo está al día. ¿En qué te ayudo hoy?`);
 
       STATE.summaryScriptEn =
-        `Live daily results: ${camsLive} of ${camsTotal} cameras online, UNITEC has ${uSessions} sessions with ${uPhones} phone leads, and Building AI logged ${bRenders} AI renders.` +
-        extraEn + inboundEn;
+        `Quick summary: ${camsLive} of ${camsTotal} cameras online with ${occ.currently_present ?? 0} present and ${occ.working_now_count ?? 0} working. ` +
+        `You have ${sparkCnt.calendar || 0} calendar events and ${sparkCnt.tasks || 0} open tasks. ` +
+        (pendingInbound.length
+          ? `Plus ${pendingInbound.length} inbound calls starting with ${topCaller}. What should we handle first?`
+          : `Everything is up to date. How can I help you today?`);
+
+      renderSplashSummaryCard(
+        STATE.lang === "en" ? "📋 Executive Daily Summary" : "📋 Resumen Ejecutivo del Día",
+        STATE.lang === "en" ? STATE.summaryItemsEn : STATE.summaryItemsEs,
+        []
+      );
 
       const script = STATE.lang === "en" ? STATE.summaryScriptEn : STATE.summaryScriptEs;
-      await speakThroughSculpture(script, true);
+      await speakThroughSculpture(script, true, true);
     } catch (err) {
       const fallback = STATE.lang === "en"
         ? "Executive voice assistant ready. Tap the sculpture to listen or speak, or click X to enter the full dashboard."
@@ -737,9 +927,60 @@
     }
   }
 
+  function stopBargeInMonitor() {
+    if (STATE.bargeRecog) {
+      const br = STATE.bargeRecog;
+      STATE.bargeRecog = null;
+      try {
+        br.onresult = null;
+        br.onend = null;
+        br.onerror = null;
+        br.stop();
+      } catch (_) {
+        try { if (typeof br.abort === "function") br.abort(); } catch (__) {}
+      }
+    }
+  }
+
+  function startBargeInMonitor(myEpoch) {
+    stopBargeInMonitor();
+    if (!STATE.open || myEpoch !== STATE.speechEpoch) return;
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) return;
+    try {
+      const br = new SR();
+      STATE.bargeRecog = br;
+      br.lang = STATE.lang === "en" ? "en-US" : "es-CO";
+      br.continuous = true;
+      br.interimResults = true;
+      br.maxAlternatives = 1;
+      br.onresult = function (ev) {
+        if (myEpoch !== STATE.speechEpoch || STATE.mode !== "speaking") return;
+        for (let i = ev.resultIndex; i < ev.results.length; i++) {
+          const seg = ((ev.results[i] && ev.results[i][0] && ev.results[i][0].transcript) || "").trim();
+          if (seg && isStopCommand(seg)) {
+            hardInterruptToSilence();
+            return;
+          }
+        }
+      };
+      br.onerror = function () {};
+      br.onend = function () {
+        if (STATE.bargeRecog === br && STATE.open && STATE.mode === "speaking" && myEpoch === STATE.speechEpoch) {
+          try { br.start(); } catch (_) {}
+        }
+      };
+      br.start();
+    } catch (_) {}
+  }
+
   function stopSplashAudio() {
+    STATE.speechEpoch += 1;
+    stopBargeInMonitor();
     if (STATE.currentAudio) {
       try {
+        STATE.currentAudio.onended = null;
+        STATE.currentAudio.onerror = null;
         STATE.currentAudio.pause();
         STATE.currentAudio.src = "";
       } catch (_) {}
@@ -748,9 +989,23 @@
     try {
       if ("speechSynthesis" in window) window.speechSynthesis.cancel();
     } catch (_) {}
+    try {
+      if (window.stopAllBotVoice) window.stopAllBotVoice();
+    } catch (_) {}
   }
 
-  async function speakThroughSculpture(text, autoListenAfter) {
+  function hardInterruptToSilence() {
+    stopSplashAudio();
+    stopListening();
+    const isEn = STATE.lang === "en";
+    setSplashUI(
+      "idle",
+      isEn ? "🔇 SILENCED · TAP OR CLICK TALK WHEN READY" : "🔇 EN SILENCIO · TOCA LA ESFERA O PULSA HABLAR CUANDO QUIERAS",
+      undefined
+    );
+  }
+
+  async function speakThroughSculpture(text, autoListenAfter, keepExistingCard = false) {
     if (!STATE.open || !text) return;
     // Guarantee single-bot audio: silence any inside bot voice immediately
     try {
@@ -760,16 +1015,22 @@
     stopSplashAudio();
     stopListening();
 
+    const myEpoch = STATE.speechEpoch;
     const isEn = STATE.lang === "en";
+    const spokenText = toConciseSpokenText(text, 310);
+
     setSplashUI(
       "speaking",
-      isEn ? "SPEAKING · CEO SUMMARY & INBOUND CALLS" : "HABLANDO · RESUMEN CEO Y LLAMADAS ENTRANTES",
-      text
+      isEn ? 'SPEAKING · SAY "STOP" ANYTIME' : 'HABLANDO · DI "PARAR" O "CÁLLATE" CUANDO QUIERAS',
+      undefined
     );
+    if (!keepExistingCard) {
+      renderSplashReplySummary(text);
+    }
 
     try {
       ensureAudioContext();
-      const ttsUrl = "/api/tts?lang=" + encodeURIComponent(STATE.lang) + "&text=" + encodeURIComponent(text);
+      const ttsUrl = "/api/tts?lang=" + encodeURIComponent(STATE.lang) + "&text=" + encodeURIComponent(spokenText);
       const audio = new Audio(ttsUrl);
       audio.crossOrigin = "anonymous";
       STATE.currentAudio = audio;
@@ -782,28 +1043,43 @@
         } catch (_) {}
       }
 
+      audio.onplay = function () {
+        if (myEpoch !== STATE.speechEpoch) {
+          try { audio.pause(); } catch (_) {}
+          return;
+        }
+        startBargeInMonitor(myEpoch);
+      };
+
       audio.onended = function () {
+        if (myEpoch !== STATE.speechEpoch) return;
+        stopBargeInMonitor();
         STATE.currentAudio = null;
         STATE.hasSpokenInitial = true;
         if (STATE.open && autoListenAfter) {
           startListening();
         } else if (STATE.open) {
-          setSplashUI("idle", isEn ? "TAP SCULPTURE TO SPEAK" : "TOCA LA ESFERA PARA HABLAR", "");
+          setSplashUI("idle", isEn ? "TAP SCULPTURE TO SPEAK" : "TOCA LA ESFERA PARA HABLAR", undefined);
         }
       };
 
       const playPromise = audio.play();
       if (playPromise !== undefined) {
         await playPromise;
+        if (myEpoch !== STATE.speechEpoch) {
+          try { audio.pause(); } catch (_) {}
+          return;
+        }
         STATE.hasSpokenInitial = true;
       }
     } catch (autoplayBlockedErr) {
-      // Browser blocked cold autoplay before user gesture: wait cleanly for 1 tap on the 3D sculpture
+      if (myEpoch !== STATE.speechEpoch) return;
+      stopBargeInMonitor();
       STATE.currentAudio = null;
       setSplashUI(
         "tap_to_start",
         isEn ? "TAP SCULPTURE FOR LIVE CEO SUMMARY" : "TOCA LA ESFERA PARA ESCUCHAR EL RESUMEN EN VIVO",
-        text
+        undefined
       );
     }
   }
@@ -876,14 +1152,19 @@
       }
       fullTranscript = fullTranscript.trim();
       if (fullTranscript) {
+        if (isStopCommand(fullTranscript)) {
+          STATE.transcriptBuffer = "";
+          hardInterruptToSilence();
+          return;
+        }
         STATE.transcriptBuffer = fullTranscript;
         const capEl = document.getElementById("ceoSplashCaption");
         if (capEl) capEl.textContent = "«" + fullTranscript + "»";
         if (STATE.silenceTimer) clearTimeout(STATE.silenceTimer);
-        // Wait 2.6s of silence after the last spoken word so CEO can chain multiple calls & texts naturally
+        // Wait 1.9s of silence after the last spoken word for natural human turn-taking
         STATE.silenceTimer = setTimeout(function () {
           flushBufferedTranscript();
-        }, 2600);
+        }, 1900);
       }
     };
 
@@ -959,6 +1240,12 @@
     if (!STATE.open) return;
     const isEn = STATE.lang === "en";
     const low = spoken.toLowerCase();
+
+    // 0. Instant Stop / Silence voice obedience ("stop", "parar", "cállate", "silencio", "basta")
+    if (isStopCommand(spoken)) {
+      hardInterruptToSilence();
+      return;
+    }
 
     // 1. Voice command to exit splash into full dashboard
     if (/\b(cerrar|entrar|abrir panel|ver panel|salir|close|exit|open dashboard)\b/.test(low)) {
@@ -1127,7 +1414,23 @@
   function bindEvents() {
     const closeBtn = document.getElementById("ceoSplashCloseBtn");
     const langBtn = document.getElementById("ceoSplashLangBtn");
+    const talkBtn = document.getElementById("ceoSplashTalkBtn");
+    const stopBtn = document.getElementById("ceoSplashStopBtn");
     const stageWrap = document.getElementById("ceoSplashCanvasWrap");
+    if (stopBtn) {
+      stopBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        hardInterruptToSilence();
+      });
+    }
+    if (talkBtn) {
+      talkBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        ensureAudioContext();
+        stopSplashAudio();
+        startListening();
+      });
+    }
     const qIn = document.getElementById("ceoSplashQuickInput");
     const qBtn = document.getElementById("ceoSplashQuickSend");
     const runQuick = () => {

@@ -204,19 +204,20 @@
         if ("speechSynthesis" in window) window.speechSynthesis.cancel();
       } catch (_) {}
       _setSpeakingUI(false);
+      try { window.dispatchEvent(new CustomEvent("lj-tts-state", { detail: { speaking: false, manuallyStopped: true } })); } catch (_) {}
     }
     window.LJ.stopAudio = stopAudio;
     window.LJ.isSpeaking = () => Boolean(state.speaking);
     window.stopAllBotVoice = stopAudio;
 
-    function _browserFallbackSpeak(text, langCode, mySeq) {
+    function _browserFallbackSpeak(text, langCode, mySeq, onDone) {
       if (manuallyStopped || mySeq !== speakSeq) return;
       if (!("speechSynthesis" in window)) { _setSpeakingUI(false); return; }
       try {
         const curLang = (langCode || getLang()) === "en" ? "en" : "es";
         const u = new SpeechSynthesisUtterance(text);
         u.lang = curLang === "en" ? "en-US" : "es-CO";
-        u.rate = 1.22;
+        u.rate = 1.18;
         const voices = window.speechSynthesis.getVoices() || [];
         if (curLang === "en") {
           const enVoice = voices.find(v => /^en[-_]US/i.test(v.lang)) || voices.find(v => /^en/i.test(v.lang));
@@ -227,9 +228,27 @@
                           voices.find(v => /^es/i.test(v.lang));
           if (coVoice) u.voice = coVoice;
         }
-        u.onstart = () => { if (!manuallyStopped && mySeq === speakSeq) _setSpeakingUI(true); else window.speechSynthesis.cancel(); };
-        u.onend = () => { if (mySeq === speakSeq) _setSpeakingUI(false); };
-        u.onerror = () => { if (mySeq === speakSeq) _setSpeakingUI(false); };
+        u.onstart = () => {
+          if (!manuallyStopped && mySeq === speakSeq) {
+            _setSpeakingUI(true);
+            try { window.dispatchEvent(new CustomEvent("lj-tts-state", { detail: { speaking: true, manuallyStopped: false } })); } catch (_) {}
+          } else {
+            window.speechSynthesis.cancel();
+          }
+        };
+        u.onend = () => {
+          if (mySeq === speakSeq) {
+            _setSpeakingUI(false);
+            try { window.dispatchEvent(new CustomEvent("lj-tts-state", { detail: { speaking: false, manuallyStopped } })); } catch (_) {}
+            if (!manuallyStopped && typeof onDone === "function") { try { onDone(); } catch (_) {} }
+          }
+        };
+        u.onerror = () => {
+          if (mySeq === speakSeq) {
+            _setSpeakingUI(false);
+            try { window.dispatchEvent(new CustomEvent("lj-tts-state", { detail: { speaking: false, manuallyStopped } })); } catch (_) {}
+          }
+        };
         window.speechSynthesis.cancel();
         window.speechSynthesis.speak(u);
       } catch (_) {
@@ -237,7 +256,7 @@
       }
     }
 
-    function speak(text, logIt = true, langOverride = null, extraMeta = null) {
+    function speak(text, logIt = true, langOverride = null, extraMeta = null, onDone = null) {
       if (!text) return;
       const curLang = (langOverride || getLang()) === "en" ? "en" : "es";
       if (logIt) {
@@ -275,26 +294,32 @@
         a.onplay = () => {
           if (manuallyStopped || mySeq !== speakSeq) { a.pause(); return; }
           _setSpeakingUI(true);
+          try { window.dispatchEvent(new CustomEvent("lj-tts-state", { detail: { speaking: true, manuallyStopped: false } })); } catch (_) {}
         };
         a.onended = () => {
-          if (mySeq === speakSeq) { _setSpeakingUI(false); currentAudio = null; }
+          if (mySeq === speakSeq) {
+            _setSpeakingUI(false);
+            currentAudio = null;
+            try { window.dispatchEvent(new CustomEvent("lj-tts-state", { detail: { speaking: false, manuallyStopped } })); } catch (_) {}
+            if (!manuallyStopped && typeof onDone === "function") { try { onDone(); } catch (_) {} }
+          }
         };
         a.onerror = () => {
           if (manuallyStopped || mySeq !== speakSeq) return;
           currentAudio = null;
-          _browserFallbackSpeak(text, curLang, mySeq);
+          _browserFallbackSpeak(text, curLang, mySeq, onDone);
         };
         const p = a.play();
         if (p && typeof p.catch === "function") {
           p.catch(() => {
             if (manuallyStopped || mySeq !== speakSeq) return;
             currentAudio = null;
-            _browserFallbackSpeak(text, curLang, mySeq);
+            _browserFallbackSpeak(text, curLang, mySeq, onDone);
           });
         }
       } catch (_) {
         if (!manuallyStopped && mySeq === speakSeq) {
-          _browserFallbackSpeak(text, curLang, mySeq);
+          _browserFallbackSpeak(text, curLang, mySeq, onDone);
         }
       }
     }
