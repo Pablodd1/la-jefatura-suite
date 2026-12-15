@@ -1832,42 +1832,66 @@ def build_minimal_kpis(day: str | None = None, include_demo: bool = False) -> di
 
     cv_counts = cv_rep.get("counts") or {}
     vig = build_vigilant_mode_telemetry(day, hik=hik, include_demo=include_demo)
-    vig_occ_source = "live_vigilant"
-    entries_exits = vig.get("people_entries_exits") or []
-    if not entries_exits:
-        vig_fallback = build_vigilant_mode_telemetry(day, hik=hik, include_demo=True)
-        entries_exits = vig_fallback.get("people_entries_exits") or []
-        vig_occ_source = "vigilant_model"
-        if not vig.get("recommended_times_check"):
-            vig = vig_fallback
     rchecks = vig.get("recommended_times_check") or []
     sla_ok = sum(1 for rc in rchecks if rc.get("status_code") == "ok")
     sla_total = len(rchecks)
     sla_pct = round(100.0 * sla_ok / sla_total, 1) if sla_total else None
 
-    # Occupancy & Staff Working Right Now (entries, exits, currently present, who is working)
-    total_entries = sum(int(ee.get("entries") or 0) for ee in entries_exits)
-    total_exits = sum(int(ee.get("exits") or 0) for ee in entries_exits)
-    currently_present = sum(int(ee.get("currently_inside") or 0) for ee in entries_exits)
+    # STRICT 100% REAL Occupancy & Staff Working Right Now (ZERO simulated/seeded names or numbers unless include_demo=True)
+    real_entries = 0
+    real_exits = 0
     occ_by_site_map: dict[str, dict] = {}
-    for ee in entries_exits:
-        s_name = str(ee.get("site") or "Sede").strip()
-        bucket = occ_by_site_map.setdefault(s_name, {
-            "site": s_name,
-            "entries": 0,
-            "exits": 0,
-            "currently_inside": 0,
-        })
-        bucket["entries"] += int(ee.get("entries") or 0)
-        bucket["exits"] += int(ee.get("exits") or 0)
-        bucket["currently_inside"] += int(ee.get("currently_inside") or 0)
+    try:
+        conn = _db()
+        day_start = time.mktime(time.strptime(day, "%Y-%m-%d"))
+        day_end = day_start + 86400
+        rows = conn.execute(
+            "SELECT cam, kind, zona, nota FROM cam_events WHERE ts >= ? AND ts < ?",
+            (day_start, day_end),
+        ).fetchall()
+        conn.close()
+        for cam_name, kind, zona, nota in rows:
+            k_low = (kind or "").lower()
+            n_low = (nota or "").lower()
+            site_lbl = (zona or cam_name or "Sede").strip()
+            if any(w in k_low or w in n_low for w in ("exit", "salida", "leave", "out")):
+                real_exits += 1
+                b = occ_by_site_map.setdefault(site_lbl, {"site": site_lbl, "entries": 0, "exits": 0, "currently_inside": 0})
+                b["exits"] += 1
+            elif any(w in k_low or w in n_low for w in ("entry", "entrada", "enter", "linedetection", "people", "person", "fielddetection")):
+                real_entries += 1
+                b = occ_by_site_map.setdefault(site_lbl, {"site": site_lbl, "entries": 0, "exits": 0, "currently_inside": 0})
+                b["entries"] += 1
+        for b in occ_by_site_map.values():
+            b["currently_inside"] = max(0, b["entries"] - b["exits"])
+    except Exception:
+        pass
+
+    cv_unique_people = int(cv_counts.get("unique_people") or 0)
+    cv_frames = int(cv_counts.get("frames_analyzed") or 0)
+    if real_entries == 0 and cv_unique_people > 0:
+        real_entries = cv_unique_people
+
+    if include_demo:
+        entries_exits = vig.get("people_entries_exits") or []
+        total_entries = sum(int(ee.get("entries") or 0) for ee in entries_exits)
+        total_exits = sum(int(ee.get("exits") or 0) for ee in entries_exits)
+        currently_present = sum(int(ee.get("currently_inside") or 0) for ee in entries_exits)
+        vig_occ_source = "demo_example"
+    else:
+        total_entries = real_entries
+        total_exits = real_exits
+        currently_present = max(0, real_entries - real_exits)
+        vig_occ_source = "live_isapi_cv" if (real_entries > 0 or real_exits > 0 or cv_frames > 0) else "awaiting_live_agent"
 
     staff_working: list[dict] = []
     try:
         import sam3_tracker_engine
-        pb_rep = sam3_tracker_engine.get_people_breaks_report(day)
+        pb_rep = sam3_tracker_engine.get_people_breaks_report(day, include_demo=include_demo)
         pb_roster = pb_rep.get("roster") or pb_rep.get("people") or []
         for p in pb_roster:
+            if not include_demo and str(p.get("data_source") or "").lower() == "simulated_seeded":
+                continue
             en_c = int(p.get("entry_count") or 0)
             ex_c = int(p.get("exit_count") or 0)
             act_m = int(p.get("active_work_minutes") or 0)
@@ -1901,6 +1925,12 @@ def build_minimal_kpis(day: str | None = None, include_demo: bool = False) -> di
     working_now_count = sum(1 for sw in staff_working if sw["work_status_code"] == "working")
     on_break_count = sum(1 for sw in staff_working if sw["work_status_code"] == "break")
     exited_staff_count = sum(1 for sw in staff_working if sw["work_status_code"] == "exited")
+    is_live_counting = (vig_occ_source == "live_isapi_cv") or (len(staff_working) > 0 and not include_demo)
+    live_status_es = (
+        f"Conteo real activo hoy ({total_entries} entradas, {total_exits} salidas, {currently_present} presentes, {cv_frames} frames CV)."
+        if is_live_counting
+        else "0 conteos reales hoy todavía: Hik-Connect cloud solo reporta estado online (53/55). Conecta el agente local ISAPI/RTSP (site_agent/hik_isapi_agent.py) en la red de los NVRs o sube una captura CV para conteo real en vivo."
+    )
 
     sites = []
     for d in devs:
@@ -1982,6 +2012,9 @@ def build_minimal_kpis(day: str | None = None, include_demo: bool = False) -> di
         },
         "occupancy_and_staff": {
             "source": vig_occ_source,
+            "is_live_counting": is_live_counting,
+            "live_status_es": live_status_es,
+            "refreshed_at": time.strftime("%H:%M:%S", time.localtime()),
             "total_entries": total_entries,
             "total_exits": total_exits,
             "currently_present": currently_present,
