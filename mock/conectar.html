@@ -2,25 +2,30 @@
 <html lang="es">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>Conectar La Jefatura &amp; El Jefesito · Guía en Español para Juan David (CEO)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <style>
   :root {
-    --bg: #0b0e14;
-    --card: #121722;
-    --card2: #181f2e;
-    --txt: #f1f5f9;
-    --muted: #94a3b8;
-    --hair: #263145;
-    --ok: #10b981;
-    --warn: #f59e0b;
-    --acc: #38bdf8;
-    --danger: #ef4444;
+    --bg: #f4f1ea;
+    --card: #fffefb;
+    --card2: #faf7f0;
+    --inset: #eae4d7;
+    --txt: #1c1917;
+    --muted: #57534e;
+    --hair: rgba(41, 37, 36, 0.14);
+    --ok: #15803d;
+    --warn: #b45309;
+    --acc: #b45309;
+    --danger: #b91c1c;
   }
   * { box-sizing: border-box; }
   body {
     margin: 0;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
     background: var(--bg);
     color: var(--txt);
     line-height: 1.5;
@@ -28,18 +33,26 @@
   .wrap { max-width: 1020px; margin: 0 auto; padding: 24px 16px 64px; }
   .topbar {
     display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;
-    padding: 16px 20px; border-radius: 16px; background: var(--card); border: 1px solid var(--hair);
-    margin-bottom: 18px;
+    padding: 18px 20px; border-radius: 16px; background: var(--card); border: 1px solid var(--hair);
+    margin-bottom: 18px; box-shadow: 0 4px 16px rgba(28, 25, 23, 0.04);
   }
-  h1 { margin: 0; font-size: 20px; font-weight: 800; }
-  h2 { margin: 0 0 8px; font-size: 16.5px; font-weight: 800; }
+  h1 { margin: 0; font-size: 20px; font-weight: 800; letter-spacing: -0.02em; color: var(--txt); }
+  h2 { margin: 0 0 8px; font-size: 16.5px; font-weight: 800; letter-spacing: -0.015em; color: var(--txt); }
   p { margin: 6px 0; color: var(--muted); font-size: 13.5px; }
+  b, strong { font-weight: 700; color: var(--txt); }
+  .lj-hi {
+    display: inline-block; padding: 1px 6px; border-radius: 6px;
+    background: rgba(180, 83, 9, 0.11); color: #78350f;
+    border: 1px solid rgba(180, 83, 9, 0.24); font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
   .pill {
     display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px;
-    font-size: 11.5px; font-weight: 700; border: 1px solid var(--hair); background: var(--card2);
+    font-size: 11px; font-weight: 800; border: 1px solid var(--hair); background: var(--card2);
+    color: var(--txt); font-variant-numeric: tabular-nums;
   }
-  .pill.ok { border-color: rgba(16,185,129,.45); color: #34d399; background: rgba(16,185,129,.12); }
-  .pill.warn { border-color: rgba(245,158,11,.45); color: #fbbf24; background: rgba(245,158,11,.12); }
+  .pill.ok { border-color: #86efac; color: #14532d; background: #dcfce7; }
+  .pill.warn { border-color: #fcd34d; color: #78350f; background: #fef3c7; }
   .grid-status {
     display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin-bottom: 20px;
   }
@@ -50,51 +63,57 @@
   .stat b { display: block; margin-bottom: 4px; color: var(--txt); }
   .step-card {
     padding: 20px; border-radius: 16px; background: var(--card); border: 1px solid var(--hair);
-    margin-bottom: 16px;
+    margin-bottom: 16px; box-shadow: 0 4px 16px rgba(28, 25, 23, 0.03);
   }
   .step-head {
     display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;
     margin-bottom: 10px;
   }
   .steps-list {
-    margin: 10px 0 14px; padding-left: 20px; color: #cbd5e1; font-size: 13.5px;
+    margin: 10px 0 14px; padding-left: 20px; color: #44403c; font-size: 13.5px;
   }
   .steps-list li { margin-bottom: 6px; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
   .inp {
     flex: 1; min-width: 220px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--hair);
-    background: var(--bg); color: var(--txt); font-size: 13.5px; outline: none;
+    background: var(--card2); color: var(--txt); font-size: 13.5px; outline: none;
   }
-  .inp:focus { border-color: var(--acc); }
+  .inp:focus { border-color: var(--acc); background: var(--card); }
   .btn {
     padding: 9px 14px; border-radius: 10px; border: 1px solid var(--hair); background: var(--card2);
     color: var(--txt); font-size: 13px; font-weight: 700; cursor: pointer; text-decoration: none;
-    display: inline-flex; align-items: center; gap: 6px;
+    display: inline-flex; align-items: center; gap: 6px; transition: .15s ease;
   }
-  .btn.primary { background: #10b981; color: #052e16; border-color: #10b981; }
-  .btn.info { background: #0284c7; color: #fff; border-color: #0ea5e9; }
-  .btn:hover { opacity: .92; }
+  .btn.primary { background: #1c1917; color: #ffffff; border-color: #1c1917; }
+  .btn.info { background: #b45309; color: #ffffff; border-color: #b45309; }
+  .btn:hover { opacity: .92; transform: translateY(-1px); }
   .box {
     margin-top: 12px; padding: 12px 14px; border-radius: 12px; background: var(--card2);
     border: 1px solid var(--hair); font-size: 12.5px;
   }
   .shield {
-    padding: 12px 14px; border-radius: 12px; background: rgba(16,185,129,.09);
-    border: 1px solid rgba(16,185,129,.35); margin: 10px 0 14px; font-size: 13px; color: #d1fae5;
+    padding: 12px 14px; border-radius: 12px; background: #ecfdf5;
+    border: 1px solid #86efac; margin: 10px 0 14px; font-size: 13px; color: #14532d;
   }
   code {
-    background: #0b0e14; padding: 2px 6px; border-radius: 6px; border: 1px solid var(--hair);
-    color: #7dd3fc; font-size: 12px; word-break: break-all;
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    background: var(--inset); padding: 2px 6px; border-radius: 6px; border: 1px solid var(--hair);
+    color: #78350f; font-size: 11.5px; word-break: break-all; font-weight: 600;
   }
   .grp-item {
     display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;
-    padding: 10px 12px; border-radius: 10px; background: var(--bg); border: 1px solid var(--hair);
+    padding: 10px 12px; border-radius: 10px; background: var(--card); border: 1px solid var(--hair);
     margin-bottom: 8px;
   }
   .toast {
     position: fixed; bottom: 18px; right: 18px; max-width: 380px; padding: 12px 16px; border-radius: 12px;
-    background: #0f172a; border: 1px solid var(--ok); color: var(--txt); font-size: 13px; font-weight: 600;
-    box-shadow: 0 10px 30px rgba(0,0,0,.45); display: none; z-index: 99;
+    background: #1c1917; border: 1.5px solid var(--ok); color: #ffffff; font-size: 13px; font-weight: 600;
+    box-shadow: 0 10px 30px rgba(0,0,0,.28); display: none; z-index: 99;
+  }
+  @media (max-width: 640px) {
+    .wrap { padding: 12px 10px 56px; }
+    .topbar, .step-card { padding: 14px; }
+    input, select { font-size: 16px !important; }
   }
 </style>
 </head>
@@ -216,6 +235,21 @@
       <a class="btn" href="/demo.html">Abrir Panel Completo de 55 Cámaras ↗</a>
     </div>
   </section>
+
+  <!-- PASO 5: DISPOSITIVOS (WINDOWS, MAC FREEFALL, APPLE IPHONE) + SMOKE TEST -->
+  <section class="step-card">
+    <div class="step-head">
+      <h2>5️⃣ Conectar Dispositivos CEO (Windows · Mac/Freefall · Apple iPhone) &amp; Smoke Test</h2>
+      <span id="badgeDevices" class="pill warn">⏳ VERIFICANDO</span>
+    </div>
+    <p>Controla tu <b>Mac (Apple Silicon + Freefall con <code>python3</code>)</b>, tu <b>PC Windows (<code>python</code>)</b> o tu <b>Apple iPhone (Atajos Siri)</b> sin puertos abiertos, o ejecuta el <b>Smoke Test (Dry-Run)</b> recomendado:</p>
+    <div class="row">
+      <button class="btn info" type="button" onclick="runPortalSmokeTest()">🧪 Correr Smoke Test (Dry-Run)</button>
+      <button class="btn primary" type="button" onclick="pairIphoneQuick()">📱 Generar Atajo Apple iPhone</button>
+      <a class="btn" href="/demo.html?nosplash=1">💻 Ir a Pestaña Dispositivos ↗</a>
+    </div>
+    <div id="deviceConnectOut" class="box" style="display:none"></div>
+  </section>
 </div>
 
 <div class="toast" id="toast"></div>
@@ -332,7 +366,7 @@ async function loadWhatsAppBridge() {
         <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap">
           <div>
             <b>🔑 Código de Vinculación (8 caracteres):</b>
-            <div style="font-size:26px;font-weight:900;letter-spacing:3px;color:#34d399;margin:4px 0">${md.pairing_code || 'Escanea el QR →'}</div>
+            <div style="font-size:26px;font-weight:900;letter-spacing:3px;color:#15803d;margin:4px 0">${md.pairing_code || 'Escanea el QR →'}</div>
             <div style="color:var(--muted)">En tu WhatsApp: <i>Ajustes → Dispositivos vinculados → Vincular con número</i>.</div>
           </div>
           ${md.qr_data_url ? `<img src="${md.qr_data_url}" alt="QR WhatsApp" style="width:150px;height:150px;border-radius:10px;background:#fff;padding:6px">` : ''}
@@ -347,7 +381,7 @@ async function loadWhatsAppBridge() {
     const disc = md.groups_discovered || [];
     const discEl = document.getElementById('waDiscoveredList');
     if (disc.length) {
-      discEl.innerHTML = '<div style="margin-bottom:6px;color:#7dd3fc;font-weight:700">Grupos reales detectados en tu WhatsApp (clic para activar monitoreo):</div>' +
+      discEl.innerHTML = '<div style="margin-bottom:6px;color:#b45309;font-weight:700">Grupos reales detectados en tu WhatsApp (clic para activar monitoreo):</div>' +
         disc.map(g => `
           <div class="grp-item">
             <div><b>👥 ${g.name || g.chat_id}</b> <span style="color:var(--muted)">(${g.participants_count || 0} participantes · <code>${g.chat_id}</code>)</span></div>
@@ -444,7 +478,43 @@ async function approveWaReply(chat_id, draft_id) {
 }
 
 async function refreshAll() {
-  await Promise.all([loadStatus(), loadWhatsAppBridge()]);
+  await Promise.all([loadStatus(), loadWhatsAppBridge(), loadDeviceSummary()]);
+}
+async function loadDeviceSummary() {
+  try {
+    const r = await fetch('/api/computer/overview?screenshots=0');
+    const d = await r.json();
+    const el = document.getElementById('badgeDevices');
+    if (el && d && d.counts) {
+      el.textContent = `🟢 ${d.counts.machines_online || 0} ONLINE / ${d.counts.machines_total || 0} TOTAL`;
+      el.className = 'pill ' + ((d.counts.machines_online || 0) > 0 ? 'ok' : 'warn');
+    }
+  } catch (e) {}
+}
+async function runPortalSmokeTest() {
+  showToast('🧪 Ejecutando Smoke Test Multi-Dispositivo (Dry-Run)...');
+  const r = await fetch('/api/computer/smoke_test', { method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}' });
+  const sm = await r.json();
+  const box = document.getElementById('deviceConnectOut');
+  box.style.display = 'block';
+  box.innerHTML = `<b>🧪 Smoke Test: <span class="lj-hi">${sm.passed}/${sm.total} PASS</span> (${sm.duration_ms} ms)</b>` +
+    (sm.checks || []).map(c => `<div style="margin-top:6px">• <b>${c.platform}</b> (<code>${c.check}</code>): ${c.detail}</div>`).join('') +
+    `<div style="margin-top:8px"><b>Mac Smoke Test:</b> <code>${(sm.recommended_cli_commands||{}).mac_smoke_test||''}</code></div>`;
+  showToast(sm.ok ? '✅ Smoke Test 100% PASS!' : '⚠️ Revisar resultado del Smoke Test', !!sm.ok);
+}
+async function pairIphoneQuick() {
+  const r = await fetch('/api/computer/iphone_pair', {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ label: 'Apple iPhone CEO', shortcut_name: 'El Jefecito CEO' })
+  });
+  const d = await r.json();
+  const box = document.getElementById('deviceConnectOut');
+  box.style.display = 'block';
+  box.innerHTML = `<b>📱 Apple iPhone Registrado: <span class="lj-hi">${d.machine_id}</span></b><br>` +
+    `<b>Webhook URL:</b> <code>${d.webhook_url}</code><br>` +
+    `<b>Payload JSON:</b> <code>${JSON.stringify(d.sample_payload)}</code>`;
+  await loadDeviceSummary();
+  showToast('✅ iPhone listo para Atajos Apple / Siri');
 }
 refreshAll();
 </script>

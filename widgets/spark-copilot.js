@@ -104,6 +104,27 @@
       transform: translateX(0);
       transition: transform 0.22s ease;
       font-family: 'Inter', -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    @media (max-width: 640px) {
+      #ljCopilotDrawer { width: 100vw !important; max-width: 100vw !important; }
+    }
+    .ljc-b { font-weight: 700; color: var(--txt, #1c1917); }
+    .ljc-hi {
+      display: inline-block; padding: 0 5px; border-radius: 5px;
+      background: rgba(180, 83, 9, 0.12); color: #78350f;
+      border: 1px solid rgba(180, 83, 9, 0.24);
+      font-weight: 700; font-variant-numeric: tabular-nums;
+    }
+    .ljc-hi-ok {
+      display: inline-block; padding: 0 5px; border-radius: 5px;
+      background: #dcfce7; color: #14532d; border: 1px solid #86efac; font-weight: 700;
+    }
+    .ljc-kbd {
+      font-family: 'JetBrains Mono', ui-monospace, monospace;
+      font-size: 0.9em; padding: 1px 5px; border-radius: 5px;
+      background: var(--panel2, #faf7f0); border: 1px solid var(--hair, rgba(41,37,36,.16));
+      font-weight: 600; word-break: break-all;
     }
     #ljCopilotDrawer.collapsed {
       transform: translateX(100%);
@@ -575,12 +596,17 @@
     return cut.replace(/\s+\S*$/, "").trim() + ".";
   }
 
+  function formatRichInline(raw) {
+    if (window.LJ_formatExecInline) return window.LJ_formatExecInline(raw);
+    return esc(raw);
+  }
+
   function formatExecutiveReplyHtml(rawText) {
     const txt = String(rawText || "").trim();
     if (!txt) return "";
     const lines = txt.split(/\n+/).map((l) => l.trim()).filter(Boolean);
     if (lines.length === 1 && lines[0].length <= 160) {
-      return `<div>${esc(lines[0])}</div>`;
+      return `<div style="line-height:1.48">${formatRichInline(lines[0])}</div>`;
     }
     const items = lines.length > 1
       ? lines
@@ -588,12 +614,12 @@
     const head = items[0] || "";
     const rest = items.slice(1, 6);
     if (!rest.length) {
-      return `<div style="line-height:1.48">${esc(head)}</div>`;
+      return `<div style="line-height:1.48">${formatRichInline(head)}</div>`;
     }
     return `
-      <div style="font-weight:800;margin-bottom:4px;line-height:1.4">${esc(head.replace(/^\s*[-•*]+\s*/, ""))}</div>
-      <ul style="margin:0;padding:0 0 0 16px;display:flex;flex-direction:column;gap:3px;line-height:1.42">
-        ${rest.map((r) => `<li>${esc(r.replace(/^\s*[-•*]+\s*/, ""))}</li>`).join("")}
+      <div style="font-weight:800;margin-bottom:5px;line-height:1.4;color:var(--txt)">${formatRichInline(head.replace(/^\s*[-•*]+\s*/, ""))}</div>
+      <ul style="margin:0;padding:0 0 0 16px;display:flex;flex-direction:column;gap:4px;line-height:1.45">
+        ${rest.map((r) => `<li>${formatRichInline(r.replace(/^\s*[-•*]+\s*/, ""))}</li>`).join("")}
       </ul>
     `;
   }

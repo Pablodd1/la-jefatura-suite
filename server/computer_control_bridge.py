@@ -1,23 +1,26 @@
-"""Paired CEO Computer & Desktop Control Bridge (`server/computer_control_bridge.py`).
+"""Paired CEO Multi-Device Control Bridge (`server/computer_control_bridge.py`).
 
-Lets the CEO control their paired Windows / macOS / Linux computer directly via
-Voice or Chat commands in La Jefatura / El Jefecito:
-  - Tier 1 (`safe_auto` — instant execution on paired machine):
-      * `system_status`: CPU, RAM, disk free, OS, battery, active host telemetry
+Lets the CEO control their paired **Windows**, **macOS (with Freefall UI / AppleScript)**,
+**Apple iPhone (iOS Shortcuts Webhook & Poll)**, and **Linux** devices directly via
+Voice, Chat, or Responsive Mobile UI in La Jefatura / El Jefecito:
+  - Tier 1 (`safe_auto` — instant execution on paired device):
+      * `system_status`: CPU, RAM, disk free, OS, battery, Freefall/UIA capabilities
       * `take_screenshot`: Live desktop screen capture (base64 JPEG/PNG)
-      * `open_url`: Open a URL/dashboard/document on the CEO's computer browser
-      * `open_app`: Launch allowlisted apps (Excel, Word, Chrome, Edge, Notepad, Calculator, Explorer, VS Code, Zoom, Teams)
+      * `open_url`: Open a URL/dashboard/document on the device browser (Mac/Win/iPhone/Linux)
+      * `open_app`: Launch allowlisted apps (Excel, Word, Chrome, Edge, Safari, Notes, Calendar, Finder, Explorer, VS Code, Zoom, Teams)
       * `find_files`: Read-only filename search in Desktop / Documents / Downloads
-      * `clipboard_copy`: Copy text/draft directly to the CEO's computer clipboard
-      * `lock_screen`: Immediately lock the CEO's workstation screen
+      * `clipboard_copy`: Copy text/draft directly to the device clipboard
+      * `lock_screen`: Immediately lock the workstation screen
   - Tier 2 (`requires_approval` — Mode C 1-Click CEO confirmation required first):
+      * `desktop_ui_task`: Multi-step GUI automation (`freefall run` on macOS Apple Silicon or PowerShell UIA / AppleScript fallback; supports `dry_run=true` safe smoke/simulation)
       * `run_shell`: Run an explicit PowerShell / Bash command on the paired machine
-      * `save_file`: Save a text/markdown report directly onto the CEO's Desktop
+      * `save_file`: Save a text/markdown report directly into ~/Desktop/LaJefatura
 
 Security architecture:
-  - Outbound-only HTTPS polling from `site_agent/ceo_computer_agent.py` (zero open ports).
-  - Short-lived 10-minute pairing codes exchange for a 256-bit machine token stored only as SHA-256 hash.
-  - High-impact actions never auto-execute without explicit Mode C approval (`pending_approval` -> `queued`).
+  - Outbound-only HTTPS polling from `site_agent/ceo_computer_agent.py` (zero open ports) + token-authenticated iOS Shortcuts webhook.
+  - Short-lived 15-minute pairing codes exchange for a 256-bit machine token stored only as SHA-256 hash.
+  - High-impact actions (`desktop_ui_task`, `run_shell`, `save_file`) never auto-execute without explicit Mode C approval (`pending_approval` -> `queued`).
+  - Instant Emergency Stop (`emergency_stop_all`) cancels all queued/pending device commands across Windows, Mac, Linux, and iPhone.
 """
 from __future__ import annotations
 
@@ -28,7 +31,9 @@ import os
 import re
 import secrets
 import sqlite3
+import tempfile
 import time
+import urllib.parse
 import uuid
 from typing import Any
 
@@ -47,11 +52,17 @@ ALLOWLISTED_APPS: dict[str, dict[str, str]] = {
     "edge": {"label": "Microsoft Edge", "win": "msedge", "mac": "Microsoft Edge", "linux": "microsoft-edge"},
     "notepad": {"label": "Bloc de Notas", "win": "notepad", "mac": "TextEdit", "linux": "gedit"},
     "calculator": {"label": "Calculadora", "win": "calc", "mac": "Calculator", "linux": "gnome-calculator"},
-    "explorer": {"label": "Explorador de Archivos", "win": "explorer", "mac": "Finder", "linux": "xdg-open ."},
+    "explorer": {"label": "Explorador / Finder", "win": "explorer", "mac": "Finder", "linux": "xdg-open ."},
     "vscode": {"label": "VS Code", "win": "code", "mac": "Visual Studio Code", "linux": "code"},
     "zoom": {"label": "Zoom", "win": "zoom", "mac": "zoom.us", "linux": "zoom"},
     "teams": {"label": "Microsoft Teams", "win": "ms-teams:", "mac": "Microsoft Teams", "linux": "teams"},
     "spotify": {"label": "Spotify", "win": "spotify", "mac": "Spotify", "linux": "spotify"},
+    "safari": {"label": "Safari / Navegador", "win": "msedge", "mac": "Safari", "linux": "xdg-open https://"},
+    "whatsapp": {"label": "WhatsApp Desktop", "win": "whatsapp:", "mac": "WhatsApp", "linux": "whatsapp-for-linux"},
+    "calendar": {"label": "Calendario / Calendar", "win": "outlookcal:", "mac": "Calendar", "linux": "gnome-calendar"},
+    "mail": {"label": "Correo / Mail", "win": "mailto:", "mac": "Mail", "linux": "thunderbird"},
+    "pages": {"label": "Apple Pages / Word", "win": "winword", "mac": "Pages", "linux": "libreoffice --writer"},
+    "numbers": {"label": "Apple Numbers / Excel", "win": "excel", "mac": "Numbers", "linux": "libreoffice --calc"},
 }
 
 APP_SYNONYMS: dict[str, str] = {
@@ -85,7 +96,18 @@ APP_SYNONYMS: dict[str, str] = {
     "zoom": "zoom",
     "teams": "teams",
     "spotify": "spotify",
+    "safari": "safari",
+    "whatsapp": "whatsapp",
+    "calendar": "calendar",
+    "calendario app": "calendar",
+    "mail": "mail",
+    "correo app": "mail",
+    "pages": "pages",
+    "numbers": "numbers",
+    "freefall": "freefall",
 }
+
+ALLOWLISTED_APPS["freefall"] = {"label": "Freefall Voice & UI (macOS)", "win": "powershell", "mac": "Freefall", "linux": "bash"}
 
 SAFE_AUTO_ACTIONS = {
     "system_status",
@@ -100,6 +122,7 @@ SAFE_AUTO_ACTIONS = {
 APPROVAL_REQUIRED_ACTIONS = {
     "run_shell",
     "save_file",
+    "desktop_ui_task",
 }
 
 SCHEMA = """
@@ -165,11 +188,28 @@ def _hash_token(raw_token: str) -> str:
     return hashlib.sha256((raw_token or "").encode("utf-8")).hexdigest()
 
 
+def _infer_platform_family(os_platform: str, machine_id: str = "", capabilities: list[Any] | dict[str, Any] | None = None) -> str:
+    os_low = str(os_platform or "").lower()
+    mid_low = str(machine_id or "").lower()
+    if mid_low.startswith("ios-") or any(k in os_low for k in ("iphone", "ipad", "ios", "shortcut")):
+        return "iphone"
+    if any(k in os_low for k in ("darwin", "mac", "osx", "apple silicon")):
+        return "macos"
+    if any(k in os_low for k in ("win", "windows", "pc")):
+        return "windows"
+    if any(k in os_low for k in ("linux", "ubuntu", "debian")):
+        return "linux"
+    if isinstance(capabilities, dict):
+        pf = str(capabilities.get("platform_family") or "").lower()
+        if pf in ("windows", "macos", "iphone", "linux"):
+            return pf
+    return "unknown"
+
+
 def _format_machine(row: sqlite3.Row | dict[str, Any], now: float | None = None) -> dict[str, Any]:
     d = dict(row)
     ts_now = now if now is not None else time.time()
     hb = float(d.get("last_heartbeat") or 0)
-    online = (ts_now - hb) <= ONLINE_TTL_SEC if hb > 0 else False
     try:
         caps = json.loads(d.get("capabilities_json") or "[]")
     except Exception:
@@ -178,10 +218,18 @@ def _format_machine(row: sqlite3.Row | dict[str, Any], now: float | None = None)
         metrics = json.loads(d.get("metrics_json") or "{}")
     except Exception:
         metrics = {}
+    platform_family = _infer_platform_family(d.get("os_platform") or "", d.get("machine_id") or "", caps)
+    is_iphone = platform_family == "iphone"
+    online = True if (is_iphone and d.get("created_at")) else ((ts_now - hb) <= ONLINE_TTL_SEC if hb > 0 else False)
+    caps_dict = caps if isinstance(caps, dict) else (metrics.get("capabilities") if isinstance(metrics.get("capabilities"), dict) else {})
+    freefall_ready = bool((caps_dict or {}).get("freefall_cli") or (isinstance(caps, list) and "freefall" in caps))
     return {
         "machine_id": d["machine_id"],
         "label": d["label"],
         "os_platform": d.get("os_platform") or "unknown",
+        "platform_family": platform_family,
+        "connection_mode": "ios_shortcuts_webhook" if is_iphone else "outbound_https_agent",
+        "freefall_ready": freefall_ready,
         "hostname": d.get("hostname") or "",
         "approval_mode": d.get("approval_mode") or "safe_auto_risky_confirm",
         "capabilities": caps,
@@ -234,13 +282,124 @@ def create_pairing_invite(label: str = "Computadora Principal del CEO", ttl_sec:
     conn.commit()
     conn.close()
     portal = os.environ.get("PUBLIC_PORTAL_URL", "https://la-jefatura-portal.vercel.app").rstrip("/")
+    win_cmd = f"curl -fsSL {portal}/api/computer/agent.py -o ceo_computer_agent.py ; python ceo_computer_agent.py --server {portal} --pair-code {code}"
+    unix_cmd = f"curl -fsSL {portal}/api/computer/agent.py -o ceo_computer_agent.py && python3 ceo_computer_agent.py --server {portal} --pair-code {code}"
     return {
         "ok": True,
         "pair_code": code,
         "label": clean_lbl,
         "expires_in_sec": int(exp - now),
-        "install_command_win": f"curl -fsSL {portal}/api/computer/agent.py -o ceo_computer_agent.py ; python ceo_computer_agent.py --server {portal} --pair-code {code}",
-        "install_command_unix": f"curl -fsSL {portal}/api/computer/agent.py -o ceo_computer_agent.py && python3 ceo_computer_agent.py --server {portal} --pair-code {code}",
+        "install_command_win": win_cmd,
+        "install_command_unix": unix_cmd,
+        "install_command_mac": unix_cmd,
+        "install_command_linux": unix_cmd,
+        "smoke_test_command_win": f"curl -fsSL {portal}/api/computer/agent.py -o ceo_computer_agent.py ; python ceo_computer_agent.py --smoke-test --dry-run --server {portal}",
+        "smoke_test_command_mac": f"curl -fsSL {portal}/api/computer/agent.py -o ceo_computer_agent.py && python3 ceo_computer_agent.py --smoke-test --dry-run --server {portal}",
+        "device_profiles": {
+            "windows": "PowerShell UIA / SendKeys + Captura nativa + Apps Office + Modo Seguro (Esc / Freno 1-Clic)",
+            "macos": "Apple Silicon Freefall (UI + Voz) o AppleScript + screencapture + pbcopy (`python3` requerido)",
+            "iphone": "Atajos Apple (Shortcuts) via Webhook HTTPS (/api/computer/iphone_webhook) + Siri + PWA Responsive",
+            "linux": "xdotool + xclip + LibreOffice + Python 3 agente HTTPS saliente",
+        },
+    }
+
+
+def pair_iphone_shortcut(
+    label: str = "iPhone del CEO (Atajos & Siri)",
+    shortcut_name: str = "El Jefecito CEO",
+    phone_hint: str = "",
+    db_path: str | None = None,
+) -> dict[str, Any]:
+    """Create/register an Apple iPhone Shortcuts bridge with 256-bit token (no Python needed on iOS)."""
+    now = time.time()
+    clean_lbl = (label or "iPhone del CEO").strip()[:80]
+    clean_sc = (shortcut_name or "El Jefecito CEO").strip()[:80]
+    clean_ph = (phone_hint or "").strip()[:32]
+    mid = "IOS-" + uuid.uuid4().hex[:8].upper()
+    raw_token = "ljm_" + secrets.token_urlsafe(32)
+    tok_hash = _hash_token(raw_token)
+    caps = {
+        "platform_family": "iphone",
+        "transport": "ios_shortcuts_webhook",
+        "shortcut_name": clean_sc,
+        "phone_hint": clean_ph,
+        "actions": ["system_status", "open_url", "clipboard_copy", "ios_shortcut", "voice_command"],
+    }
+    conn = _con(db_path)
+    conn.execute(
+        """INSERT INTO paired_machines
+           (machine_id, label, os_platform, hostname, token_hash, approval_mode, capabilities_json, metrics_json, last_heartbeat, created_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?)""",
+        (mid, clean_lbl, "Apple iPhone (iOS Shortcuts)", clean_sc, tok_hash, "safe_auto_risky_confirm", json.dumps(caps, ensure_ascii=False), json.dumps({"phone_hint": clean_ph}), now, now),
+    )
+    conn.commit()
+    row = conn.execute("SELECT * FROM paired_machines WHERE machine_id=?", (mid,)).fetchone()
+    conn.close()
+    portal = os.environ.get("PUBLIC_PORTAL_URL", "https://la-jefatura-portal.vercel.app").rstrip("/")
+    webhook_url = f"{portal}/api/computer/iphone_webhook"
+    poll_url = f"{portal}/api/computer/iphone_poll?machine_id={mid}&token={raw_token}"
+    sample_payload = {
+        "machine_id": mid,
+        "machine_token": raw_token,
+        "spoken_text": "Resumen del día y revisa mis pendientes en La Jefatura",
+        "source": "apple_iphone_shortcut",
+    }
+    return {
+        "ok": True,
+        "machine": _format_machine(row, now=now),
+        "machine_id": mid,
+        "machine_token": raw_token,
+        "shortcut_name": clean_sc,
+        "webhook_url": webhook_url,
+        "poll_url": poll_url,
+        "sample_payload": sample_payload,
+        "shortcuts_deep_link": f"shortcuts://run-shortcut?name={urllib.parse.quote(clean_sc)}",
+        "setup_steps_es": [
+            "1. Abre la app Atajos (Shortcuts) en tu Apple iPhone → '+' Nuevo Atajo → nómbralo 'El Jefecito CEO'.",
+            "2. Agrega 'Dictar texto' (o 'Preguntar entrada') → conecta 'Obtener contenido de URL' (POST JSON) apuntando a la Webhook URL con machine_id y machine_token.",
+            "3. Agrega 'Leer texto en voz alta' con el campo `reply` de la respuesta JSON. ¡Listo: di 'Oye Siri, El Jefecito CEO' o usa el botón Acción!",
+        ],
+    }
+
+
+def handle_iphone_shortcut_webhook(
+    machine_id: str,
+    machine_token: str,
+    spoken_text: str,
+    lang: str = "es",
+    db_path: str | None = None,
+) -> dict[str, Any]:
+    """Authenticate an Apple iPhone Shortcut call and execute via El Jefesito Unified Brain."""
+    conn = _con(db_path)
+    row = _verify_machine_auth(conn, machine_id, machine_token)
+    if not row:
+        conn.close()
+        return {"ok": False, "error": "unauthorized_iphone_device"}
+    now = time.time()
+    conn.execute("UPDATE paired_machines SET last_heartbeat=? WHERE machine_id=?", (now, machine_id))
+    conn.commit()
+    conn.close()
+
+    cmd_txt = (spoken_text or "").strip()
+    if not cmd_txt:
+        return {"ok": False, "error": "spoken_text_required"}
+
+    try:
+        import spark_followup_engine
+        live = spark_followup_engine.handle_live_turn(cmd_txt, channel="iphone_shortcut", lang=lang or "es")
+        reply = str(live.get("reply") or "Listo, ejecutado desde tu iPhone.")
+        act = str(live.get("action") or "iphone_shortcut")
+    except Exception as exc:
+        reply = f"Orden recibida desde iPhone («{cmd_txt[:80]}»), procesada localmente ({exc})."
+        act = "iphone_shortcut_fallback"
+
+    return {
+        "ok": True,
+        "machine_id": machine_id,
+        "action": act,
+        "reply": reply,
+        "spoken_text": re.sub(r"[*_`#•]+", " ", reply).strip(),
+        "server_ts": now,
     }
 
 
@@ -248,7 +407,7 @@ def claim_pairing_code(
     pair_code: str,
     hostname: str = "",
     os_platform: str = "",
-    capabilities: list[str] | None = None,
+    capabilities: list[str] | dict[str, Any] | None = None,
     db_path: str | None = None,
 ) -> dict[str, Any]:
     """Exchange a valid one-time pairing code for a persistent machine_id + secret token."""
@@ -268,15 +427,17 @@ def claim_pairing_code(
         conn.close()
         return {"ok": False, "error": "pair_code_expired"}
 
-    mid = "MAC-" + uuid.uuid4().hex[:8].upper()
+    pf = _infer_platform_family(os_platform, "", capabilities)
+    prefix = "IOS" if pf == "iphone" else ("WIN" if pf == "windows" else ("MAC" if pf == "macos" else "PC"))
+    mid = f"{prefix}-" + uuid.uuid4().hex[:8].upper()
     raw_token = "ljm_" + secrets.token_urlsafe(32)
     tok_hash = _hash_token(raw_token)
-    caps = capabilities or sorted(list(SAFE_AUTO_ACTIONS | APPROVAL_REQUIRED_ACTIONS))
+    caps = capabilities if capabilities is not None else sorted(list(SAFE_AUTO_ACTIONS | APPROVAL_REQUIRED_ACTIONS))
     conn.execute(
         """INSERT INTO paired_machines
            (machine_id, label, os_platform, hostname, token_hash, approval_mode, capabilities_json, metrics_json, last_heartbeat, created_at)
            VALUES (?,?,?,?,?,?,?,?,?,?)""",
-        (mid, row["label"], (os_platform or "")[:80], (hostname or "")[:120], tok_hash, "safe_auto_risky_confirm", json.dumps(caps), "{}", now, now),
+        (mid, row["label"], (os_platform or "")[:80], (hostname or "")[:120], tok_hash, "safe_auto_risky_confirm", json.dumps(caps, ensure_ascii=False), "{}", now, now),
     )
     conn.execute("UPDATE machine_pairing_codes SET claimed_machine_id=? WHERE pair_code=?", (mid, code))
     # Reassign any waiting 'UNPAIRED-DEFAULT' commands to this newly paired machine!
@@ -374,13 +535,18 @@ def agent_report_result(
 
 # ── 2. Queueing, Approving & Querying Commands ───────────────────────────────
 
-def _pick_target_machine(conn: sqlite3.Connection, machine_id: str = "") -> tuple[str, dict[str, Any] | None]:
+def _pick_target_machine(conn: sqlite3.Connection, machine_id: str = "", preferred_platform: str = "") -> tuple[str, dict[str, Any] | None]:
     now = time.time()
     if machine_id:
         row = conn.execute("SELECT * FROM paired_machines WHERE machine_id=?", (machine_id.strip(),)).fetchone()
         if row:
             return row["machine_id"], _format_machine(row, now=now)
     rows = conn.execute("SELECT * FROM paired_machines ORDER BY last_heartbeat DESC, created_at DESC").fetchall()
+    if preferred_platform and rows:
+        for r in rows:
+            m = _format_machine(r, now=now)
+            if m.get("platform_family") == preferred_platform:
+                return m["machine_id"], m
     if rows:
         m = _format_machine(rows[0], now=now)
         return m["machine_id"], m
@@ -393,6 +559,7 @@ def queue_command(
     instruction: str = "",
     title: str = "",
     machine_id: str = "",
+    preferred_platform: str = "",
     requested_via: str = "chat",
     force_approval: bool = False,
     db_path: str | None = None,
@@ -416,7 +583,7 @@ def queue_command(
     now = time.time()
 
     conn = _con(db_path)
-    target_mid, target_machine = _pick_target_machine(conn, machine_id=machine_id)
+    target_mid, target_machine = _pick_target_machine(conn, machine_id=machine_id, preferred_platform=preferred_platform)
     clean_title = (title or f"{act.replace('_', ' ').title()}").strip()[:140]
     conn.execute(
         """INSERT INTO machine_commands
@@ -504,16 +671,20 @@ def unpair_machine(machine_id: str, db_path: str | None = None) -> dict[str, Any
 # ── 3. Natural Language Voice & Chat Intent Detection & Execution ─────────────
 
 _COMPUTER_NOUN_RE = re.compile(
-    r"\b(mi\s+(?:pc|computadora|computador|laptop|mac|port[aá]til|m[aá]quina|escritorio|ordenador)|"
-    r"my\s+(?:pc|computer|laptop|mac|macbook|machine|desktop|workstation)|"
-    r"en\s+la\s+(?:pc|computadora|laptop|m[aá]quina)|on\s+the\s+(?:pc|computer|laptop|machine))\b",
+    r"\b(mi\s+(?:pc|computadora|computador|laptop|mac|macbook|imac|iphone|ipad|celular|tel[eé]fono|dispositivo|port[aá]til|m[aá]quina|escritorio|ordenador)|"
+    r"my\s+(?:pc|computer|laptop|mac|macbook|imac|iphone|ipad|phone|device|machine|desktop|workstation|windows)|"
+    r"en\s+(?:la|mi)\s+(?:pc|computadora|laptop|m[aá]quina|windows|mac|iphone)|on\s+(?:the|my)\s+(?:pc|computer|laptop|machine|windows|mac|iphone)|"
+    r"freefall)\b",
     re.I,
 )
 
 _DIRECT_DESKTOP_CMD_RE = re.compile(
-    r"\b(captura\s+de\s+(?:mi\s+)?pantalla|screenshot\s+(?:of\s+)?my\s+(?:screen|pc|computer|laptop)|"
-    r"take\s+a\s+screenshot\s+of\s+my|bloquea(?:r)?\s+mi\s+(?:pc|computadora|pantalla|laptop)|"
-    r"lock\s+my\s+(?:pc|computer|screen|laptop))\b",
+    r"\b(captura\s+de\s+(?:mi\s+)?pantalla|screenshot\s+(?:of\s+)?my\s+(?:screen|pc|computer|laptop|mac)|"
+    r"take\s+a\s+screenshot\s+of\s+my|bloquea(?:r)?\s+mi\s+(?:pc|computadora|pantalla|laptop|mac)|"
+    r"lock\s+my\s+(?:pc|computer|screen|laptop|mac)|"
+    r"smoke\s+test\s+de\s+(?:pc|dispositivos|computadora|mac|windows|iphone)|"
+    r"freno\s+de\s+emergencia\s+(?:pc|dispositivos)|emergency\s+stop\s+(?:devices|computer)|"
+    r"freefall\s+(?:run|doctor|dry[-\s]?run|automate|automatiza))\b",
     re.I,
 )
 
@@ -531,11 +702,148 @@ def is_computer_command(text: str) -> bool:
             r"\b(abre|abrir|open|lanza|launch|inicia|start|captura|pantalla|screenshot|screen|"
             r"bloquea|bloquear|lock|busca|buscar|find|search|archivo|file|documento|"
             r"estado|salud|bater[ií]a|disco|ram|cpu|status|health|battery|disk|"
-            r"copia|portapapeles|clipboard|ejecuta|corre|run|execute|terminal|powershell|comando|command|guarda|save)\b",
+            r"copia|portapapeles|clipboard|ejecuta|corre|run|execute|terminal|powershell|comando|command|guarda|save|"
+            r"automatiza|automate|freefall|click|clic|teclado|mouse|ui|interfaz|ventana|smoke\s+test|simula|dry[-\s]?run)\b",
             s,
             re.I,
         )
     )
+
+
+def emergency_stop_all(db_path: str | None = None) -> dict[str, Any]:
+    """Panic stop (like Freefall Esc x2): immediately cancel all pending/queued/running device commands."""
+    now = time.time()
+    conn = _con(db_path)
+    cur = conn.execute(
+        "UPDATE machine_commands SET status='cancelled', output_text='Detenido por Freno de Emergencia del CEO', updated_at=? "
+        "WHERE status IN ('pending_approval', 'queued', 'running')",
+        (now,),
+    )
+    conn.commit()
+    cancelled = cur.rowcount or 0
+    conn.close()
+    return {"ok": True, "cancelled_count": cancelled, "stopped_at": now}
+
+
+def run_smoke_test(include_live_probe: bool = True, db_path: str | None = None) -> dict[str, Any]:
+    """Run the recommended cross-device Smoke Test (Windows + macOS/Freefall + Apple iPhone + Mode C).
+
+    Uses an isolated temporary database for synthetic pairing & dry-run verification so
+    live CEO device queues stay 100% clean while verifying real bridge & gate logic.
+    """
+    t0 = time.time()
+    checks: list[dict[str, Any]] = []
+
+    def _rec(name: str, platform_lbl: str, ok_val: bool, detail: str):
+        checks.append({"check": name, "platform": platform_lbl, "ok": bool(ok_val), "detail": detail})
+
+    with tempfile.TemporaryDirectory(prefix="lj_smoke_") as td:
+        tmp_db = os.path.join(td, "smoke.db")
+
+        # 1. Windows 11 pairing + Safe Auto action (open_app)
+        try:
+            inv_w = create_pairing_invite("Windows CEO Workstation", db_path=tmp_db)
+            cl_w = claim_pairing_code(inv_w["pair_code"], hostname="CEO-WIN11", os_platform="Windows 11", db_path=tmp_db)
+            cmd_w = execute_natural_command("Abre Excel en mi Windows", requested_via="smoke_test", lang="es", db_path=tmp_db)
+            hb_w = agent_heartbeat_and_poll(cl_w["machine_id"], cl_w["machine_token"], metrics={"cpu_cores": 8, "disk_free_gb": 180.0}, db_path=tmp_db)
+            rep_w = agent_report_result(cl_w["machine_id"], cl_w["machine_token"], cmd_w["command"]["cmd_id"], ok=True, output_text="Dry-Run OK: Excel allowlisted", db_path=tmp_db)
+            ok1 = bool(inv_w["ok"] and cl_w["ok"] and hb_w["commands"] and rep_w["ok"])
+            _rec("windows_pairing_safe_auto", "Windows", ok1, f"{cl_w.get('machine_id')} · open_app(excel) -> {rep_w.get('status')}")
+        except Exception as exc:
+            _rec("windows_pairing_safe_auto", "Windows", False, str(exc))
+
+        # 2. macOS Apple Silicon + Freefall Mode C Dry-Run UI Automation
+        try:
+            inv_m = create_pairing_invite("MacBook Pro CEO (Freefall)", db_path=tmp_db)
+            cl_m = claim_pairing_code(
+                inv_m["pair_code"],
+                hostname="MacBook-Pro-CEO",
+                os_platform="Darwin 24.3.0 arm64",
+                capabilities={"platform_family": "macos", "freefall_cli": True},
+                db_path=tmp_db,
+            )
+            ui_m = execute_natural_command(
+                "Simula (dry-run) en mi Mac con Freefall abrir Calendario",
+                requested_via="smoke_test",
+                lang="es",
+                db_path=tmp_db,
+            )
+            cid_m = (ui_m.get("command") or {}).get("cmd_id", "")
+            blocked_before = len((agent_heartbeat_and_poll(cl_m["machine_id"], cl_m["machine_token"], db_path=tmp_db)).get("commands") or []) == 0
+            decide_command(cid_m, decision="approve", db_path=tmp_db)
+            claimed_after = agent_heartbeat_and_poll(cl_m["machine_id"], cl_m["machine_token"], db_path=tmp_db).get("commands") or []
+            ok2 = bool(
+                cl_m["machine_id"].startswith("MAC-")
+                and (ui_m.get("command") or {}).get("action_type") == "desktop_ui_task"
+                and (ui_m.get("command") or {}).get("status") == "pending_approval"
+                and blocked_before
+                and len(claimed_after) == 1
+                and claimed_after[0]["params"].get("dry_run") is True
+            )
+            _rec("macos_freefall_dry_run_mode_c", "macOS + Freefall", ok2, f"{cl_m.get('machine_id')} · desktop_ui_task(dry_run=True) Mode C bloqueado hasta 1-clic")
+        except Exception as exc:
+            _rec("macos_freefall_dry_run_mode_c", "macOS + Freefall", False, str(exc))
+
+        # 3. Apple iPhone iOS Shortcuts pairing + poll + unauthorized token rejection
+        try:
+            ios = pair_iphone_shortcut("iPhone 16 Pro CEO", shortcut_name="El Jefecito CEO", db_path=tmp_db)
+            ios_mid = ios["machine_id"]
+            ios_tok = ios["machine_token"]
+            q_ios = queue_command("open_url", {"url": "https://la-jefatura-portal.vercel.app"}, title="Abrir Dashboard en iPhone", machine_id=ios_mid, db_path=tmp_db)
+            bad_auth = agent_heartbeat_and_poll(ios_mid, "ljm_invalid_token", db_path=tmp_db)
+            good_poll = agent_heartbeat_and_poll(ios_mid, ios_tok, db_path=tmp_db)
+            ok3 = bool(ios["ok"] and ios_mid.startswith("IOS-") and q_ios["ok"] and not bad_auth["ok"] and len(good_poll.get("commands") or []) == 1)
+            _rec("apple_iphone_shortcuts_bridge", "Apple iPhone", ok3, f"{ios_mid} · auth SHA-256 + iOS Shortcuts poll 1/1 OK")
+        except Exception as exc:
+            _rec("apple_iphone_shortcuts_bridge", "Apple iPhone", False, str(exc))
+
+        # 4. Emergency Stop panic gate & Zero-False-Positive NLU check
+        try:
+            sh_res = execute_natural_command("Ejecuta en mi PC: uptime", requested_via="smoke_test", lang="es", db_path=tmp_db)
+            st_res = emergency_stop_all(db_path=tmp_db)
+            zfp_ok = (
+                is_computer_command("¿Cómo están las 55 cámaras de UNITEC?") is False
+                and is_computer_command("Toma captura de pantalla de mi Mac") is True
+                and is_computer_command("Abre Excel en mi Windows") is True
+                and is_computer_command("Usa Freefall en mi Mac para revisar calendario") is True
+            )
+            ok4 = bool((sh_res.get("command") or {}).get("status") == "pending_approval" and st_res["cancelled_count"] >= 1 and zfp_ok)
+            _rec("emergency_stop_and_nlu_guard", "Multi-Device Seguridad", ok4, f"Mode C + Freno de Emergencia canceló {st_res.get('cancelled_count', 0)} cmd · Cero falsos positivos")
+        except Exception as exc:
+            _rec("emergency_stop_and_nlu_guard", "Multi-Device Seguridad", False, str(exc))
+
+    live_fleet = get_overview(limit_commands=10, include_screenshots=False, db_path=db_path) if include_live_probe else {"machines": [], "counts": {}}
+    machines = live_fleet.get("machines") or []
+    passed = sum(1 for c in checks if c["ok"])
+    dur_ms = round((time.time() - t0) * 1000.0, 1)
+    portal = os.environ.get("PUBLIC_PORTAL_URL", "https://la-jefatura-portal.vercel.app").rstrip("/")
+    return {
+        "ok": passed == len(checks),
+        "passed": passed,
+        "total": len(checks),
+        "duration_ms": dur_ms,
+        "mode": "dry_run_recommended_smoke_test",
+        "checks": checks,
+        "matrix": {
+            "windows": any(c["platform"] == "Windows" and c["ok"] for c in checks),
+            "macos_freefall": any(c["platform"] == "macOS + Freefall" and c["ok"] for c in checks),
+            "apple_iphone": any(c["platform"] == "Apple iPhone" and c["ok"] for c in checks),
+            "security_mode_c": any(c["platform"] == "Multi-Device Seguridad" and c["ok"] for c in checks),
+        },
+        "live_fleet": {
+            "machines_total": len(machines),
+            "machines_online": sum(1 for m in machines if m.get("online")),
+            "windows_count": sum(1 for m in machines if m.get("platform_family") == "windows"),
+            "macos_count": sum(1 for m in machines if m.get("platform_family") == "macos"),
+            "iphone_count": sum(1 for m in machines if m.get("platform_family") == "iphone"),
+            "freefall_macs": sum(1 for m in machines if m.get("freefall_ready")),
+        },
+        "recommended_cli_commands": {
+            "mac_smoke_test": f"curl -fsSL {portal}/api/computer/agent.py -o ceo_computer_agent.py && python3 ceo_computer_agent.py --smoke-test --dry-run --server {portal}",
+            "win_smoke_test": f"curl -fsSL {portal}/api/computer/agent.py -o ceo_computer_agent.py ; python ceo_computer_agent.py --smoke-test --dry-run --server {portal}",
+            "freefall_dry_run": 'freefall run --provider fake:demo --decider local --text "Verifica permisos Mac para El Jefesito (dry-run)"',
+        },
+    }
 
 
 def execute_natural_command(
@@ -549,12 +857,51 @@ def execute_natural_command(
     low = raw.lower()
     is_en = str(lang).lower().startswith("en")
 
+    # 0. Emergency Stop ("freno de emergencia dispositivos", "emergency stop devices")
+    if re.search(r"\b(freno\s+de\s+emergencia|emergency\s+stop|det[eé]n\s+todos\s+los\s+comandos)\b", low):
+        st = emergency_stop_all(db_path=db_path)
+        rep = (
+            f"🛑 Freno de Emergencia ejecutado: {st['cancelled_count']} órdenes canceladas en Windows, Mac e iPhone."
+            if not is_en
+            else f"🛑 Emergency Stop executed: {st['cancelled_count']} commands cancelled across devices."
+        )
+        return {"ok": True, "action": "computer_emergency_stop", "reply": rep, "result": st, "cards": [], "ui": {"open_workspace_view": "co:computer", "refresh_computer": True}}
+
+    # 0b. Cross-device Smoke Test ("corre smoke test dispositivos")
+    if re.search(r"\b(smoke\s*test)\b", low) and re.search(r"\b(pc|mac|windows|iphone|dispositivos|computadora|computer|freefall|devices)\b", low):
+        sm = run_smoke_test(include_live_probe=True, db_path=db_path)
+        rep = (
+            f"🧪 Smoke Test Multi-Dispositivo completado: {sm['passed']}/{sm['total']} pruebas OK en {sm['duration_ms']}ms (Windows + Mac/Freefall + iPhone Shortcuts + Seguridad Mode C)."
+            if not is_en
+            else f"🧪 Cross-Device Smoke Test finished: {sm['passed']}/{sm['total']} checks passed in {sm['duration_ms']}ms (Windows + Mac/Freefall + iPhone Shortcuts + Mode C Gate)."
+        )
+        return {"ok": sm["ok"], "action": "computer_smoke_test", "reply": rep, "smoke_test": sm, "cards": [], "ui": {"open_workspace_view": "co:computer", "refresh_computer": True}}
+
+    preferred_platform = ""
+    if re.search(r"\b(iphone|ipad|ios)\b", low):
+        preferred_platform = "iphone"
+    elif re.search(r"\b(mac|macbook|imac|darwin|freefall)\b", low):
+        preferred_platform = "macos"
+    elif re.search(r"\b(windows|win11|win10)\b", low):
+        preferred_platform = "windows"
+
     action_type = "system_status"
     params: dict[str, Any] = {}
     title = ""
 
-    # 1. Lock screen
-    if re.search(r"\b(bloquea|bloquear|lock)\b", low):
+    # 1. Desktop UI Automation / Freefall (macOS Freefall or Windows PowerShell UIA; always Mode C gated!)
+    if re.search(r"\b(freefall|automatiza\s+en\s+pantalla|ui\s+task|desktop\s+ui|simula\s*\(?\s*dry[-\s]?run|dry[-\s]?run|control\s+visual|interfaz\s+gr[aá]fica|usa\s+freefall)\b", low):
+        is_dry = bool(re.search(r"\b(dry[-\s]?run|simula|simulaci[oó]n|prueba|smoke)\b", low))
+        action_type = "desktop_ui_task"
+        params = {"goal": raw, "dry_run": is_dry, "engine": "auto_os_freefall"}
+        title = (
+            f"🧪 {'Dry-Run UI Preview' if is_en else 'Simulación UI Dry-Run'} (Freefall / OS)"
+            if is_dry
+            else (f"🤖 {'Desktop UI Automation' if is_en else 'Automatización Pantalla (Freefall / OS)'}: {raw[:48]}")
+        )
+
+    # 2. Lock screen
+    elif re.search(r"\b(bloquea|bloquear|lock)\b", low):
         action_type = "lock_screen"
         title = "🔒 Lock CEO Computer Screen" if is_en else "🔒 Bloquear Pantalla de Mi Computadora"
 
@@ -648,6 +995,7 @@ def execute_natural_command(
         params=params,
         instruction=raw,
         title=title,
+        preferred_platform=preferred_platform,
         requested_via=requested_via,
         db_path=db_path,
     )

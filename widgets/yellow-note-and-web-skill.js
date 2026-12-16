@@ -411,6 +411,20 @@
       flex-direction: column;
       overflow: hidden;
     }
+    @media (max-width: 640px) {
+      #ljYellowDockBar {
+        left: max(10px, env(safe-area-inset-left, 10px));
+        bottom: max(12px, env(safe-area-inset-bottom, 12px));
+      }
+      .lj-ydock-btn { padding: 8px 11px; font-size: 12px; }
+      #ljYellowPaperNote {
+        left: 10px !important;
+        top: 56px !important;
+        width: calc(100vw - 20px) !important;
+        max-height: calc(100dvh - 80px) !important;
+      }
+      .lj-yn-body { padding: 10px 10px 12px 26px; }
+    }
   `;
   document.head.appendChild(css);
 

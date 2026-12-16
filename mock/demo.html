@@ -10,7 +10,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#f4efe6">
 <style>html,body{background:#f4efe6!important;color:#1c1917!important}#ljGlassSidebar,.lj-glass-sidebar,#ljHdrCopilotBtn{display:none!important}</style>
-<title>La Jefatura — Made & Powered by Building Innovation</title>
+<title>La Jefatura — Made & Powered by Building Innovation</title><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
 <style>
@@ -2783,7 +2783,7 @@
   <a href="/website" target="_blank" rel="noopener" class="btn ghost sm" id="footerWebsiteBtn" style="text-decoration:none" title="Abrir Sitio Web Oficial de La Jefatura">🌐 Sitio Web</a>
 </div>
 
-<script src="/widgets/lajefatura-widget.js?v=20261215b"></script>
+<script src="/widgets/lajefatura-widget.js?v=20261216a"></script>
 <script>
 /* ── 100% Real Audited Multi-Company Dataset (Zero Mock Data — We Are Live) ── */
 const COMPANIES = [
@@ -7858,7 +7858,7 @@ setTimeout(() => {
         : '';
       const cardsHtml = buildInlineCardsHTML(m.meta.inlineCards || [], idx);
       return `<div class="sa-msg assistant">
-        <div style="white-space:pre-wrap">${esc(m.text)}</div>
+        <div style="white-space:pre-wrap;line-height:1.55">${window.LJ_formatExecInline ? window.LJ_formatExecInline(m.text) : esc(m.text)}</div>
         ${cardsHtml}
         <div class="sa-msg-meta">
           ${badge}
@@ -8860,7 +8860,7 @@ setTimeout(() => {
   }
 })();
 </script>
-<script src="/widgets/ceo-splash-3d.js?v=20261215b"></script>
+<script src="/widgets/ceo-splash-3d.js?v=20261216a"></script>
 <script src="/widgets/live-review-beacon.js?v=1"></script>
 <style id="lj5themes">
 html[data-theme="swiss"]:root,html[data-theme="swiss"] body,html[data-theme="swiss"] body.ardena-light-glass{--bg:#f5f6f8 !important;--panel:#ffffff !important;--panel2:#f8f9fb !important;--panel3:#eef1f5 !important;--inset:#eef1f5 !important;--hair:rgba(15,23,42,.12) !important;--txt:#0f172a !important;--txt2:#334155 !important;--dim:#475569 !important;--acc:#0284c7 !important;--ok:#059669 !important;--warn:#d97706 !important;--crit:#dc2626 !important;--onacc:#ffffff !important;--hdr:rgba(255,255,255,.96) !important;--acc2:#0284c7 !important;--nav:rgba(255,255,255,.96) !important;--vio:#eef1f5 !important;}
@@ -8898,6 +8898,20 @@ html[data-theme="geist"] body{background:#000000 !important;color:#ffffff !impor
 .lj-comm-card{padding:12px 14px;border-radius:12px;background:var(--inset);border:1px solid var(--hair);display:flex;flex-direction:column;gap:8px}
 .lj-draft-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .lj-draft-in{flex:1;min-width:220px;background:var(--panel);color:var(--txt);border:1px solid var(--hair);border-radius:9px;padding:7px 10px;font-size:12px}
+/* Standardized Executive Bold, Highlights & Tabular Scale */
+body,button,input,select,textarea{font-family:'Inter',-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',sans-serif;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+code,pre,.lj-kbd{font-family:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.kpi,.lj-tz-time,.lj-sb-badge{font-variant-numeric:tabular-nums}
+.lj-b{font-weight:700;color:var(--txt)}
+.lj-hi{display:inline-block;padding:0 5px;border-radius:5px;background:rgba(180,83,9,.11);color:#78350f;border:1px solid rgba(180,83,9,.24);font-weight:700;font-variant-numeric:tabular-nums}
+.lj-hi-ok{display:inline-block;padding:0 5px;border-radius:5px;background:#dcfce7;color:#14532d;border:1px solid #86efac;font-weight:700}
+@media(max-width:768px){
+  .sa-shell{height:calc(100dvh - 130px);max-height:calc(100dvh - 130px);padding:12px;border-radius:18px;margin:4px 0 16px}
+  .sa-msg{max-width:95%;padding:11px 13px;font-size:13px}
+  .sa-input-bar{padding:5px 6px}
+  .sa-mic-btn{padding:8px 11px;font-size:11px}
+  .sa-send-btn{padding:9px 14px;font-size:11.5px}
+}
 </style>
 
 <script id="ljThemeAndResultsRuntime">
@@ -9356,8 +9370,8 @@ html[data-theme="geist"] body{background:#000000 !important;color:#ffffff !impor
   else window.loadCameraCvDeepPanel();
 })();
 </script>
-<script src="/widgets/spark-copilot.js?v=20261215b"></script>
-<script src="/widgets/clean-workspace-ui.js?v=20261215f"></script>
-<script src="/widgets/yellow-note-and-web-skill.js?v=20261215f"></script>
+<script src="/widgets/spark-copilot.js?v=20261216a"></script>
+<script src="/widgets/clean-workspace-ui.js?v=20261216a"></script>
+<script src="/widgets/yellow-note-and-web-skill.js?v=20261216a"></script>
 </body>
 </html>

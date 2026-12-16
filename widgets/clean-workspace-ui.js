@@ -896,6 +896,98 @@
     .lj-live-sync-flash {
       animation: ljSyncFlashPulse 1.1s ease-out;
     }
+
+    /* ── Standardized Minimalist Typography, Bold Highlights & Mobile/iPhone UX ── */
+    #ljWorkspaceTabs, .lj-focus-shell, .lj-subcard, .lj-mkpi-card, .lj-ext-card {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    .lj-mkpi-val, .lj-kpi-box .k-val, .lj-ext-metric, .lj-time-chip, .lj-cam-table td, .lj-hour-cell {
+      font-variant-numeric: tabular-nums;
+    }
+    .lj-b { font-weight: 700; color: var(--txt); }
+    .lj-hi {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 6px;
+      background: rgba(180, 83, 9, 0.11);
+      color: #78350f;
+      border: 1px solid rgba(180, 83, 9, 0.24);
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+    .lj-hi-ok {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 6px;
+      background: #dcfce7;
+      color: #14532d;
+      border: 1px solid #86efac;
+      font-weight: 700;
+    }
+    .lj-hi-crit {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 6px;
+      background: #fee2e2;
+      color: #7f1d1d;
+      border: 1px solid #fca5a5;
+      font-weight: 700;
+    }
+    .lj-kbd {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 2px 6px;
+      border-radius: 6px;
+      background: var(--inset);
+      color: var(--txt);
+      border: 1px solid var(--hair);
+      word-break: break-all;
+    }
+    .lj-dev-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr));
+      gap: 12px;
+    }
+    .lj-smoke-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 8px 10px;
+      border-radius: 9px;
+      background: var(--panel);
+      border: 1px solid var(--hair);
+      font-size: 12px;
+    }
+    @media (max-width: 768px) {
+      #ljWorkspaceTabs {
+        padding: 8px 10px !important;
+        gap: 5px !important;
+      }
+      .lj-wtab {
+        padding: 6px 10px !important;
+        font-size: 11.5px !important;
+        min-height: 36px;
+      }
+      .lj-focus-shell {
+        padding: 13px 12px !important;
+        border-radius: 14px !important;
+      }
+      .lj-mini-btn {
+        min-height: 36px;
+        padding: 6px 10px !important;
+      }
+      .lj-mkpi-grid, .lj-ext-grid, .lj-site-row, .lj-cam-fleet {
+        grid-template-columns: 1fr !important;
+      }
+      .lj-split-hub {
+        grid-template-columns: 1fr !important;
+        min-height: 0 !important;
+      }
+    }
   `;
   document.head.appendChild(css);
 
@@ -916,7 +1008,7 @@
     { id: "tab:texts", label: "💬 Texts", badgeId: "wtBadgeText" },
     { id: "tab:calls", label: "📞 Calls", badgeId: "wtBadgeCalls" },
     { id: "tab:tasks_cal", label: "📅 Tasks & Cal", badgeId: "wtBadgePlan" },
-    { id: "co:computer", label: "💻 Mi PC", badgeId: "wtBadgeComputer" },
+    { id: "co:computer", label: "💻 Dispositivos", badgeId: "wtBadgeComputer" },
     { id: "co:connections", label: "🔌 Conexiones", badgeId: "wtBadgeConn" },
     { id: "co:audit", label: "📋 Auditoría", badgeId: "wtBadgeAudit" },
   ];
@@ -924,7 +1016,7 @@
   const VIEW_TITLES = {
     "home": "Home · Resultados del Día",
     "co:personal": "🏡 Vida Privada · Memoria Ejecutiva & Portales",
-    "co:computer": "💻 Control de Mi Computadora (Voz y Chat)",
+    "co:computer": "💻 Dispositivos CEO · Windows · Mac/Freefall · Apple iPhone",
     "co:connections": "🔌 Conexiones Pendientes · Pasos & Confirmación En Vivo",
     "co:audit": "📋 Auditoría Total · Transacciones, Aprobados & Recuperación",
     "co:unitec": "🏛️ UNITEC USA",
@@ -1017,7 +1109,8 @@
       fetch("/api/os/space?space=all").then((r) => r.json()).catch(() => ({})),
       fetch("/api/connections/pending").then((r) => r.json()).catch(() => ({})),
       fetch("/api/audit/ledger?limit=5").then((r) => r.json()).catch(() => ({})),
-    ]).then(([q, em, tx, wa, cl, cam, intel, osSp, connPend, audLeg]) => {
+      fetch("/api/computer/overview?screenshots=0").then((r) => r.json()).catch(() => ({})),
+    ]).then(([q, em, tx, wa, cl, cam, intel, osSp, connPend, audLeg, pcOv]) => {
       if (intel && intel.ok) UI_STATE.intelCache = intel;
       if (cam && cam.ok) UI_STATE.camerasCache = cam;
       if (osSp && osSp.ok) UI_STATE.osSpaceCache = osSp;
@@ -1068,6 +1161,10 @@
       setB("wtBadgeConn", pendConn != null ? (pendConn > 0 ? `${pendConn} Pend` : "OK") : "—");
       const audTot = (audLeg && audLeg.counts && audLeg.counts.total != null) ? audLeg.counts.total : null;
       setB("wtBadgeAudit", audTot != null ? String(audTot) : "—");
+      const pcCnt = (pcOv && pcOv.counts) || {};
+      if (pcCnt.machines_total != null) {
+        setB("wtBadgeComputer", `${pcCnt.machines_online || 0}/${pcCnt.machines_total}`);
+      }
 
       if (UI_STATE.activeView === "home") {
         renderHomeExtremities(q, em, tx, wa, cl, cam, intel);
@@ -2752,7 +2849,7 @@
           } else if (c.action_type === "open_computer") {
             inlineTools = `
               <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
-                <button type="button" class="lj-mini-btn pri" onclick="ljSetWorkspaceView('co:computer')">💻 Abrir Control de Mi PC (Mac python3 / Win)</button>
+                <button type="button" class="lj-mini-btn pri" onclick="ljSetWorkspaceView('co:computer')">💻 Abrir Dispositivos (Mac · Win · iPhone)</button>
               </div>`;
           }
 
@@ -2794,12 +2891,12 @@
 
             ${pendingList.length ? `
               <div class="lj-ext-sec-lbl">⏳ Pendientes por Conectar o Confirmar (${pendingList.length})</div>
-              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:12px">
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%, 340px),1fr));gap:12px">
                 ${pendingList.map(renderConnCard).join("")}
               </div>` : `<div class="lj-subcard" style="border-left:4px solid var(--ok)"><b>🟢 ¡100% Conectado!</b> Todas las integraciones están activas y verificadas.</div>`}
 
             <div class="lj-ext-sec-lbl" style="margin-top:6px">🟢 Conectadas &amp; Operando en Vivo (${connectedList.length})</div>
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:10px">
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%, 300px),1fr));gap:10px">
               ${connectedList.map(renderConnCard).join("")}
             </div>
           </div>`;
@@ -2974,6 +3071,316 @@
       });
   }
 
+  function renderDevicesControlPane(host) {
+    const expectedView = "co:computer";
+    host.innerHTML = `<div class="lj-focus-shell"><div class="muted">Cargando Dispositivos CEO (Windows · Mac/Freefall · Apple iPhone · Smoke Test)…</div></div>`;
+    fetch("/api/computer/overview?screenshots=1")
+      .then((r) => r.json())
+      .then((ov) => {
+        if (UI_STATE.activeView !== expectedView) return;
+        const machines = (ov && ov.machines) || [];
+        const cmds = (ov && ov.commands) || [];
+        const cnt = (ov && ov.counts) || {};
+        const badgeEl = document.getElementById("wtBadgeComputer");
+        if (badgeEl) badgeEl.textContent = `${cnt.machines_online || 0}/${machines.length || 0}`;
+
+        const osBadge = (m) => {
+          const pf = m.platform_family || "unknown";
+          if (pf === "iphone") return `<span class="lj-sem ok">📱 Apple iPhone · Shortcuts</span>`;
+          if (pf === "macos") return m.freefall_ready ? `<span class="lj-sem ok">🍎 Mac · Freefall Listo</span>` : `<span class="lj-sem warn">🍎 Mac · python3 / AppleScript</span>`;
+          if (pf === "windows") return `<span class="lj-sem ok">🪟 Windows · PowerShell UIA</span>`;
+          return `<span class="lj-sem ok">🐧 Linux · xdotool</span>`;
+        };
+
+        const machHtml = machines.length ? `
+          <div class="lj-dev-grid">
+            ${machines.map((m) => {
+              const mx = m.metrics || {};
+              const caps = (mx && mx.capabilities) || {};
+              const diskTxt = mx.disk_free_gb != null ? `${mx.disk_free_gb} GB libres de ${mx.disk_total_gb || "?"} GB` : (m.platform_family === "iphone" ? "Webhook Atajos Apple activo" : "Esperando métricas");
+              const ramTxt = mx.ram_used_pct != null ? ` · RAM ${mx.ram_used_pct}%` : "";
+              const ffNote = caps.freefall_cli ? " · <span class='lj-hi-ok'>Freefall CLI OK</span>" : (m.platform_family === "macos" ? " · AppleScript Fallback" : "");
+              return `
+                <div class="lj-subcard" style="border-left:4px solid ${m.online ? "var(--ok)" : "var(--warn)"}">
+                  <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap">
+                    <div>
+                      <div style="font-size:15px;font-weight:800;color:var(--txt)">${esc(m.label || m.hostname || m.machine_id)}</div>
+                      <div style="font-size:11px;color:var(--txt2);margin-top:2px">${esc(m.os_platform || "")} · <code class="lj-kbd">${esc(m.machine_id)}</code></div>
+                    </div>
+                    <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center">
+                      ${osBadge(m)}
+                      <span class="lj-sem ${m.online ? "ok" : "warn"}">${m.online ? "🟢 ONLINE" : "🟡 OFFLINE"}</span>
+                    </div>
+                  </div>
+                  <div style="font-size:12px;color:var(--txt2)">
+                    <strong class="lj-b">Telemetría:</strong> ${esc(diskTxt)}${esc(ramTxt)}${ffNote}
+                  </div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap">
+                    <button type="button" class="lj-mini-btn" data-pc-quick="system_status" data-pc-mid="${esc(m.machine_id)}">❤️ Salud</button>
+                    <button type="button" class="lj-mini-btn" data-pc-quick="take_screenshot" data-pc-mid="${esc(m.machine_id)}">📸 Captura</button>
+                    <button type="button" class="lj-mini-btn" data-pc-quick="open_excel" data-pc-mid="${esc(m.machine_id)}">📊 Excel</button>
+                    <button type="button" class="lj-mini-btn" data-pc-quick="dry_run_ui" data-pc-mid="${esc(m.machine_id)}">🧪 Dry-Run UI</button>
+                    <button type="button" class="lj-mini-btn" data-pc-quick="lock_screen" data-pc-mid="${esc(m.machine_id)}">🔒 Bloquear</button>
+                    <button type="button" class="lj-mini-btn" style="color:var(--crit);border-color:rgba(185,28,28,.35)" data-pc-unpair="${esc(m.machine_id)}">✕ Quitar</button>
+                  </div>
+                </div>`;
+            }).join("")}
+          </div>` : `<div class="lj-subcard" style="border-left:4px solid var(--warn)"><strong class="lj-b">Sin dispositivos vinculados aún.</strong> Usa las tarjetas de abajo para conectar tu <span class="lj-hi">Windows</span>, <span class="lj-hi">Mac (Freefall / python3)</span> o <span class="lj-hi">Apple iPhone (Atajos)</span> en 1 minuto.</div>`;
+
+        const cmdsHtml = cmds.length ? cmds.map((c) => {
+          const isPend = c.status === "pending_approval";
+          const isOk = c.status === "completed";
+          const stCls = isOk ? "ok" : (isPend ? "warn" : (c.status === "failed" ? "crit" : "ok"));
+          return `
+            <div class="lj-subcard" style="padding:12px 14px;gap:6px">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                <div>
+                  <strong class="lj-b" style="font-size:13.5px">${esc(c.title || c.action_type)}</strong>
+                  <span class="lj-kbd" style="margin-left:6px">${esc(c.cmd_id)}</span>
+                  <span class="muted" style="font-size:11px;margin-left:6px">→ ${esc(c.machine_id)}</span>
+                </div>
+                <span class="lj-sem ${stCls}">${esc(c.status)}</span>
+              </div>
+              ${c.instruction ? `<div style="font-size:12px;color:var(--txt2)">Orden: ${esc(c.instruction)}</div>` : ""}
+              ${c.output_text ? `<div style="font-size:12px;color:var(--txt);background:var(--panel);border:1px solid var(--hair);border-radius:8px;padding:7px 9px;white-space:pre-wrap">${esc(c.output_text)}</div>` : ""}
+              ${c.has_screenshot && c.screenshot_b64 ? `<img src="data:image/png;base64,${esc(c.screenshot_b64)}" alt="Captura" style="max-width:480px;width:100%;border-radius:10px;border:1px solid var(--hair);margin-top:4px">` : ""}
+              ${isPend ? `
+                <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px">
+                  <button type="button" class="lj-mini-btn pri" data-pc-decide="approve" data-pc-cid="${esc(c.cmd_id)}">✅ Aprobar y Ejecutar (Mode C)</button>
+                  <button type="button" class="lj-mini-btn" style="color:var(--crit)" data-pc-decide="cancel" data-pc-cid="${esc(c.cmd_id)}">✕ Cancelar</button>
+                </div>` : ""}
+            </div>`;
+        }).join("") : `<div class="muted" style="font-size:12px">No hay órdenes recientes registradas. Prueba el Smoke Test o envía un comando arriba.</div>`;
+
+        const winCount = machines.filter((m) => m.platform_family === "windows").length;
+        const macCount = machines.filter((m) => m.platform_family === "macos").length;
+        const iosCount = machines.filter((m) => m.platform_family === "iphone").length;
+
+        host.innerHTML = `
+          <div class="lj-focus-shell">
+            <div class="lj-focus-head">
+              <div>
+                <h2 style="margin:0;font-size:20px;font-weight:800;letter-spacing:-0.02em;color:var(--txt)">💻 Dispositivos del CEO · Windows · Mac (Freefall) · Apple iPhone</h2>
+                <div style="font-size:12.5px;color:var(--txt2);margin-top:3px">Control remoto unificado sin puertos abiertos, <span class="lj-hi">aprobación Mode C</span>, freno de emergencia instantáneo y <span class="lj-hi-ok">Smoke Test (Dry-Run)</span>.</div>
+              </div>
+              <div style="display:flex;gap:7px;flex-wrap:wrap">
+                <button type="button" class="lj-mini-btn pri" id="ljDevSmokeBtn">🧪 Correr Smoke Test (Dry-Run)</button>
+                <button type="button" class="lj-mini-btn" style="border-color:rgba(185,28,28,.45);color:var(--crit)" id="ljDevEstopBtn">🛑 Freno de Emergencia</button>
+                <button type="button" class="lj-mini-btn" id="ljDevRefreshBtn">↻ Actualizar</button>
+                <button type="button" class="lj-mini-btn" onclick="ljSetWorkspaceView('home')">← Home</button>
+              </div>
+            </div>
+
+            <div class="lj-mkpi-grid">
+              <div class="lj-mkpi-card"><div class="lj-mkpi-top"><span>Dispositivos Online</span></div><div class="lj-mkpi-val" style="color:var(--ok)">${cnt.machines_online || 0} / ${machines.length || 0}</div><div class="lj-mkpi-sub"><span class="lj-hi">Win ${winCount}</span> · <span class="lj-hi">Mac ${macCount}</span> · <span class="lj-hi">iPhone ${iosCount}</span></div></div>
+              <div class="lj-mkpi-card"><div class="lj-mkpi-top"><span>Aprobación Mode C</span></div><div class="lj-mkpi-val" style="color:var(--warn)">${cnt.pending_approval || 0}</div><div class="lj-mkpi-sub">UI/Shell bloqueado hasta clic del CEO</div></div>
+              <div class="lj-mkpi-card"><div class="lj-mkpi-top"><span>En Cola / Corriendo</span></div><div class="lj-mkpi-val">${cnt.queued_or_running || 0}</div><div class="lj-mkpi-sub">Polling HTTPS seguro sin puertos</div></div>
+              <div class="lj-mkpi-card"><div class="lj-mkpi-top"><span>Failsafe Multi-OS</span></div><div class="lj-mkpi-val" style="font-size:19px">Freefall + iOS</div><div class="lj-mkpi-sub">Dry-Run sin riesgo + Atajos Apple</div></div>
+            </div>
+
+            <div id="ljDevSmokeOut" class="lj-subcard" style="display:none;border-left:4px solid var(--acc)"></div>
+
+            <div class="lj-subcard">
+              <h4>⚡ Enviar Orden por Texto o Automatización UI (Windows · Mac/Freefall · iPhone)</h4>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <input id="ljDevCmdInput" class="lj-search-in" style="flex:1;min-width:220px" placeholder="Ej: «Toma captura de mi Mac», «Simula dry-run en Freefall abrir Calendario», «Abre Excel en mi Windows»…">
+                <button type="button" class="lj-mini-btn pri" id="ljDevCmdSendBtn">▶ Ejecutar Orden</button>
+              </div>
+              <div id="ljDevCmdFeedback" style="display:none;font-size:12px;padding:7px 10px;border-radius:8px;background:var(--panel);border:1px solid var(--acc)"></div>
+            </div>
+
+            <div class="lj-two-col">
+              <div class="lj-subcard" style="border-left:4px solid var(--acc)">
+                <h4>🖥️ Vincular Windows, Mac (Apple Silicon + Freefall) o Linux</h4>
+                <div style="display:flex;gap:6px;flex-wrap:wrap">
+                  <input id="ljDevPairLbl" class="lj-search-in" style="flex:1;min-width:170px" value="Computadora Principal del CEO" placeholder="Nombre del equipo…">
+                  <button type="button" class="lj-mini-btn pri" id="ljDevGenPairBtn">+ Generar Código 1-Clic</button>
+                </div>
+                <div id="ljDevPairBox" style="display:none;flex-direction:column;gap:8px;font-size:12px"></div>
+                <div style="font-size:11.5px;color:var(--txt2);line-height:1.45">
+                  • <strong class="lj-b">macOS (Terminal):</strong> Usa siempre <code class="lj-kbd">python3</code> (no <code class="lj-kbd">python</code>). Compatible con <strong class="lj-b">Freefall</strong> para UI visual en Apple Silicon.<br>
+                  • <strong class="lj-b">Windows (PowerShell):</strong> Usa <code class="lj-kbd">python ceo_computer_agent.py ...</code> (Cero dependencias extra).
+                </div>
+              </div>
+
+              <div class="lj-subcard" style="border-left:4px solid var(--ok)">
+                <h4>📱 Vincular Apple iPhone (Siri &amp; Atajos · Zero Código en Celular)</h4>
+                <div style="display:flex;gap:6px;flex-wrap:wrap">
+                  <input id="ljDevIosLbl" class="lj-search-in" style="flex:1;min-width:160px" value="iPhone 16 Pro CEO" placeholder="Nombre del iPhone…">
+                  <input id="ljDevIosSc" class="lj-search-in" style="width:150px" value="El Jefecito CEO" placeholder="Nombre del Atajo">
+                  <button type="button" class="lj-mini-btn pri" id="ljDevIosPairBtn">📲 Activar Webhook iPhone</button>
+                </div>
+                <div id="ljDevIosBox" style="display:none;flex-direction:column;gap:7px;font-size:12px"></div>
+                <div style="font-size:11.5px;color:var(--txt2);line-height:1.45">
+                  • Conecta tu <strong class="lj-b">iPhone</strong> con un <strong class="lj-b">Atajo de Apple (Shortcuts)</strong> para dictar órdenes con <span class="lj-hi">«Oye Siri, El Jefecito CEO»</span> y recibir respuestas habladas al instante.
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <div class="lj-ext-sec-lbl">📡 Dispositivos Vinculados (${machines.length})</div>
+              ${machHtml}
+            </div>
+
+            <div>
+              <div class="lj-ext-sec-lbl">🧾 Historial &amp; Aprobaciones Mode C (${cmds.length})</div>
+              <div style="display:flex;flex-direction:column;gap:8px">${cmdsHtml}</div>
+            </div>
+          </div>`;
+
+        const refBtn = document.getElementById("ljDevRefreshBtn");
+        if (refBtn) refBtn.onclick = () => renderDevicesControlPane(host);
+
+        const smokeBtn = document.getElementById("ljDevSmokeBtn");
+        if (smokeBtn) {
+          smokeBtn.onclick = () => {
+            const box = document.getElementById("ljDevSmokeOut");
+            smokeBtn.disabled = true;
+            smokeBtn.textContent = "⏳ Corriendo Smoke Test…";
+            fetch("/api/computer/smoke_test", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
+              .then((r) => r.json())
+              .then((sm) => {
+                if (!box) return;
+                box.style.display = "flex";
+                const rows = (sm.checks || []).map((c) => `
+                  <div class="lj-smoke-row">
+                    <div><span class="${c.ok ? "lj-hi-ok" : "lj-hi-crit"}">${c.ok ? "PASS" : "FAIL"}</span> <strong class="lj-b" style="margin-left:6px">${esc(c.platform)}</strong> · ${esc(c.check)}</div>
+                    <div style="color:var(--txt2);font-size:11.5px">${esc(c.detail)}</div>
+                  </div>`).join("");
+                const cli = sm.recommended_cli_commands || {};
+                box.innerHTML = `
+                  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+                    <strong class="lj-b" style="font-size:14px">🧪 Resultado Smoke Test Recomendado: <span class="${sm.ok ? "lj-hi-ok" : "lj-hi-crit"}">${sm.passed}/${sm.total} OK</span> (${sm.duration_ms} ms)</strong>
+                    <span class="lj-sem ok">Dry-Run Seguro · Cero Clicks Destructivos</span>
+                  </div>
+                  <div style="display:flex;flex-direction:column;gap:6px">${rows}</div>
+                  <div style="font-size:11.5px;color:var(--txt2)">
+                    <strong class="lj-b">Prueba local en terminal (Mac / Freefall):</strong> <code class="lj-kbd">${esc(cli.mac_smoke_test || "")}</code><br>
+                    <strong class="lj-b">Prueba local en terminal (Windows):</strong> <code class="lj-kbd">${esc(cli.win_smoke_test || "")}</code>
+                  </div>`;
+              })
+              .finally(() => { smokeBtn.disabled = false; smokeBtn.textContent = "🧪 Correr Smoke Test (Dry-Run)"; });
+          };
+        }
+
+        const estopBtn = document.getElementById("ljDevEstopBtn");
+        if (estopBtn) {
+          estopBtn.onclick = () => {
+            estopBtn.disabled = true;
+            fetch("/api/computer/emergency_stop", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
+              .then((r) => r.json())
+              .then(() => renderDevicesControlPane(host));
+          };
+        }
+
+        const cmdBtn = document.getElementById("ljDevCmdSendBtn");
+        const cmdIn = document.getElementById("ljDevCmdInput");
+        const runCmd = () => {
+          const val = ((cmdIn && cmdIn.value) || "").trim();
+          if (!val) return;
+          cmdBtn.disabled = true;
+          fetch("/api/computer/command", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ natural_text: val, requested_via: "devices_panel", lang: "es" }),
+          })
+            .then((r) => r.json())
+            .then((res) => {
+              const fb = document.getElementById("ljDevCmdFeedback");
+              if (fb) { fb.style.display = "block"; fb.textContent = res.reply || "Orden enviada."; }
+              if (cmdIn) cmdIn.value = "";
+              renderDevicesControlPane(host);
+            })
+            .finally(() => { cmdBtn.disabled = false; });
+        };
+        if (cmdBtn) cmdBtn.onclick = runCmd;
+        if (cmdIn) cmdIn.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); runCmd(); } };
+
+        const pairBtn = document.getElementById("ljDevGenPairBtn");
+        if (pairBtn) {
+          pairBtn.onclick = () => {
+            const lbl = ((document.getElementById("ljDevPairLbl") || {}).value || "Computadora Principal del CEO").trim();
+            pairBtn.disabled = true;
+            fetch("/api/computer/pair_invite", {
+              method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ label: lbl }),
+            })
+              .then((r) => r.json())
+              .then((d) => {
+                const box = document.getElementById("ljDevPairBox");
+                if (!box) return;
+                box.style.display = "flex";
+                box.innerHTML = `
+                  <div>Código 15 min: <span class="lj-hi">${esc(d.pair_code)}</span></div>
+                  <div><strong class="lj-b">🍎 Mac / Freefall / Linux:</strong><br><code class="lj-kbd">${esc(d.install_command_mac || d.install_command_unix)}</code></div>
+                  <div><strong class="lj-b">🪟 Windows PowerShell:</strong><br><code class="lj-kbd">${esc(d.install_command_win)}</code></div>
+                  <div><strong class="lj-b">🧪 Smoke Test Terminal (Dry-Run):</strong><br><code class="lj-kbd">${esc(d.smoke_test_command_mac)}</code></div>`;
+              })
+              .finally(() => { pairBtn.disabled = false; });
+          };
+        }
+
+        const iosBtn = document.getElementById("ljDevIosPairBtn");
+        if (iosBtn) {
+          iosBtn.onclick = () => {
+            const lbl = ((document.getElementById("ljDevIosLbl") || {}).value || "iPhone 16 Pro CEO").trim();
+            const sc = ((document.getElementById("ljDevIosSc") || {}).value || "El Jefecito CEO").trim();
+            iosBtn.disabled = true;
+            fetch("/api/computer/iphone_pair", {
+              method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ label: lbl, shortcut_name: sc }),
+            })
+              .then((r) => r.json())
+              .then((d) => {
+                const box = document.getElementById("ljDevIosBox");
+                if (!box || !d.ok) return;
+                box.style.display = "flex";
+                box.innerHTML = `
+                  <div><span class="lj-hi-ok">✓ iPhone Registrado: ${esc(d.machine_id)}</span></div>
+                  <div><strong class="lj-b">Webhook POST URL (Atajos):</strong><br><code class="lj-kbd">${esc(d.webhook_url)}</code></div>
+                  <div><strong class="lj-b">Payload JSON:</strong><br><code class="lj-kbd">${esc(JSON.stringify(d.sample_payload))}</code></div>
+                  <div><a href="${esc(d.shortcuts_deep_link)}" class="lj-mini-btn pri" style="text-decoration:none;display:inline-flex">📱 Abrir Atajo en iPhone</a></div>`;
+                renderDevicesControlPane(host);
+              })
+              .finally(() => { iosBtn.disabled = false; });
+          };
+        }
+
+        host.querySelectorAll("[data-pc-quick]").forEach((b) => {
+          b.onclick = () => {
+            const act = b.dataset.pcQuick;
+            const mid = b.dataset.pcMid;
+            let payload = { action_type: act, machine_id: mid, requested_via: "devices_panel" };
+            if (act === "open_excel") payload = { action_type: "open_app", params: { app: "excel" }, title: "📊 Abrir Excel", machine_id: mid, requested_via: "devices_panel" };
+            if (act === "dry_run_ui") payload = { action_type: "desktop_ui_task", params: { goal: "Smoke test Dry-Run en interfaz visual (sin clicks)", dry_run: true }, title: "🧪 Simulación Dry-Run UI (Freefall / OS)", machine_id: mid, requested_via: "devices_panel" };
+            fetch("/api/computer/command", {
+              method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+            }).then(() => renderDevicesControlPane(host));
+          };
+        });
+
+        host.querySelectorAll("[data-pc-decide]").forEach((b) => {
+          b.onclick = () => {
+            fetch("/api/computer/decide", {
+              method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ cmd_id: b.dataset.pcCid, decision: b.dataset.pcDecide }),
+            }).then(() => renderDevicesControlPane(host));
+          };
+        });
+
+        host.querySelectorAll("[data-pc-unpair]").forEach((b) => {
+          b.onclick = () => {
+            fetch("/api/computer/unpair", {
+              method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ machine_id: b.dataset.pcUnpair }),
+            }).then(() => renderDevicesControlPane(host));
+          };
+        });
+      })
+      .catch(() => {
+        host.innerHTML = `<div class="lj-focus-shell"><div class="muted">No se pudo cargar el módulo de Dispositivos CEO.</div></div>`;
+      });
+  }
+
   function renderCompanyFocusPane(co) {
     const host = document.getElementById("ljCompanyFocusPane");
     if (!host) return;
@@ -2986,7 +3393,7 @@
       return;
     }
     if (co === "computer") {
-      renderComputerControlPane(host);
+      renderDevicesControlPane(host);
       return;
     }
     if (co === "connections") {
@@ -4380,7 +4787,7 @@
         targetEl = h;
       } else if (v === "co:computer") {
         const h = document.getElementById("ljCompanyFocusPane");
-        if (h) renderComputerControlPane(h);
+        if (h) renderDevicesControlPane(h);
         targetEl = h;
       } else if (v === "co:cameras") {
         const h = document.getElementById("ljCompanyFocusPane");

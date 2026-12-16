@@ -136,9 +136,12 @@
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      gap: 18px;
-      padding: 24px;
+      gap: 16px;
+      padding: 20px;
       max-width: 580px;
+      width: 100%;
+      max-height: calc(100dvh - 20px);
+      overflow-y: auto;
       text-align: center;
     }
     #ceoSplashCanvasWrap {
@@ -209,6 +212,9 @@
     }
     @media (max-width: 540px) {
       .splash-sum-grid { grid-template-columns: 1fr; }
+      #ceoSplashTopRight { top: max(12px, env(safe-area-inset-top, 12px)); right: 14px; }
+      #ceoSplashCanvasWrap, #ceoSplashCanvas { width: 196px; height: 196px; }
+      #ceoSplashStage { padding: 56px 14px 18px; gap: 12px; }
     }
     .splash-sum-tile {
       background: #ffffff !important;
@@ -229,8 +235,9 @@
     .splash-sum-tile span {
       font-size: 12.5px;
       font-weight: 700;
+      font-variant-numeric: tabular-nums;
       color: #18181b !important;
-      line-height: 1.35;
+      line-height: 1.38;
     }
     .splash-sum-bullets {
       margin: 0;
@@ -786,11 +793,12 @@
   function renderSplashSummaryCard(title, tiles, bullets) {
     const capEl = document.getElementById("ceoSplashCaption");
     if (!capEl) return;
+    const fmt = (s) => (window.LJ_formatExecInline ? window.LJ_formatExecInline(s) : escSplash(s));
     const tilesHtml = (tiles && tiles.length)
-      ? `<div class="splash-sum-grid">${tiles.map((t) => `<div class="splash-sum-tile"><b>${escSplash(t.label)}</b><span>${escSplash(t.value)}</span></div>`).join("")}</div>`
+      ? `<div class="splash-sum-grid">${tiles.map((t) => `<div class="splash-sum-tile"><b>${escSplash(t.label)}</b><span>${fmt(t.value)}</span></div>`).join("")}</div>`
       : "";
     const bulletsHtml = (bullets && bullets.length)
-      ? `<ul class="splash-sum-bullets">${bullets.slice(0, 5).map((b) => `<li>${escSplash(b)}</li>`).join("")}</ul>`
+      ? `<ul class="splash-sum-bullets">${bullets.slice(0, 5).map((b) => `<li>${fmt(b)}</li>`).join("")}</ul>`
       : "";
     capEl.innerHTML = `
       <div class="splash-sum-card">

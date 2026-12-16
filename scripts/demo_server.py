@@ -523,15 +523,25 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                 },
                 {
                     "id": "ceo_computer",
-                    "name": "Computadora del CEO (Mac / PC Control por Voz)",
-                    "category": "Control Remoto PC",
+                    "name": "Dispositivos del CEO (Windows · Mac/Freefall · Apple iPhone)",
+                    "category": "Control Remoto Multi-Dispositivo",
                     "status": "connected" if pc_online else ("pending" if pc_list else "pending"),
-                    "status_label": f"🟢 {len(pc_online)} ONLINE" if pc_online else f"🟡 {len(pc_list)} VINCULADAS / ESPERANDO CONEXIÓN",
-                    "summary": f"{len(pc_online)} computadora(s) activas listas para comandos por voz." if pc_online else "Ejecuta en Mac con `python3` (no `python`) el comando de vinculación desde 💻 Mi PC.",
+                    "status_label": (
+                        f"🟢 {len(pc_online)} ONLINE ({sum(1 for m in pc_list if m.get('platform_family')=='macos')} Mac · "
+                        f"{sum(1 for m in pc_list if m.get('platform_family')=='windows')} Win · "
+                        f"{sum(1 for m in pc_list if m.get('platform_family')=='iphone')} iPhone)"
+                        if pc_online
+                        else f"🟡 {len(pc_list)} VINCULADOS / ESPERANDO CONEXIÓN"
+                    ),
+                    "summary": (
+                        f"{len(pc_online)} dispositivo(s) listos (Mac `python3`, Windows `python`, iPhone Shortcuts + Smoke Test)."
+                        if pc_online
+                        else "Conecta tu Windows, Mac (Freefall / python3) o Apple iPhone (Atajos) desde 💻 Dispositivos."
+                    ),
                     "steps": [
-                        "1. Abre 💻 Mi PC aquí en La Jefatura y pulsa '+ Vincular Nueva Computadora'.",
-                        "2. En Mac usa el comando 🍎 Mac/Linux con `python3 ceo_computer_agent.py ...`.",
-                        "3. En Windows usa el comando 🪟 Windows con `python ceo_computer_agent.py ...`.",
+                        "1. Abre 💻 Dispositivos aquí en La Jefatura y ejecuta 🧪 Smoke Test (Dry-Run).",
+                        "2. En Mac usa 🍎 Mac/Linux (`python3 ceo_computer_agent.py ...` + soporte Freefall).",
+                        "3. En Windows usa 🪟 Windows (`python ceo_computer_agent.py ...`) o en 📱 iPhone genera el Atajo Siri en 1 clic.",
                     ],
                     "action_type": "open_computer",
                     "link": "#co:computer",
@@ -866,6 +876,17 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             import computer_control_bridge
             inc_shot = (qs.get("screenshots") or ["1"])[0] != "0"
             self._send(200, computer_control_bridge.get_overview(include_screenshots=inc_shot))
+        elif path == "/api/computer/smoke_test":
+            import computer_control_bridge
+            self._send(200, computer_control_bridge.run_smoke_test(include_live_probe=True))
+        elif path == "/api/computer/iphone_poll":
+            import computer_control_bridge
+            mid = (qs.get("machine_id") or [""])[0]
+            tok = (qs.get("token") or qs.get("machine_token") or [""])[0]
+            res = computer_control_bridge.agent_heartbeat_and_poll(
+                machine_id=mid, machine_token=tok, os_platform="Apple iPhone (iOS Shortcuts)"
+            )
+            self._send(200 if res.get("ok") else 401, res)
         elif path == "/api/computer/agent.py":
             agent_fp = os.path.join(ROOT, "site_agent", "ceo_computer_agent.py")
             if os.path.isfile(agent_fp):
@@ -2026,13 +2047,67 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, computer_control_bridge.create_pairing_invite(label=lbl))
         elif path == "/api/computer/claim_pair":
             import computer_control_bridge
+            caps_raw = body.get("capabilities")
             res = computer_control_bridge.claim_pairing_code(
                 pair_code=str(body.get("pair_code") or ""),
                 hostname=str(body.get("hostname") or ""),
                 os_platform=str(body.get("os_platform") or ""),
-                capabilities=body.get("capabilities") if isinstance(body.get("capabilities"), list) else None,
+                capabilities=caps_raw if isinstance(caps_raw, (list, dict)) else None,
             )
             self._send(200 if res.get("ok") else 400, res)
+        elif path == "/api/computer/smoke_test":
+            import computer_control_bridge
+            res = computer_control_bridge.run_smoke_test(include_live_probe=True)
+            try:
+                import audit_ledger
+                audit_ledger.log_event(
+                    "computer",
+                    "computer_smoke_test",
+                    f"Smoke Test Multi-Dispositivo: {res.get('passed')}/{res.get('total')} OK",
+                    f"Windows={res['matrix']['windows']} · Mac/Freefall={res['matrix']['macos_freefall']} · iPhone={res['matrix']['apple_iphone']} · {res.get('duration_ms')}ms",
+                    "computer_smoke_test",
+                    "smoke_test",
+                    channel="web",
+                )
+            except Exception:
+                pass
+            self._send(200 if res.get("ok") else 500, res)
+        elif path == "/api/computer/iphone_pair":
+            import computer_control_bridge
+            res = computer_control_bridge.pair_iphone_shortcut(
+                label=str(body.get("label") or "iPhone del CEO (Atajos & Siri)"),
+                shortcut_name=str(body.get("shortcut_name") or "El Jefecito CEO"),
+                phone_hint=str(body.get("phone_hint") or ""),
+            )
+            try:
+                import audit_ledger
+                audit_ledger.log_event("connection", "iphone_pair", f"Apple iPhone vinculado: {res.get('machine_id')}", str(res.get("shortcut_name") or ""), "device", str(res.get("machine_id") or ""), channel="iphone")
+            except Exception:
+                pass
+            self._send(200 if res.get("ok") else 400, res)
+        elif path == "/api/computer/iphone_webhook":
+            import computer_control_bridge
+            res = computer_control_bridge.handle_iphone_shortcut_webhook(
+                machine_id=str(body.get("machine_id") or ""),
+                machine_token=str(body.get("machine_token") or ""),
+                spoken_text=str(body.get("spoken_text") or body.get("text") or body.get("command") or ""),
+                lang=str(body.get("lang") or "es"),
+            )
+            try:
+                import audit_ledger
+                audit_ledger.log_event("computer", "iphone_shortcut_webhook", f"iPhone Siri/Atajo: {str(body.get('spoken_text') or '')[:120]}", str(res.get("reply") or "")[:240], "device", str(body.get("machine_id") or ""), channel="iphone_shortcut")
+            except Exception:
+                pass
+            self._send(200 if res.get("ok") else 401, res)
+        elif path == "/api/computer/emergency_stop":
+            import computer_control_bridge
+            res = computer_control_bridge.emergency_stop_all()
+            try:
+                import audit_ledger
+                audit_ledger.log_event("computer", "emergency_stop", f"Freno de Emergencia Dispositivos: {res.get('cancelled_count')} canceladas", "", "computer_command", "emergency_stop", channel="portal_ui")
+            except Exception:
+                pass
+            self._send(200, res)
         elif path == "/api/computer/heartbeat":
             import computer_control_bridge
             res = computer_control_bridge.agent_heartbeat_and_poll(
@@ -2070,6 +2145,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                     instruction=nat or str(body.get("instruction") or ""),
                     title=str(body.get("title") or ""),
                     machine_id=str(body.get("machine_id") or ""),
+                    preferred_platform=str(body.get("preferred_platform") or ""),
                     requested_via=str(body.get("requested_via") or "portal_ui"),
                 )
             try:
