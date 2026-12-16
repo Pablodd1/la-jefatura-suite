@@ -1016,7 +1016,7 @@
   const VIEW_TITLES = {
     "home": "Home · Resultados del Día",
     "co:personal": "🏡 Vida Privada · Memoria Ejecutiva & Portales",
-    "co:computer": "💻 Dispositivos CEO · Windows · Mac/Freefall · Apple iPhone",
+    "co:computer": "💻 Dispositivos · Win · Mac · iPhone",
     "co:connections": "🔌 Conexiones Pendientes · Pasos & Confirmación En Vivo",
     "co:audit": "📋 Auditoría Total · Transacciones, Aprobados & Recuperación",
     "co:unitec": "🏛️ UNITEC USA",
@@ -3125,7 +3125,7 @@
                   </div>
                 </div>`;
             }).join("")}
-          </div>` : `<div class="lj-subcard" style="border-left:4px solid var(--warn)"><strong class="lj-b">Sin dispositivos vinculados aún.</strong> Usa las tarjetas de abajo para conectar tu <span class="lj-hi">Windows</span>, <span class="lj-hi">Mac (Freefall / python3)</span> o <span class="lj-hi">Apple iPhone (Atajos)</span> en 1 minuto.</div>`;
+          </div>` : `<div class="lj-subcard" style="border-left:4px solid var(--warn)"><div><strong class="lj-b">Sin dispositivos vinculados aún.</strong> Usa las tarjetas de arriba para conectar tu <span class="lj-hi">Windows</span>, <span class="lj-hi">Mac (Freefall / python3)</span> o <span class="lj-hi">Apple iPhone (Atajos)</span> en 1 minuto.</div></div>`;
 
         const cmdsHtml = cmds.length ? cmds.map((c) => {
           const isPend = c.status === "pending_approval";

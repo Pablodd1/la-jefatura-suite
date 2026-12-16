@@ -99,7 +99,7 @@ def test_frontend_ui_ux_standardization_and_ios_safety():
         "lajefatura-widget.js?v=20261216a",
         "ceo-splash-3d.js?v=20261216a",
         "spark-copilot.js?v=20261216a",
-        "clean-workspace-ui.js?v=20261216a",
+        "clean-workspace-ui.js?v=20261216b",
         "yellow-note-and-web-skill.js?v=20261216a",
     ):
         assert wname in demo_html, f"Expected bumped cache-buster {wname} in demo.html"
