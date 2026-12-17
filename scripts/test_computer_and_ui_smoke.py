@@ -97,14 +97,14 @@ def test_frontend_ui_ux_standardization_and_ios_safety():
 
     # Cache-busters bumped across all core widgets
     for wname in (
-        "lajefatura-widget.js?v=20261216a",
-        "ceo-splash-3d.js?v=20261216a",
-        "spark-copilot.js?v=20261216a",
-        "clean-workspace-ui.js?v=20261217a",
+        "lajefatura-widget.js?v=20261217b",
+        "ceo-splash-3d.js?v=20261217b",
+        "spark-copilot.js?v=20261217b",
+        "clean-workspace-ui.js?v=20261217b",
         "yellow-note-and-web-skill.js?v=20261216a",
     ):
         assert wname in demo_html, f"Expected bumped cache-buster {wname} in demo.html"
-    assert "CUR_VER = '20261217a'" in demo_html and "__LJ_BUILD_VER" in demo_html and "/api/version" in demo_html
+    assert "CUR_VER = '20261217b'" in demo_html and "__LJ_BUILD_VER" in demo_html and "/api/version" in demo_html
 
     # Light-theme contrast check on conectar.html (no orphaned dark neon #34d399/#7dd3fc text on limestone cream)
     assert "#34d399" not in conectar_html and "#7dd3fc" not in conectar_html
@@ -120,7 +120,7 @@ def test_frontend_ui_ux_standardization_and_ios_safety():
     ]
     for wp in widget_paths:
         txt = wp.read_text(encoding="utf-8")
-        assert "(?<!" not in txt, f"Safari <16.4 unsafe negative lookbehind in {wp.name}"
+        assert "(?<!" not in txt and "(?<=" not in txt, f"Safari <16.4 unsafe regex lookbehind in {wp.name}"
 
     cw_txt = widget_paths[3].read_text(encoding="utf-8")
     assert "ljDevSmokeBtn" in cw_txt and "ljDevIosPairBtn" in cw_txt and "minmax(min(100%" in cw_txt
@@ -179,12 +179,77 @@ def test_audit_ledger_and_freefall_agent_flags():
     print("PASS: test_audit_ledger_and_freefall_agent_flags")
 
 
+def test_faster_voice_nexus_v2_and_followup_monitor():
+    import nexus_ingest
+    import spark_followup_engine as sfe
+
+    tts_src = Path(ROOT, "server", "tts_colombia.py").read_text(encoding="utf-8")
+    assert 'DEFAULT_RATE = "+30%"' in tts_src
+
+    with tempfile.TemporaryDirectory(prefix="lj_nx_fu_", ignore_cleanup_errors=True) as td:
+        iso_db = os.path.join(td, "nx_fu.db")
+        os.environ["MC_DB_PATH"] = iso_db
+        nexus_ingest.DB = iso_db
+        sfe.DB = iso_db
+        sfe._SCHEMA_READY = False
+
+        # 1. New Task-Nexus-manager-upgraded Firestore record normalization
+        r_push = nexus_ingest.push({
+            "leads": [
+                {
+                    "id": "nx-v2-1",
+                    "nombre": "Carlos",
+                    "apellido": "Restrepo",
+                    "empresa": "Constructora Andina",
+                    "pais": "Colombia",
+                    "estado": "cotizacion",
+                    "valorEstimado": 42500,
+                    "assignedTo": "Juan Perez",
+                    "notas": [{"text": "Enviar muestra WPC hoy"}],
+                },
+                {
+                    "id": "nx-v2-del",
+                    "nombre": "Borrado",
+                    "empresa": "Test",
+                    "valorEstimado": 99999,
+                    "deleted": True,
+                },
+            ]
+        }, source="nexus-firestore-live")
+        assert r_push["ok"] is True and r_push["leads"] == 1
+        s_nx = nexus_ingest.summary()
+        assert s_nx["kpis"]["leads_activos"] == 1 and s_nx["kpis"]["pipeline_total_estimado_usd"] == 42500.0
+        assert s_nx["sync_status"]["new_repo"] == "github.com/Pablodd1/Task-Nexus-manager-upgraded"
+
+        # 2. Outbound send creates followup + active reminder + pending task
+        import knowledge_store
+        knowledge_store.DB = iso_db
+        res_send = sfe.handle_item_action({
+            "action": "approve_send",
+            "kind": "email",
+            "channel": "email",
+            "target": "jasmelacosta@gmail.com",
+            "draft_text": "Confirmar recepción de propuesta WPC Miami hoy.",
+            "company": "unitec",
+        })
+        assert res_send["ok"] is True
+        assert str(res_send.get("followup_id") or "").startswith("F-")
+        assert str(res_send.get("reminder_id") or "").startswith("R-")
+        assert str(res_send.get("followup_task_id") or "") != ""
+
+        q = sfe.get_active_queue(include_turns=False)
+        assert any(r["id"] == res_send["reminder_id"] for r in (q.get("reminders") or []))
+        assert any(t["id"] == res_send["followup_task_id"] for t in (q.get("tasks") or []))
+    print("PASS: test_faster_voice_nexus_v2_and_followup_monitor")
+
+
 def run_all():
     test_cross_device_bridge_smoke()
     test_local_companion_agent_dry_run_and_sandbox()
     test_frontend_ui_ux_standardization_and_ios_safety()
     test_audit_ledger_and_freefall_agent_flags()
-    print("ALL CROSS-DEVICE & UI/UX SMOKE TESTS PASSED (4/4)")
+    test_faster_voice_nexus_v2_and_followup_monitor()
+    print("ALL CROSS-DEVICE & UI/UX SMOKE TESTS PASSED (5/5)")
 
 
 if __name__ == "__main__":

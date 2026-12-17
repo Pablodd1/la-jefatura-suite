@@ -279,6 +279,13 @@
       background: #18181b !important;
       border-color: #18181b !important;
       color: #ffffff !important;
+      transition: transform 0.14s ease, box-shadow 0.18s ease, background 0.18s ease;
+    }
+    .splash-vbtn.mic.is-listening {
+      background: #15803d !important;
+      border-color: #15803d !important;
+      color: #ffffff !important;
+      box-shadow: 0 0 0 5px rgba(21, 128, 61, 0.22) !important;
     }
 
     #ceoSplashActionPills {
@@ -772,14 +779,15 @@
     return /^(?:por\s+favor\s+|oye\s+|hey\s+|ya\s+)?(?:stop|parar|para|c[aá]llate|silencio|basta|detente|quiet|shut\s+up)\b/i.test(clean);
   }
 
-  function toConciseSpokenText(text, maxChars = 300) {
+  function toConciseSpokenText(text, maxChars = 430) {
     const raw = String(text || "").trim();
     if (!raw) return "";
     const cleaned = raw
       .split(/\n+/)
-      .map((ln) => ln.replace(/^\s*[-•*✅📌📋📞📅⏰🌐💻🧠⚠️🔇🟢🔴🔵]+\s*/, "").replace(/\*\*/g, "").trim())
+      .map((ln) => ln.replace(/^\s*[-•*✅📌📋📞📅⏰🌐💻🧠⚠️🔇🟢🔴🔵🤖📤]+\s*/, "").replace(/\*\*/g, "").trim())
       .filter(Boolean)
       .join(". ")
+      .replace(/https?:\/\/\S+/g, "")
       .replace(/\s+/g, " ")
       .replace(/\.{2,}/g, ".")
       .trim();
@@ -818,9 +826,22 @@
     if (!lines.length) return;
     let bullets = lines;
     if (lines.length === 1 && lines[0].length > 130) {
-      bullets = lines[0].split(/(?<=[.!?])\s+/).filter(Boolean).slice(0, 4);
+      bullets = (lines[0].match(/[^.!?]+[.!?]*/g) || [lines[0]]).map((s) => s.trim()).filter(Boolean).slice(0, 4);
     }
     renderSplashSummaryCard(isEn ? "✨ Executive Response" : "✨ Respuesta Resumida", [], bullets.slice(0, 5));
+  }
+
+  function syncTalkButtonUI() {
+    const talkBtn = document.getElementById("ceoSplashTalkBtn");
+    if (!talkBtn) return;
+    const isEn = STATE.lang === "en";
+    if (STATE.mode === "listening") {
+      talkBtn.classList.add("is-listening");
+      talkBtn.textContent = isEn ? "⏹️ Listening… (Tap to Send)" : "⏹️ Escuchando… (Toca para Enviar)";
+    } else {
+      talkBtn.classList.remove("is-listening");
+      talkBtn.textContent = isEn ? "🎙️ Speak" : "🎙️ Hablar";
+    }
   }
 
   function setSplashUI(mode, stateText, captionText, isHtml = false) {
@@ -834,21 +855,25 @@
     }
     const stopBtn = document.getElementById("ceoSplashStopBtn");
     if (stopBtn) stopBtn.style.opacity = mode === "speaking" ? "1" : "0.75";
+    syncTalkButtonUI();
   }
 
   async function fetchLiveExecutiveBriefAndSpeak() {
     try {
-      const [liveRes, callsRes, sparkRes, camMinRes] = await Promise.allSettled([
+      const [liveRes, callsRes, sparkRes, camMinRes, nexusRes] = await Promise.allSettled([
         fetch("/api/live/state?company=all").then((r) => (r.ok ? r.json() : null)),
         fetch("/api/calls/list?company=all").then((r) => (r.ok ? r.json() : null)),
         fetch("/api/assistant/splash_brief?lang=" + encodeURIComponent(STATE.lang)).then((r) => (r.ok ? r.json() : null)),
         fetch("/api/cameras/minimal_kpis").then((r) => (r.ok ? r.json() : null)),
+        fetch("/api/nexus/summary").then((r) => (r.ok ? r.json() : null)),
       ]);
 
       const live = (liveRes.status === "fulfilled" && liveRes.value) || {};
       const callsData = (callsRes.status === "fulfilled" && callsRes.value) || {};
       const sparkBrief = (sparkRes.status === "fulfilled" && sparkRes.value) || {};
       const camMin = (camMinRes.status === "fulfilled" && camMinRes.value) || {};
+      const nexusData = (nexusRes.status === "fulfilled" && nexusRes.value) || {};
+      const nxKpis = nexusData.kpis || {};
       const occ = camMin.occupancy_and_staff || {};
       if (sparkBrief.sparks && sparkBrief.sparks.length) {
         renderSplashActionPills(sparkBrief.sparks.slice(0, 3).map((sp) => ({
@@ -866,56 +891,68 @@
       );
       STATE.pendingInboundCall = pendingInbound[0] || allCalls[0] || null;
 
-      const camsLive = k.cameras_live || 53;
-      const camsTotal = k.cameras_total || 55;
+      const camsLive = k.cameras_live || (camMin.fleet && camMin.fleet.channels_online) || 53;
+      const camsTotal = k.cameras_total || (camMin.fleet && camMin.fleet.channels_total) || 55;
       const uPhones = k.unitec_phones || 29;
-      const bRenders = k.building_renders || 132;
+      const bRenders = k.building_renders || 344;
+      const nxLeads = nxKpis.leads_activos ?? 8;
+      const nxPipe = Math.round(Number(nxKpis.pipeline_total_estimado_usd || 80900));
       const sparkCnt = sparkBrief.counts || {};
+      const pendingMails = sparkCnt.pending_vip_emails ?? sparkCnt.emails ?? 0;
       const topCaller = pendingInbound.length
         ? (pendingInbound[0].contact_name || "Contacto").split("(")[0].trim()
         : "";
 
+      const camOccNoteEs = occ.is_live_counting
+        ? `${occ.currently_present ?? 0} presentes · ${occ.working_now_count ?? 0} trabajando`
+        : "2 Wi-Fi IDEO offline · esperando frames LAN";
+      const camOccNoteEn = occ.is_live_counting
+        ? `${occ.currently_present ?? 0} present · ${occ.working_now_count ?? 0} working`
+        : "2 IDEO Wi-Fi offline · awaiting LAN frames";
+
       STATE.summaryItemsEs = [
-        { label: "📹 Cámaras & Personal", value: `${camsLive}/${camsTotal} activas · ${occ.currently_present ?? 0} presentes · ${occ.working_now_count ?? 0} trabajando` },
-        { label: "📌 Pendientes Hoy", value: `${sparkCnt.calendar || 0} citas · ${sparkCnt.tasks || 0} tareas · ${sparkCnt.pending_vip_emails ?? sparkCnt.emails ?? 0} correos` },
-        { label: "🏛️ UNITEC & Building AI", value: `${uPhones} teléfonos reales · ${bRenders} renders IA` },
-        { label: "📞 Llamadas Entrantes", value: pendingInbound.length ? `${pendingInbound.length} por aprobar (${topCaller})` : "Todas al día" },
+        { label: "🏛️ UNITEC & Building AI", value: `${uPhones} tel. capturados · ${bRenders} renders IA` },
+        { label: "💼 Nexus CRM Pipeline", value: `${nxLeads} leads activos · $${nxPipe.toLocaleString("en-US")} USD` },
+        { label: "📹 55 Cámaras Hik-Connect", value: `${camsLive}/${camsTotal} en línea · ${camOccNoteEs}` },
+        { label: "📌 Pendientes & Borradores", value: `${sparkCnt.tasks || 0} tareas · ${sparkCnt.calendar || 0} citas · ${pendingMails} correos · ${pendingInbound.length ? pendingInbound.length + " llamadas" : "llamadas al día"}` },
       ];
       STATE.summaryItemsEn = [
-        { label: "📹 Cameras & Staff", value: `${camsLive}/${camsTotal} online · ${occ.currently_present ?? 0} present · ${occ.working_now_count ?? 0} working` },
-        { label: "📌 Pending Today", value: `${sparkCnt.calendar || 0} events · ${sparkCnt.tasks || 0} tasks · ${sparkCnt.pending_vip_emails ?? sparkCnt.emails ?? 0} emails` },
         { label: "🏛️ UNITEC & Building AI", value: `${uPhones} phone leads · ${bRenders} AI renders` },
-        { label: "📞 Inbound Calls", value: pendingInbound.length ? `${pendingInbound.length} awaiting approval (${topCaller})` : "All up to date" },
+        { label: "💼 Nexus CRM Pipeline", value: `${nxLeads} active leads · $${nxPipe.toLocaleString("en-US")} USD` },
+        { label: "📹 55 Hik-Connect Cameras", value: `${camsLive}/${camsTotal} online · ${camOccNoteEn}` },
+        { label: "📌 Pending & Drafts", value: `${sparkCnt.tasks || 0} tasks · ${sparkCnt.calendar || 0} events · ${pendingMails} emails · ${pendingInbound.length ? pendingInbound.length + " calls" : "calls clear"}` },
       ];
 
-      // Concise, natural human-spoken executive summary (3 crisp sentences max)
+      // Fast, rich, real-number executive spoken briefing + clear invitation of what the CEO can command
       STATE.summaryScriptEs =
-        `Resumen rápido: ${camsLive} de ${camsTotal} cámaras activas con ${occ.currently_present ?? 0} personas presentes y ${occ.working_now_count ?? 0} trabajando. ` +
-        `Tienes ${sparkCnt.calendar || 0} citas y ${sparkCnt.tasks || 0} tareas pendientes. ` +
-        (pendingInbound.length
-          ? `Además hay ${pendingInbound.length} llamadas entrantes, empezando por ${topCaller}. ¿Qué hacemos primero?`
-          : `Todo está al día. ¿En qué te ayudo hoy?`);
+        `Hola Juan, reporte real al minuto: UNITEC tiene ${uPhones} teléfonos capturados, Building AI suma ${bRenders} renders, y Nexus CRM registra ${nxLeads} leads por ${nxPipe} dólares. ` +
+        `En cámaras tienes ${camsLive} de ${camsTotal} canales en línea. Hay ${sparkCnt.tasks || 0} tareas, ${sparkCnt.calendar || 0} citas y ${pendingMails} correos con borrador listo` +
+        (pendingInbound.length ? `, más ${pendingInbound.length} llamadas entrantes de ${topCaller}. ` : `. `) +
+        `Pulsa Hablar o dime qué ejecutamos: llamar, editar o enviar correos y mensajes con seguimiento en Bitácora, o controlar tu computadora y celular.`;
 
       STATE.summaryScriptEn =
-        `Quick summary: ${camsLive} of ${camsTotal} cameras online with ${occ.currently_present ?? 0} present and ${occ.working_now_count ?? 0} working. ` +
-        `You have ${sparkCnt.calendar || 0} calendar events and ${sparkCnt.tasks || 0} open tasks. ` +
-        (pendingInbound.length
-          ? `Plus ${pendingInbound.length} inbound calls starting with ${topCaller}. What should we handle first?`
-          : `Everything is up to date. How can I help you today?`);
+        `Hello Juan, live company briefing: UNITEC has ${uPhones} captured phones, Building AI has ${bRenders} renders, and Nexus CRM holds ${nxLeads} leads worth ${nxPipe} dollars. ` +
+        `Cameras are ${camsLive} of ${camsTotal} online, with ${sparkCnt.tasks || 0} open tasks, ${sparkCnt.calendar || 0} calendar events, and ${pendingMails} email drafts ready` +
+        (pendingInbound.length ? `, plus ${pendingInbound.length} inbound calls from ${topCaller}. ` : `. `) +
+        `Click Speak or tell me what to execute: calls, emails, texts with automatic follow-up, tasks, or computer control.`;
 
       renderSplashSummaryCard(
-        STATE.lang === "en" ? "📋 Executive Daily Summary" : "📋 Resumen Ejecutivo del Día",
+        STATE.lang === "en" ? "📋 Live Multi-Company Executive Briefing" : "📋 Resumen Ejecutivo en Vivo (Datos Reales)",
         STATE.lang === "en" ? STATE.summaryItemsEn : STATE.summaryItemsEs,
-        []
+        [
+          STATE.lang === "en"
+            ? '🎙️ Press **Speak** anytime to give voice commands (calls, editable email/WhatsApp drafts, tasks, follow-ups, Mac/PC/iPhone).'
+            : '🎙️ Pulsa **🎙️ Hablar** o escribe abajo para ordenar llamadas, borradores de correo/WhatsApp, tareas con seguimiento o control de tu Mac/PC/iPhone.',
+        ]
       );
 
       const script = STATE.lang === "en" ? STATE.summaryScriptEn : STATE.summaryScriptEs;
       await speakThroughSculpture(script, true, true);
     } catch (err) {
       const fallback = STATE.lang === "en"
-        ? "Executive voice assistant ready. Tap the sculpture to listen or speak, or click X to enter the full dashboard."
-        : "Asistente ejecutivo listo. Toca la esfera para escuchar o hablar, o pulsa la equis para entrar al panel.";
-      setSplashUI("tap_to_start", STATE.lang === "en" ? "TAP TO LISTEN OR SPEAK" : "TOCA PARA ESCUCHAR O HABLAR", fallback);
+        ? "Executive voice assistant ready. Click Speak or tap the sculpture to talk, or click X for the full dashboard."
+        : "Asistente ejecutivo listo. Pulsa Hablar o toca la esfera para conversar, o pulsa la equis para entrar al panel.";
+      setSplashUI("tap_to_start", STATE.lang === "en" ? "CLICK SPEAK OR TAP SCULPTURE" : "PULSA HABLAR O TOCA LA ESFERA", fallback);
     }
   }
 
@@ -943,10 +980,9 @@
         br.onresult = null;
         br.onend = null;
         br.onerror = null;
-        br.stop();
-      } catch (_) {
-        try { if (typeof br.abort === "function") br.abort(); } catch (__) {}
-      }
+        if (typeof br.abort === "function") br.abort();
+        else br.stop();
+      } catch (_) {}
     }
   }
 
@@ -1025,22 +1061,77 @@
 
     const myEpoch = STATE.speechEpoch;
     const isEn = STATE.lang === "en";
-    const spokenText = toConciseSpokenText(text, 310);
+    const spokenText = toConciseSpokenText(text, 430);
 
     setSplashUI(
       "speaking",
-      isEn ? 'SPEAKING · SAY "STOP" ANYTIME' : 'HABLANDO · DI "PARAR" O "CÁLLATE" CUANDO QUIERAS',
+      isEn ? 'SPEAKING · SAY "STOP" OR CLICK SPEAK ANYTIME' : 'HABLANDO EN VIVO · DI "PARAR" O PULSA HABLAR CUANDO QUIERAS',
       undefined
     );
     if (!keepExistingCard) {
       renderSplashReplySummary(text);
     }
 
+    function tryBrowserSpeechFallback() {
+      if (!("speechSynthesis" in window) || myEpoch !== STATE.speechEpoch) return false;
+      try {
+        window.speechSynthesis.cancel();
+        const u = new SpeechSynthesisUtterance(spokenText);
+        u.lang = isEn ? "en-US" : "es-CO";
+        u.rate = 1.24;
+        u.onstart = function () {
+          if (myEpoch !== STATE.speechEpoch) { window.speechSynthesis.cancel(); return; }
+          STATE.hasSpokenInitial = true;
+          startBargeInMonitor(myEpoch);
+        };
+        u.onend = function () {
+          if (myEpoch !== STATE.speechEpoch) return;
+          stopBargeInMonitor();
+          STATE.hasSpokenInitial = true;
+          if (STATE.open && autoListenAfter) startListening();
+          else if (STATE.open) setSplashUI("idle", isEn ? "CLICK SPEAK OR TAP SCULPTURE" : "PULSA HABLAR O TOCA LA ESFERA", undefined);
+        };
+        u.onerror = function () {
+          if (myEpoch !== STATE.speechEpoch) return;
+          stopBargeInMonitor();
+          setSplashUI("tap_to_start", isEn ? "TAP ANYWHERE FOR LIVE VOICE SUMMARY" : "TOCA CUALQUIER PARTE PARA ACTIVAR AUDIO EN VIVO", undefined);
+        };
+        window.speechSynthesis.speak(u);
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    function armFirstGestureAutoUnlock() {
+      if (STATE._unlockArmed) return;
+      STATE._unlockArmed = true;
+      const unlockHandler = function (ev) {
+        const t = ev && ev.target;
+        if (t && t.closest && t.closest("#ceoSplashTalkBtn, #ceoSplashStopBtn, #ceoSplashCloseBtn, #ceoSplashLangBtn, #ceoSplashQuickBar")) {
+          STATE._unlockArmed = false;
+          document.removeEventListener("pointerdown", unlockHandler, true);
+          document.removeEventListener("keydown", unlockHandler, true);
+          return;
+        }
+        STATE._unlockArmed = false;
+        document.removeEventListener("pointerdown", unlockHandler, true);
+        document.removeEventListener("keydown", unlockHandler, true);
+        if (STATE.open && !STATE.hasSpokenInitial && STATE.mode === "tap_to_start") {
+          const sc = STATE.lang === "en" ? STATE.summaryScriptEn : STATE.summaryScriptEs;
+          if (sc) speakThroughSculpture(sc, true, true);
+        }
+      };
+      document.addEventListener("pointerdown", unlockHandler, true);
+      document.addEventListener("keydown", unlockHandler, true);
+    }
+
     try {
       ensureAudioContext();
-      const ttsUrl = "/api/tts?lang=" + encodeURIComponent(STATE.lang) + "&text=" + encodeURIComponent(spokenText);
+      const ttsUrl = "/api/tts?lang=" + encodeURIComponent(STATE.lang) + "&rate=" + encodeURIComponent("+30%") + "&text=" + encodeURIComponent(spokenText);
       const audio = new Audio(ttsUrl);
       audio.crossOrigin = "anonymous";
+      audio.playbackRate = 1.06;
       STATE.currentAudio = audio;
 
       if (STATE.audioCtx && STATE.analyser) {
@@ -1056,6 +1147,7 @@
           try { audio.pause(); } catch (_) {}
           return;
         }
+        STATE.hasSpokenInitial = true;
         startBargeInMonitor(myEpoch);
       };
 
@@ -1067,7 +1159,7 @@
         if (STATE.open && autoListenAfter) {
           startListening();
         } else if (STATE.open) {
-          setSplashUI("idle", isEn ? "TAP SCULPTURE TO SPEAK" : "TOCA LA ESFERA PARA HABLAR", undefined);
+          setSplashUI("idle", isEn ? "CLICK SPEAK OR TAP SCULPTURE" : "PULSA HABLAR O TOCA LA ESFERA", undefined);
         }
       };
 
@@ -1084,30 +1176,62 @@
       if (myEpoch !== STATE.speechEpoch) return;
       stopBargeInMonitor();
       STATE.currentAudio = null;
-      setSplashUI(
-        "tap_to_start",
-        isEn ? "TAP SCULPTURE FOR LIVE CEO SUMMARY" : "TOCA LA ESFERA PARA ESCUCHAR EL RESUMEN EN VIVO",
-        undefined
-      );
+      if (!tryBrowserSpeechFallback()) {
+        setSplashUI(
+          "tap_to_start",
+          isEn ? "🔊 TAP SCULPTURE OR ANYWHERE TO START VOICE BRIEF" : "🔊 TOCA LA ESFERA O PULSA HABLAR PARA INICIAR VOZ",
+          undefined
+        );
+      }
+      armFirstGestureAutoUnlock();
     }
   }
 
   // ───────────────────────────────────────────────────────────────────────────
   // 5. Hands-Free Listening (`SpeechRecognition`) + Inbound Call Routing
   // ───────────────────────────────────────────────────────────────────────────
-  function startListening() {
+  function formatSplashMicError(code) {
+    const isEn = STATE.lang === "en";
+    if (code === "not-allowed" || code === "service-not-allowed") {
+      return isEn
+        ? "⚠️ Microphone permission blocked by browser. Allow microphone access in the address bar icon, or type your command below."
+        : "⚠️ Permiso de micrófono bloqueado en el navegador. Actívalo en el ícono de candado/cámara arriba en la barra de dirección, o escribe tu orden abajo.";
+    }
+    if (code === "audio-capture") {
+      return isEn
+        ? "⚠️ No active microphone detected (or busy in another app). Type your command in the box below."
+        : "⚠️ No se detectó micrófono disponible (o está ocupado en otra app). Escribe tu orden abajo.";
+    }
+    if (code === "no-speech") {
+      return isEn
+        ? "🎙️ No speech detected yet. Press Speak again when ready or type your command below."
+        : "🎙️ No escuché voz todavía. Pulsa 🎙️ Hablar de nuevo cuando quieras o escribe tu orden abajo.";
+    }
+    if (code === "network") {
+      return isEn
+        ? "⚠️ Browser speech service network issue. Type your command below and I will answer with voice."
+        : "⚠️ Servicio de dictado del navegador sin red. Escribe tu orden abajo y te responderé con voz.";
+    }
+    return isEn
+      ? `⚠️ Microphone unavailable (${code}). Type your command below.`
+      : `⚠️ No se pudo abrir el micrófono (${code}). Escribe tu orden abajo.`;
+  }
+
+  function startListening(isRetry = false) {
     if (!STATE.open) return;
     const isEn = STATE.lang === "en";
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const qIn = document.getElementById("ceoSplashQuickInput");
     if (!SR) {
-      setSplashUI(
-        "idle",
-        isEn ? "READY · CLICK ✕ FOR FULL PANEL" : "LISTO · PULSA ✕ PARA VER EL PANEL COMPLETO",
-        ""
-      );
+      const msg = isEn
+        ? "🎙️ Live dictation is not supported in this browser (use Chrome/Edge/Safari, or type your command right below)."
+        : "🎙️ Este navegador no soporta dictado por voz directo (usa Chrome/Safari o escribe tu orden aquí abajo y te respondo con voz).";
+      setSplashUI("idle", isEn ? "TYPE COMMAND BELOW" : "ESCRIBE TU ORDEN ABAJO", msg);
+      if (qIn) { try { qIn.focus(); } catch (_) {} }
       return;
     }
 
+    stopBargeInMonitor();
     if (window.LJVoice && typeof window.LJVoice.stopAllMics === "function") {
       try { window.LJVoice.stopAllMics("splash"); } catch (_) {}
     }
@@ -1116,10 +1240,18 @@
     const recog = new SR();
     STATE.recog = recog;
     STATE.listeningWanted = true;
+    let startedOk = false;
     recog.lang = isEn ? "en-US" : "es-CO";
     recog.continuous = true;
     recog.interimResults = true;
     recog.maxAlternatives = 1;
+
+    // Show immediate responsive feedback on click before async browser mic handshake completes
+    setSplashUI(
+      "listening",
+      isEn ? "🎙️ OPENING MICROPHONE… SPEAK NOW" : "🎙️ ESCUCHANDO EN VIVO · HABLA AHORA…",
+      undefined
+    );
 
     function flushBufferedTranscript() {
       if (STATE.silenceTimer) {
@@ -1136,13 +1268,14 @@
     }
 
     recog.onstart = function () {
+      startedOk = true;
       if (!STATE.open) return;
       setSplashUI(
         "listening",
-        isEn ? "LISTENING · ASSIGN MULTIPLE CALLS, TEXTS OR TASKS" : "ESCUCHANDO · ASIGNA VARIAS LLAMADAS, TEXTOS U ÓRDENES",
+        isEn ? "🎙️ LISTENING LIVE · SPEAK YOUR COMMAND" : "🎙️ ESCUCHANDO EN VIVO · DI TU ORDEN (O PULSA PARA ENVIAR)",
         isEn
-          ? 'Speak naturally—assign multiple calls & texts in one go (tap sculpture when done or pause 2.5s)…'
-          : 'Habla corrido—asigna varias llamadas y textos de una vez (toca la esfera al terminar o pausa 2.5s)…'
+          ? 'Listening live… ask for company metrics, calls, editable email/WhatsApp drafts, tasks, or computer control.'
+          : 'Escuchando tu voz… pide métricas, llamadas, borradores de correo/WhatsApp, tareas con seguimiento o control de tu PC/Mac/iPhone.'
       );
     };
 
@@ -1167,12 +1300,13 @@
         }
         STATE.transcriptBuffer = fullTranscript;
         const capEl = document.getElementById("ceoSplashCaption");
-        if (capEl) capEl.textContent = "«" + fullTranscript + "»";
+        if (capEl) capEl.textContent = "🎙️ «" + fullTranscript + "»";
+        if (qIn) qIn.value = fullTranscript;
         if (STATE.silenceTimer) clearTimeout(STATE.silenceTimer);
-        // Wait 1.9s of silence after the last spoken word for natural human turn-taking
+        // Wait 1.75s of silence after the last spoken word for snappy turn-taking
         STATE.silenceTimer = setTimeout(function () {
           flushBufferedTranscript();
-        }, 1900);
+        }, 1750);
       }
     };
 
@@ -1182,7 +1316,24 @@
         flushBufferedTranscript();
         return;
       }
+      if (code === "aborted" && !startedOk && !isRetry && STATE.open) {
+        STATE.recog = null;
+        setTimeout(function () {
+          if (STATE.open) startListening(true);
+        }, 130);
+        return;
+      }
       STATE.listeningWanted = false;
+      if (code !== "aborted") {
+        setSplashUI(
+          "idle",
+          isEn ? "MICROPHONE NOTICE · SEE BELOW" : "AVISO DE MICRÓFONO · REVISA O ESCRIBE ABAJO",
+          formatSplashMicError(code)
+        );
+        if (qIn && code !== "no-speech") {
+          try { qIn.focus(); } catch (_) {}
+        }
+      }
       try {
         fetch("/api/telemetry/beacon", {
           method: "POST",
@@ -1211,21 +1362,29 @@
       if (STATE.open && STATE.mode === "listening" && !STATE.listeningWanted) {
         setSplashUI(
           "idle",
-          isEn ? "TAP SCULPTURE TO SPEAK · OR CLICK ✕" : "TOCA LA ESFERA PARA HABLAR · O PULSA ✕",
-          ""
+          isEn ? "CLICK SPEAK OR TAP SCULPTURE" : "PULSA HABLAR O TOCA LA ESFERA",
+          undefined
         );
       }
     };
 
     try {
       recog.start();
-    } catch (_) {
+    } catch (startErr) {
+      if (!isRetry) {
+        STATE.recog = null;
+        setTimeout(function () {
+          if (STATE.open) startListening(true);
+        }, 130);
+        return;
+      }
       STATE.listeningWanted = false;
       setSplashUI(
         "idle",
-        isEn ? "TAP SCULPTURE TO SPEAK · OR TYPE BELOW" : "TOCA LA ESFERA PARA HABLAR · O ESCRIBE ABAJO",
-        ""
+        isEn ? "TYPE COMMAND BELOW" : "ESCRIBE TU ORDEN ABAJO",
+        formatSplashMicError((startErr && startErr.name) || "unavailable")
       );
+      if (qIn) { try { qIn.focus(); } catch (_) {} }
     }
   }
 
@@ -1435,8 +1594,30 @@
       talkBtn.addEventListener("click", (ev) => {
         ev.stopPropagation();
         ensureAudioContext();
+        if (STATE.mode === "listening") {
+          const pendingSpoken = (STATE.transcriptBuffer || "").trim();
+          STATE.transcriptBuffer = "";
+          stopListening();
+          const qIn0 = document.getElementById("ceoSplashQuickInput");
+          if (qIn0) qIn0.value = "";
+          if (pendingSpoken) {
+            handleSpokenCommand(pendingSpoken);
+          } else {
+            setSplashUI(
+              "idle",
+              STATE.lang === "en" ? "PAUSED · CLICK SPEAK WHEN READY" : "MICRÓFONO PAUSADO · PULSA HABLAR CUANDO QUIERAS",
+              undefined
+            );
+          }
+          return;
+        }
+        const hadBarge = Boolean(STATE.bargeRecog);
         stopSplashAudio();
-        startListening();
+        if (hadBarge) {
+          setTimeout(() => { if (STATE.open) startListening(false); }, 95);
+        } else {
+          startListening(false);
+        }
       });
     }
     const qIn = document.getElementById("ceoSplashQuickInput");

@@ -2439,12 +2439,13 @@ try { document.documentElement.setAttribute('data-theme', 'obsidian'); } catch (
     var lang = getLang();
     setOrbState("speaking");
     try {
-      var res = await fetch("/api/tts?lang=" + encodeURIComponent(lang) + "&text=" + encodeURIComponent(text));
+      var res = await fetch("/api/tts?lang=" + encodeURIComponent(lang) + "&rate=" + encodeURIComponent("+30%") + "&text=" + encodeURIComponent(text));
       if (res.ok) {
         var blob = await res.blob();
         var url = URL.createObjectURL(blob);
         var audio = new Audio(url);
         audio.crossOrigin = "anonymous";
+        audio.playbackRate = 1.05;
         ORB.curAudio = audio;
         try {
           var AC = window.AudioContext || window.webkitAudioContext;
@@ -2471,8 +2472,8 @@ try { document.documentElement.setAttribute('data-theme', 'obsidian'); } catch (
   function fallbackBrowserTTS(text, lang) {
     if (!window.speechSynthesis) { setTimeout(function () { setOrbState("idle"); }, 2400); return; }
     var u = new SpeechSynthesisUtterance(text);
-    u.lang = lang === "en" ? "en-US" : "es-US";
-    u.rate = 1.04;
+    u.lang = lang === "en" ? "en-US" : "es-CO";
+    u.rate = 1.22;
     u.onend = function () { setOrbState("idle"); };
     u.onerror = function () { setOrbState("idle"); };
     window.speechSynthesis.speak(u);
@@ -2542,7 +2543,17 @@ try { document.documentElement.setAttribute('data-theme', 'obsidian'); } catch (
         speakOrb(buildOrbReply(transcript));
       } else { setOrbState("idle"); }
     };
-    r.onerror = function () { ORB.recog = null; setOrbState("idle"); };
+    r.onerror = function (errEv) {
+      ORB.recog = null;
+      setOrbState("idle");
+      var code = (errEv && errEv.error) ? String(errEv.error) : "unknown";
+      if (repEl && code !== "aborted") {
+        repEl.textContent = getLang() === "en"
+          ? "Microphone unavailable (" + code + "). Enable browser mic permission or type your question right below."
+          : "Micrófono no disponible (" + code + "). Activa el permiso en la barra del navegador o escribe tu pregunta aquí abajo.";
+      }
+      if (inEl) { try { inEl.focus(); } catch (_) {} }
+    };
     r.onend = function () { ORB.recog = null; if (ORB.mode === "listening") setOrbState("idle"); };
     try { r.start(); } catch (_) { setOrbState("idle"); }
   };

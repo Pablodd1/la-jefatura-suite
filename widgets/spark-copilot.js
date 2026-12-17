@@ -561,7 +561,7 @@
         </div>
         <div class="ljc-card-title" style="${titleStyle}">${esc(card.title || "")}</div>
         ${card.summary ? `<div class="ljc-card-sub">${esc(card.summary)}</div>` : ""}
-        ${card.can_send && card.draft_text ? `<input id="${draftId}" class="ljc-card-draft" value="${esc(card.draft_text)}">` : ""}
+        ${card.can_send ? `<textarea id="${draftId}" class="ljc-card-draft" rows="2" placeholder="Lee o modifica el borrador antes de enviar…">${esc(card.draft_text || "")}</textarea>` : ""}
         ${editBoxHtml}
         ${btns ? `<div class="ljc-card-btns">${btns}</div>` : ""}
       </div>
@@ -578,14 +578,15 @@
     return /^(?:por\s+favor\s+|oye\s+|hey\s+|ya\s+)?(?:stop|parar|para|c[aá]llate|silencio|basta|detente|quiet|shut\s+up)\b/i.test(clean);
   }
 
-  function toConciseSpoken(text, maxChars = 310) {
+  function toConciseSpoken(text, maxChars = 420) {
     const raw = String(text || "").trim();
     if (!raw) return "";
     const cleaned = raw
       .split(/\n+/)
-      .map((ln) => ln.replace(/^\s*[-•*✅📌📋📞📅⏰🌐💻🧠⚠️🔇🟢🔴🔵]+\s*/, "").replace(/\*\*/g, "").trim())
+      .map((ln) => ln.replace(/^\s*[-•*✅📌📋📞📅⏰🌐💻🧠⚠️🔇🟢🔴🔵🤖📤]+\s*/, "").replace(/\*\*/g, "").trim())
       .filter(Boolean)
       .join(". ")
+      .replace(/https?:\/\/\S+/g, "")
       .replace(/\s+/g, " ")
       .replace(/\.{2,}/g, ".")
       .trim();
@@ -610,7 +611,7 @@
     }
     const items = lines.length > 1
       ? lines
-      : lines[0].split(/(?<=[.!?])\s+/).filter(Boolean);
+      : (lines[0].match(/[^.!?]+[.!?]*/g) || [lines[0]]).map((s) => s.trim()).filter(Boolean);
     const head = items[0] || "";
     const rest = items.slice(1, 6);
     if (!rest.length) {
@@ -1125,10 +1126,9 @@
         br.onresult = null;
         br.onend = null;
         br.onerror = null;
-        br.stop();
-      } catch (_) {
-        try { if (typeof br.abort === "function") br.abort(); } catch (__) {}
-      }
+        if (typeof br.abort === "function") br.abort();
+        else br.stop();
+      } catch (_) {}
     }
   }
 
@@ -1405,6 +1405,7 @@
     }
 
     STATE.starting = true;
+    stopCopilotBargeIn();
     if (window.LJVoice && typeof window.LJVoice.register === "function") {
       window.LJVoice.register("copilot", stopCopilotMic);
       window.LJVoice.acquire("copilot");

@@ -4,7 +4,7 @@ Provides natural, fast, human-sounding Colombian Spanish (`es-CO-SalomeNeural` /
 `es-CO-GonzaloNeural`) and US English (`en-US-AriaNeural`) audio synthesis via
 Microsoft Edge Neural TTS (`edge-tts`) with local disk caching for instant playback.
 
-Default speed: `+22%` (fast, crisp executive pace).
+Default speed: `+30%` (faster, crisp executive pace).
 """
 import asyncio
 import hashlib
@@ -23,7 +23,7 @@ VOICES = {
     "en": "en-US-AriaNeural",
 }
 
-DEFAULT_RATE = "+22%"
+DEFAULT_RATE = "+30%"
 
 
 def _clean_for_speech(text: str, lang: str = "es") -> str:
@@ -37,7 +37,7 @@ def _clean_for_speech(text: str, lang: str = "es") -> str:
     t = re.sub(r"\[[A-Z0-9_-]+\]", "", t)
     t = re.sub(r"[*_`#~|•▸🧠🔔🔕✓✕🖨🔊⏹📒📌📞💬✉️🌐💻📋⏰🚨🛡️📡🎯👷⚡]", " ", t)
     t = re.sub(r"\s+", " ", t).strip()
-    return t[:900]
+    return t[:960]
 
 
 async def _gen(text: str, voice: str, rate: str, out_path: str):

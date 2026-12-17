@@ -123,6 +123,39 @@ def _save_onboarding(payload: dict):
     return cur
 
 
+_EMAIL_SYNC_LOCK = threading.Lock()
+_LAST_EMAIL_AUTO_SYNC_TS = 0.0
+
+
+def _maybe_auto_refresh_emails(force: bool = False, min_interval_sec: float = 120.0) -> None:
+    """Keep Email & Unified Comms fresh automatically (strictly unread-safe IMAP readonly + BODY.PEEK[])."""
+    global _LAST_EMAIL_AUTO_SYNC_TS
+    now = time.time()
+    if not force and (now - _LAST_EMAIL_AUTO_SYNC_TS) < min_interval_sec:
+        return
+    if not _EMAIL_SYNC_LOCK.acquire(blocking=False):
+        return
+
+    def _run():
+        global _LAST_EMAIL_AUTO_SYNC_TS
+        try:
+            _LAST_EMAIL_AUTO_SYNC_TS = time.time()
+            google_workspace.sync_gmail_and_calendar(limit=12)
+            google_workspace.sync_extra_email_providers(limit=8)
+        except Exception:
+            pass
+        finally:
+            try:
+                _EMAIL_SYNC_LOCK.release()
+            except Exception:
+                pass
+
+    if force:
+        _run()
+    else:
+        threading.Thread(target=_run, daemon=True).start()
+
+
 def _transcribe_audio_with_gemini(
     audio_base64: str,
     mime_type: str = "audio/webm",
@@ -361,7 +394,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
         if path == "/api/tts":
             text = (qs.get("text") or [""])[0]
             voice = (qs.get("voice") or [None])[0]
-            rate = (qs.get("rate") or ["+22%"])[0]
+            rate = (qs.get("rate") or ["+30%"])[0]
             try:
                 mp3 = tts_colombia.synthesize(text, lang=lang_q, voice=voice, rate=rate)
                 if mp3:
@@ -413,6 +446,8 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, web_research_skill.get_skill_status())
             return
         if path == "/api/emails":
+            force_sync = (qs.get("refresh") or ["0"])[0] == "1"
+            _maybe_auto_refresh_emails(force=force_sync)
             raw_emails = knowledge_store.list_items("emails", limit=200)
             enriched = []
             for em in raw_emails:
@@ -755,9 +790,13 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             st = cameras.status(os.path.join(SAMPLES, "cameras.json"), force=force)
             self._send(200, camera_report.enrich_status_payload(st))
         elif path == "/api/comms/inbox":
+            force_sync = (qs.get("refresh") or ["0"])[0] == "1"
+            _maybe_auto_refresh_emails(force=force_sync)
             ch_f = (qs.get("channel") or [None])[0]
             inc_noise = (qs.get("include_noise") or ["0"])[0].lower() in ("1", "true", "yes")
             self._send(200, comms_brain.list_inbox_with_drafts(channel_filter=ch_f, include_noise=inc_noise))
+        elif path == "/api/nexus/status":
+            self._send(200, {"ok": True, **nexus_ingest.get_sync_status()})
         elif path in ("/api/texts/inbox", "/api/telegram/inbox"):
             co = (qs.get("company") or ["all"])[0]
             msgs = text_messaging.list_messages(company=co)
@@ -875,7 +914,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, {
                 "ok": True,
                 "service": "la-jefatura-suite",
-                "version": "20261217a",
+                "version": "20261217b",
                 "port": PORT,
                 "ceo_name": (jefesito.get_prefs() or {}).get("ceo_name", "Juan David"),
                 "alerts_pause": alerts_pause.get_pause_status(),
@@ -886,7 +925,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, {
                 "ok": True,
                 "service": "la-jefatura-suite",
-                "version": "20261217a",
+                "version": "20261217b",
                 "ts": time.time(),
             })
         elif path == "/api/alerts/pause":
@@ -1299,6 +1338,8 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
         elif path == "/api/nexus/push":
             self._send(200, nexus_ingest.push(
                 body, source=self.headers.get("X-Bridge", "direct")))
+        elif path == "/api/nexus/sync":
+            self._send(200, nexus_ingest.sync_live_nexus())
         elif path == "/api/unitec/push":
             tok = self.headers.get("X-MC-Token", "")
             res = unitec_ingest.push(body, token=tok)
@@ -1342,7 +1383,20 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                         comms_brain.approve_and_send(did, approver="juan_ceo")
                     except Exception:
                         pass
-                self._send(200, {"ok": True, "receipt": receipt, "chat_id": chat_id})
+                mon = {}
+                try:
+                    import spark_followup_engine
+                    mon = spark_followup_engine.log_and_arm_followup(
+                        channel="whatsapp",
+                        target=chat_id,
+                        message=reply_text,
+                        summary=f"WhatsApp enviado ({receipt})",
+                        kind="whatsapp_reply",
+                        entity_id=str(did or chat_id),
+                    )
+                except Exception:
+                    pass
+                self._send(200, {"ok": True, "receipt": receipt, "chat_id": chat_id, **mon})
             except Exception as exc:
                 self._send(400, {"ok": False, "error": str(exc)})
         elif path == "/api/google/config":
@@ -1384,11 +1438,25 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             ))
         elif path == "/api/comms/approve_send":
             did = int(body.get("draft_id", 0))
+            edited_body = body.get("body")
+            if edited_body and did:
+                try:
+                    comms_brain.revise(did, str(edited_body), actor="juan_ceo", reason="owner_edit_before_send")
+                except Exception:
+                    pass
             behavior_brain.record_event("click", f"approve_send_draft_{did}", {"draft_id": did})
-            c_out = comms_brain.approve_and_send(did, approver="jasmel")
+            c_out = comms_brain.approve_and_send(did, approver="juan_ceo")
             try:
-                import audit_ledger
-                audit_ledger.log_event("sent", "comms_approve_send", f"Correo/Borrador aprobado y enviado #{did}", str(c_out.get("summary") or c_out.get("status") or ""), "comms_draft", str(did), channel="email")
+                import spark_followup_engine
+                mon = spark_followup_engine.log_and_arm_followup(
+                    channel=str(c_out.get("channel") or "email"),
+                    target=str(c_out.get("to") or body.get("target") or f"Draft #{did}"),
+                    message=str(edited_body or c_out.get("body") or c_out.get("summary") or f"Borrador #{did}"),
+                    summary=str(c_out.get("status") or "enviado"),
+                    kind="comms_draft",
+                    entity_id=str(did),
+                )
+                c_out.update(mon)
             except Exception:
                 pass
             self._send(200, c_out)
@@ -1409,8 +1477,17 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             edited = body.get("body") if "body" in body else None
             t_out = text_messaging.approve_text_draft(mid, edited_text=edited)
             try:
-                import audit_ledger
-                audit_ledger.log_event("sent", "approve_send_text", f"Texto aprobado y enviado #{mid}", (edited or "")[:240], "text_message", str(mid), channel="texts")
+                import spark_followup_engine
+                rec = t_out.get("message") if isinstance(t_out.get("message"), dict) else {}
+                mon = spark_followup_engine.log_and_arm_followup(
+                    channel=str(rec.get("channel") or "telegram"),
+                    target=str(rec.get("contact_name") or rec.get("to_phone") or f"Msg #{mid}"),
+                    message=str(edited or rec.get("ai_draft_reply") or rec.get("message_text") or f"Texto #{mid}"),
+                    summary=str(t_out.get("status") or "enviado"),
+                    kind="text_message",
+                    entity_id=str(mid),
+                )
+                t_out.update(mon)
             except Exception:
                 pass
             self._send(200, t_out)

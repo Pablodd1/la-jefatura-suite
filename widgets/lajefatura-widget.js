@@ -217,7 +217,7 @@
         const curLang = (langCode || getLang()) === "en" ? "en" : "es";
         const u = new SpeechSynthesisUtterance(text);
         u.lang = curLang === "en" ? "en-US" : "es-CO";
-        u.rate = 1.18;
+        u.rate = 1.24;
         const voices = window.speechSynthesis.getVoices() || [];
         if (curLang === "en") {
           const enVoice = voices.find(v => /^en[-_]US/i.test(v.lang)) || voices.find(v => /^en/i.test(v.lang));
@@ -285,11 +285,22 @@
       manuallyStopped = false;
       _setSpeakingUI(true);
 
+      const cleanSpeak = String(text || "")
+        .split(/\n+/)
+        .map((ln) => ln.replace(/^\s*[-•*✅📌📋📞📅⏰🌐💻🧠⚠️🔇🟢🔴🔵🤖📤]+\s*/, "").replace(/\*\*/g, "").trim())
+        .filter(Boolean)
+        .join(". ")
+        .replace(/https?:\/\/\S+/g, "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 440);
+
       const url = (CFG.api || "") + "/api/tts?lang=" + encodeURIComponent(curLang) +
-                  "&rate=" + encodeURIComponent("+22%") +
-                  "&text=" + encodeURIComponent((text || "").slice(0, 850));
+                  "&rate=" + encodeURIComponent("+30%") +
+                  "&text=" + encodeURIComponent(cleanSpeak || (text || "").slice(0, 440));
       try {
         const a = new Audio(url);
+        a.playbackRate = 1.05;
         currentAudio = a;
         a.onplay = () => {
           if (manuallyStopped || mySeq !== speakSeq) { a.pause(); return; }

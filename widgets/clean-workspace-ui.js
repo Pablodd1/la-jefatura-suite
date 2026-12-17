@@ -3820,12 +3820,12 @@
   // ───────────────────────────────────────────────────────────────────────────
   // 5. Clean EMAIL Hub (`#pane-comms`: Gmail + Hotmail + Hostinger + Realtime Sync)
   // ───────────────────────────────────────────────────────────────────────────
-  function renderCleanEmailHub() {
+  function renderCleanEmailHub(forceRefresh = false) {
     const pane = document.getElementById("pane-comms");
     if (!pane) return;
 
     Promise.all([
-      fetch("/api/emails").then((r) => r.json()).catch(() => ({ emails: [] })),
+      fetch("/api/emails" + (forceRefresh ? "?refresh=1" : "")).then((r) => r.json()).catch(() => ({ emails: [] })),
       fetch("/api/emails/providers").then((r) => r.json()).catch(() => null),
       fetch("/api/assistant/queue").then((r) => r.json()).catch(() => ({ sparks: [] })),
     ]).then(([eData, pData, qData]) => {
@@ -4094,10 +4094,11 @@
         fetch("/api/assistant/item_action", {
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ action: "approve_send", kind: "email", id: sel.id, channel: "email", target: sel.sender, draft_text: txt, company: sel.company }),
-        }).then((r) => r.json()).then(() => {
+        }).then((r) => r.json()).then((res) => {
           sel.status = "sent"; sel.draft = txt;
           const note = document.getElementById("ljEmailActionNote");
-          if (note) { note.style.display = "block"; note.textContent = "✅ Correo enviado y seguimiento automático registrado."; }
+          const fTag = (res && res.followup_id) ? ` (${res.followup_id} · Recordatorio ${res.reminder_id || "activo"})` : "";
+          if (note) { note.style.display = "block"; note.textContent = "✅ Correo enviado · Registrado en Bitácora + Monitor de Seguimiento y Tarea Pendiente" + fTag + "."; }
           if (window.LJCopilot) window.LJCopilot.syncFromServer();
         }).finally(() => { sendBtn.disabled = false; sendBtn.textContent = "✓ Aprobar y Enviar Correo"; });
       };
@@ -4140,7 +4141,7 @@
       });
     };
   }
-  window.ljRefreshCleanEmail = renderCleanEmailHub;
+  window.ljRefreshCleanEmail = () => renderCleanEmailHub(true);
 
   // ───────────────────────────────────────────────────────────────────────────
   // 6. Clean TEXTS Hub (`#pane-texts` — WhatsApp · Telegram · SMS Filters)
@@ -4339,10 +4340,11 @@
               method: "POST", headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ id: sel.id, body }),
             });
-        p.then(() => {
+        p.then((r) => r.json().catch(() => ({}))).then((res) => {
           sel.status = "sent"; sel.draft = body;
           const note = document.getElementById("ljTextActionNote");
-          if (note) { note.style.display = "block"; note.textContent = "✅ Mensaje enviado con autorización del CEO."; }
+          const fTag = (res && res.followup_id) ? ` (${res.followup_id} · Recordatorio ${res.reminder_id || "activo"})` : "";
+          if (note) { note.style.display = "block"; note.textContent = "✅ Mensaje enviado · Registrado en Bitácora + Monitor de Seguimiento y Tarea Pendiente" + fTag + "."; }
           if (window.LJCopilot) window.LJCopilot.syncFromServer();
           refreshLivePaneBadges();
         }).finally(() => { appBtn.disabled = false; appBtn.textContent = "✓ Aprobar y Enviar"; });

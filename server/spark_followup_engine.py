@@ -1220,18 +1220,102 @@ def _dispatch_to_channel(channel: str, target: str, message: str, company: str =
                 ok = True
                 summary = f"Mensaje en cola segura para {target_name} ({e})."
 
-    # Always log a linked follow-up tracker so the CEO can track responses
+    # Always log a linked follow-up tracker + active reminder + pending task + Audit Ledger entry
+    mon = log_and_arm_followup(
+        channel=ch,
+        target=target_name,
+        message=message,
+        company=company,
+        summary=summary,
+        kind=ch,
+        create_pending_task=True,
+    )
+    extra.update(mon)
+    return {"ok": ok, "channel": ch, "target": target_name, "summary": summary, **extra}
+
+
+def log_and_arm_followup(
+    channel: str,
+    target: str,
+    message: str,
+    company: str = "all",
+    summary: str = "",
+    kind: str = "message",
+    entity_id: str = "",
+    create_pending_task: bool = True,
+    hours_ahead: int = 2,
+) -> dict:
+    """Unified outbound guarantee:
+    1) Logs permanently to Audit Ledger (`Bitácora`) when on default DB.
+    2) Creates a `followups` monitor (`status='pending'`).
+    3) Creates an active `reminders` notification (`status='active'`) so the CEO is alerted if no reply arrives.
+    4) Ensures a pending follow-up task exists in `tasks` so nothing sent is left unmonitored.
+    """
+    ch_clean = str(channel or "message").lower().strip()
+    tgt = str(target or "Contacto").strip()[:120]
+    msg_preview = str(message or "").strip().replace("\n", " ")[:180]
+    due_dt = datetime.now() + timedelta(hours=max(1, int(hours_ahead or 2)))
+    due_str = due_dt.strftime("%Y-%m-%d %H:%M")
+    due_day = due_dt.strftime("%Y-%m-%d")
+    now_ts = time.time()
+
     fid = "F-" + uuid.uuid4().hex[:8]
-    due_str = (datetime.now() + timedelta(hours=2)).strftime("%Y-%m-%d %H:%M")
+    rid = "R-" + uuid.uuid4().hex[:8]
     c = _con()
     c.execute(
         "INSERT INTO followups (id, who, what, deadline, company, status, notes, created_at) VALUES (?,?,?,?,?,?,?,?)",
-        (fid, target_name, f"[{ch.upper()}] {message[:180]}", due_str, company, "pending", summary, time.time()),
+        (fid, tgt, f"[{ch_clean.upper()}] {msg_preview}", due_str, company or "all", "pending", summary or "Enviado · esperando respuesta", now_ts),
+    )
+    c.execute(
+        "INSERT INTO reminders (id, title, trigger_time, category, company, status, recurrence, created_at) VALUES (?,?,?,?,?,?,?,?)",
+        (rid, f"Seguimiento respuesta ({ch_clean.upper()}) de {tgt}: {msg_preview[:75]}", due_str, "followup_monitor", company or "all", "active", "once", now_ts),
     )
     c.commit()
     c.close()
-    extra["followup_id"] = fid
-    return {"ok": ok, "channel": ch, "target": target_name, "summary": summary, **extra}
+
+    task_id = ""
+    if create_pending_task:
+        try:
+            import knowledge_store
+            task_title = f"Seguimiento [{ch_clean.upper()}] {tgt}: {msg_preview[:72]}"
+            existing = [
+                t for t in (knowledge_store.list_items("tasks", limit=40) or [])
+                if str(t.get("status") or "open") != "done" and tgt.lower() in str(t.get("title") or "").lower() and ch_clean.upper() in str(t.get("title") or "")
+            ]
+            if existing:
+                task_id = str(existing[0].get("id") or "")
+            else:
+                tk = knowledge_store.add_task(
+                    title=task_title,
+                    company=company or "all",
+                    owner=tgt,
+                    due=due_day,
+                    source=f"followup_{ch_clean}",
+                )
+                task_id = str(tk.get("id") or "")
+        except Exception:
+            task_id = ""
+
+    cur_db = os.path.abspath(_db_path())
+    if cur_db == os.path.abspath(_DEFAULT_DB):
+        try:
+            import audit_ledger
+            cat = "call" if ch_clean in ("call", "voice_call", "phone") else "sent"
+            audit_ledger.log_event(
+                category=cat,
+                action=f"sent_with_followup_{ch_clean}",
+                title=f"📤 [{ch_clean.upper()}] → {tgt}",
+                detail=f"{msg_preview} | Monitoreo: {fid} · Recordatorio: {rid}{f' · Tarea: {task_id}' if task_id else ''}",
+                entity_type=kind or ch_clean,
+                entity_id=str(entity_id or fid),
+                actor="ceo",
+                channel=ch_clean,
+                status="sent_monitoring",
+            )
+        except Exception:
+            pass
+
+    return {"followup_id": fid, "reminder_id": rid, "followup_task_id": task_id, "followup_due": due_str}
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1416,10 +1500,20 @@ def handle_item_action(body: dict) -> dict:
         res = _dispatch_to_channel(channel, target, draft, company=company, immediate=True)
         if row:
             c = _con()
-            c.execute("UPDATE spark_items SET status='done', updated_at=? WHERE id=?", (time.time(), item_id))
+            c.execute("UPDATE spark_items SET status='done', draft_text=?, updated_at=? WHERE id=?", (draft, time.time(), item_id))
             c.commit()
             c.close()
-        return {"ok": True, "action": "sent", "kind": kind or "spark", "id": item_id, "dispatch": res}
+        _mark_turn_cards(item_id, "completed", undoable=False)
+        return {
+            "ok": True,
+            "action": "sent",
+            "kind": kind or "spark",
+            "id": item_id,
+            "dispatch": res,
+            "followup_id": res.get("followup_id"),
+            "reminder_id": res.get("reminder_id"),
+            "followup_task_id": res.get("followup_task_id"),
+        }
 
     if action == "quick_add":
         title = str(body.get("title") or "").strip()
@@ -1913,7 +2007,39 @@ def handle_live_turn(command: str, channel: str = "chat", lang: str = "es", samp
             "dev_escalation": None,
         }
 
-    # 0b-1. Deterministic Review Logs / Audit Trail ("show me the logs", "muéstrame los logs y memoria")
+    # 0b-1b. Full Executive Assistant Help / Nexus Repo / Real-Time Camera Architecture Q&A
+    if re.search(r"\b(que\s+puedes\s+hacer|como\s+me\s+ayudas|ayuda\s+completa|full\s+help|what\s+can\s+you\s+do|capabilities|funciones\s+del\s+asistente)\b", low):
+        import nexus_ingest
+        nx_s = (nexus_ingest.summary() or {}).get("kpis") or {}
+        reply = (
+            "🤖 Soy tu Asistente Ejecutivo Virtual con control completo y seguro:\n"
+            f"• Empresas en vivo: UNITEC USA, BuildingApp, Espacios Importados, 55 Cámaras Hik-Connect y Nexus CRM ({nx_s.get('leads_activos', 0)} leads · ${nx_s.get('pipeline_total_estimado_usd', 0):,.0f} USD).\n"
+            "• Correos y Mensajes: Refresco Gmail/Hotmail/Hostinger sin marcar como leído (BODY.PEEK) y preparo borradores editables en Email, WhatsApp, Telegram y SMS.\n"
+            "• Seguimiento Total: Todo correo, mensaje, llamada o tarea enviada queda en Bitácora con monitor de seguimiento, recordatorio automático (+2h) y tarea pendiente hasta recibir respuesta.\n"
+            "• Control de Dispositivos: Manejo tu Mac (Freefall), Windows y Apple iPhone (Atajos Siri) con aprobación Mode C de 1 clic y Freno de Emergencia."
+            if lang == "es"
+            else
+            "🤖 I am your Executive Virtual Assistant with full security-gated control:\n"
+            f"• Live Companies: UNITEC USA, BuildingApp, Espacios Importados, 55 Hik-Connect Cameras, and Nexus CRM ({nx_s.get('leads_activos', 0)} leads · ${nx_s.get('pipeline_total_estimado_usd', 0):,.0f} USD).\n"
+            "• Unread-Safe Email & Texts: I auto-refresh IMAP via readonly BODY.PEEK and prepare editable drafts across Email, WhatsApp, Telegram, and SMS.\n"
+            "• Follow-Up Monitor: Every sent message, email, call, or task logs to the Audit Ledger with an active follow-up reminder and pending task.\n"
+            "• Computer & Phone Control: Windows, Mac (Freefall), and iPhone (Siri Shortcuts) protected by 1-click Mode C approval and Emergency Stop."
+        )
+        turn = record_turn(channel, "assistant", reply, cards=[], lang=lang)
+        queue_counts = get_active_queue(include_turns=False)["counts"]
+        return {
+            "ok": True,
+            "action": "executive_help",
+            "reply": reply,
+            "spoken_summary": _to_concise_spoken(reply, 360),
+            "cards": [],
+            "turn": turn,
+            "ui": ui_hints,
+            "counts": queue_counts,
+            "grounded": True,
+            "channel": channel,
+            "dev_escalation": None,
+        }
     if re.search(r"\b(muestrame|revisa|ver|ensename|traeme|show|review|open|check)\b.*\b(logs?|auditoria|audit|historial|registro)\b|\b(que\s+hiciste\s+hoy|what\s+did\s+you\s+do|activity\s+log)\b", low):
         import unified_life_os
         audit = build_unified_audit_log(limit=25)
@@ -2478,6 +2604,7 @@ def handle_live_turn(command: str, channel: str = "chat", lang: str = "es", samp
         "ok": True,
         "action": action,
         "reply": reply,
+        "spoken_summary": _to_concise_spoken(reply, 360),
         "cards": cards,
         "turn": turn,
         "ui": ui_hints,

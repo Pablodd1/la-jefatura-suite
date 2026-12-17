@@ -43,18 +43,22 @@ _EV_DONE = False
 _DEV_DONE = False
 
 
+_SCHEMA_DB_PATH = ""
+
+
 def _db():
-    global _SCHEMA_DONE
+    global _SCHEMA_DONE, _SCHEMA_DB_PATH
     c = sqlite3.connect(DB, timeout=30.0)
     c.row_factory = sqlite3.Row
     c.execute("PRAGMA busy_timeout=30000")
-    if not _SCHEMA_DONE:
+    if not _SCHEMA_DONE or _SCHEMA_DB_PATH != DB:
         try:
             c.execute("PRAGMA journal_mode=WAL")
         except Exception:
             pass
         c.executescript(SCHEMA)
         _SCHEMA_DONE = True
+        _SCHEMA_DB_PATH = DB
     return c
 
 
@@ -647,10 +651,13 @@ DEMO_EVENTS_SEED = [
 ]
 
 
+_EV_DB_PATH = ""
+
+
 def _evdb():
-    global _EV_DONE
+    global _EV_DONE, _EV_DB_PATH
     c = _db()
-    if not _EV_DONE:
+    if not _EV_DONE or _EV_DB_PATH != DB:
         c.executescript(_EV_SCHEMA)
         n = c.execute("SELECT COUNT(*) FROM events").fetchone()[0]
         if n == 0:
@@ -660,6 +667,7 @@ def _evdb():
                           (eid, title, d, tm, dur, co, notes, src, st, now))
             c.commit()
         _EV_DONE = True
+        _EV_DB_PATH = DB
     return c
 
 
