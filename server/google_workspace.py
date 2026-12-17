@@ -528,6 +528,18 @@ def sync_extra_email_providers(limit: int = 8) -> dict:
     out = {}
     changed = False
     for prov, cfg in accounts.items():
+        if cfg.get("forwarding_to_gmail"):
+            out[prov] = {
+                "connected": True,
+                "forwarding_to_gmail": True,
+                "email_address": (cfg.get("email_address") or "").strip(),
+                "synced_emails": 0,
+                "errors": [],
+                "status": "ok (forwarding_to_gmail)",
+                "last_sync_ts": cfg.get("last_sync_ts") or time.time(),
+                "last_sync_human": _fmt_ts(cfg.get("last_sync_ts") or time.time()),
+            }
+            continue
         addr = (cfg.get("email_address") or "").strip()
         pw = (cfg.get("password") or "").strip()
         if not (addr and pw):
@@ -560,7 +572,15 @@ def sync_extra_email_providers(limit: int = 8) -> dict:
     return out
 
 
-def save_provider_account(provider: str, email_address: str = "", password: str = "", imap_host: str = "", smtp_host: str = "", calendar_ical_url: str = "") -> dict:
+def save_provider_account(
+    provider: str,
+    email_address: str = "",
+    password: str = "",
+    imap_host: str = "",
+    smtp_host: str = "",
+    calendar_ical_url: str = "",
+    forwarding_to_gmail: bool | None = None,
+) -> dict:
     prov = _norm_provider(provider)
     addr = (email_address or "").strip()
     pw = (password or "").strip()
@@ -583,12 +603,20 @@ def save_provider_account(provider: str, email_address: str = "", password: str 
         cur["email_address"] = addr
     if pw:
         cur["password"] = pw
+    if forwarding_to_gmail is not None:
+        cur["forwarding_to_gmail"] = bool(forwarding_to_gmail)
+        if forwarding_to_gmail:
+            cur["connected"] = True
+            cur["last_sync_ts"] = time.time()
+            cur["last_sync_status"] = "ok (forwarding_to_gmail)"
     cur["imap_host"] = (imap_host or "").strip() or cur.get("imap_host") or defaults["imap_host"]
     cur["smtp_host"] = (smtp_host or "").strip() or cur.get("smtp_host") or defaults["smtp_host"]
     cur["imap_port"] = int(cur.get("imap_port") or defaults["imap_port"])
     cur["smtp_port"] = int(cur.get("smtp_port") or defaults["smtp_port"])
     accounts[prov] = cur
     _save_extra_accounts(accounts)
+    if cur.get("forwarding_to_gmail"):
+        return {"ok": True, "provider": prov, "forwarding_to_gmail": True, "providers": list_email_providers_status()}
     sync_all = sync_extra_email_providers(limit=10)
     res_p = sync_all.get(prov, {})
     return {"ok": bool(res_p.get("connected")), "provider": prov, "sync": res_p, "providers": list_email_providers_status()}
@@ -621,13 +649,14 @@ def list_email_providers_status() -> dict:
                 "last_sync_status": g_cfg.get("last_sync_status") or "waiting_credentials",
             },
             "hotmail": {
-                "connected": bool(hm.get("connected") or (hm.get("email_address") and hm.get("password"))),
+                "connected": bool(hm.get("forwarding_to_gmail") or hm.get("connected") or (hm.get("email_address") and hm.get("password"))),
+                "forwarding_to_gmail": bool(hm.get("forwarding_to_gmail")),
                 "email_address": hm.get("email_address") or "",
                 "imap_host": hm.get("imap_host") or "outlook.office365.com",
                 "has_password": bool(hm.get("password")),
                 "last_sync_ts": hm.get("last_sync_ts") or 0,
                 "last_sync_human": _fmt_ts(hm.get("last_sync_ts") or 0),
-                "last_sync_status": hm.get("last_sync_status") or "not_configured",
+                "last_sync_status": "ok (forwarding_to_gmail)" if hm.get("forwarding_to_gmail") else (hm.get("last_sync_status") or "not_configured"),
             },
             "hostinger": {
                 "connected": bool(hs.get("connected") or (hs.get("email_address") and hs.get("password"))),

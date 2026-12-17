@@ -735,9 +735,20 @@ def request_multidevice_pairing(phone: str = "17866575441") -> dict:
     except Exception as e:
         return {"ok": False, "error": str(e)}
 
-    for _ in range(14):
+    for _ in range(16):
         time.sleep(0.5)
         st = _read_md_state()
         if st.get("pairing_code") or st.get("qr_data_url") or st.get("connection") == "connected":
-            return {"ok": True, "multidevice_bridge": st}
-    return get_status()
+            return {
+                "ok": True,
+                "pairing_code": st.get("pairing_code"),
+                "qr_data_url": st.get("qr_data_url"),
+                "connection": st.get("connection"),
+                "target_phone": st.get("target_phone") or f"+{digits}",
+                "multidevice_bridge": st,
+            }
+    st_final = get_status()
+    md_f = st_final.get("multidevice_bridge") or {}
+    st_final["pairing_code"] = md_f.get("pairing_code")
+    st_final["qr_data_url"] = md_f.get("qr_data_url")
+    return st_final

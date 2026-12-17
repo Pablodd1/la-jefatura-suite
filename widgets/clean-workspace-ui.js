@@ -2997,6 +2997,14 @@
                 <a href="${esc(c.link)}" target="_blank" rel="noopener" class="lj-mini-btn pri" style="text-decoration:none">🔗 Abrir Reenvío Outlook Web</a>
                 <button type="button" class="lj-mini-btn" id="ljConnHotmailConfirmBtn">✓ Confirmar Reenvío Activo</button>
               </div>`;
+          } else if (c.action_type === "ga4_copy") {
+            const svcMail = c.service_email || "firebase-adminsdk-fbsvc@chatbot-bi-front-desk.iam.gserviceaccount.com";
+            inlineTools = `
+              <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+                <button type="button" class="lj-mini-btn pri" data-copy-ga4="${esc(svcMail)}">📋 Copiar Correo Lector</button>
+                <a href="${esc(c.link || "https://analytics.google.com/")}" target="_blank" rel="noopener" class="lj-mini-btn" style="text-decoration:none">📊 Abrir Google Analytics</a>
+                <button type="button" class="lj-mini-btn" id="ljConnTestGa4Btn">🔄 Probar GA4 #533522460</button>
+              </div>`;
           } else if (c.action_type === "open_cameras") {
             inlineTools = `
               <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
@@ -3080,17 +3088,43 @@
             const phone = ((document.getElementById("ljConnWaPhoneIn") || {}).value || "17866575441").trim();
             const outBox = document.getElementById("ljConnWaPairOut");
             waBtn.disabled = true;
+            if (outBox) {
+              outBox.style.display = "block";
+              outBox.textContent = "⏳ Generando código de 8 caracteres y QR seguro en vivo…";
+            }
+            const renderWaOut = (d) => {
+              if (!outBox || !d) return false;
+              const md = d.multidevice_bridge || {};
+              const pCode = d.pairing_code || md.pairing_code;
+              const qrUrl = d.qr_data_url || md.qr_data_url;
+              if (pCode || qrUrl) {
+                outBox.innerHTML = `
+                  <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+                    <div>
+                      <div>🔑 Código de Vinculación WhatsApp:</div>
+                      <div style="font-size:22px;letter-spacing:2px;color:#15803d;margin:3px 0">${esc(pCode || "Escanea el QR →")}</div>
+                      <div class="muted" style="font-weight:600;font-size:11px">WhatsApp → Ajustes → Dispositivos vinculados → Vincular con número.</div>
+                    </div>
+                    ${qrUrl ? `<img src="${esc(qrUrl)}" alt="QR WhatsApp" style="width:128px;height:128px;border-radius:8px;background:#fff;padding:4px;border:1px solid var(--hair)">` : ""}
+                  </div>`;
+                return true;
+              }
+              return false;
+            };
             fetch("/api/whatsapp/request_pairing", {
               method: "POST", headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ phone }),
             })
               .then((r) => r.json())
               .then((d) => {
-                if (outBox) {
-                  outBox.style.display = "block";
-                  outBox.textContent = d.pairing_code
-                    ? `🔑 Código 8 dígitos: ${d.pairing_code} — Ingrésalo en WhatsApp → Dispositivos vinculados → Vincular con número.`
-                    : (d.message || d.summary || JSON.stringify(d));
+                if (!renderWaOut(d)) {
+                  setTimeout(() => {
+                    fetch("/api/whatsapp/bridge_status").then((r) => r.json()).then((d2) => {
+                      if (!renderWaOut(d2) && outBox) {
+                        outBox.textContent = "📲 Puente iniciado. Pulsa de nuevo en 3 segundos o abre /conectar para ver el QR en tiempo real.";
+                      }
+                    }).catch(() => {});
+                  }, 3500);
                 }
               })
               .finally(() => { waBtn.disabled = false; });
@@ -3100,13 +3134,40 @@
         const hmBtn = document.getElementById("ljConnHotmailConfirmBtn");
         if (hmBtn) {
           hmBtn.onclick = () => {
-            fetch("/api/audit/log_read", {
-              method: "POST", headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ action: "confirm_hotmail_forwarding", title: "Hotmail: CEO confirmó reenvío hacia Gmail", channel: "connections" }),
-            }).then(() => {
-              hmBtn.textContent = "✓ Registrado en Auditoría";
+            hmBtn.disabled = true;
+            hmBtn.textContent = "Guardando…";
+            Promise.all([
+              fetch("/api/emails/providers/save", {
+                method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ provider: "hotmail", forwarding_to_gmail: true }),
+              }),
+              fetch("/api/audit/log_read", {
+                method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ action: "confirm_hotmail_forwarding", title: "Hotmail: CEO confirmó reenvío automático hacia Gmail", channel: "connections" }),
+              }),
+            ]).then(() => {
+              renderConnectionsCenterPane(host);
               refreshLivePaneBadges();
             });
+          };
+        }
+
+        host.querySelectorAll("[data-copy-ga4]").forEach((btn) => {
+          btn.onclick = () => {
+            const em = btn.dataset.copyGa4 || "";
+            if (navigator.clipboard) navigator.clipboard.writeText(em).catch(() => {});
+            btn.textContent = "✓ Correo Copiado";
+          };
+        });
+        const ga4TestBtn = document.getElementById("ljConnTestGa4Btn");
+        if (ga4TestBtn) {
+          ga4TestBtn.onclick = () => {
+            ga4TestBtn.disabled = true;
+            ga4TestBtn.textContent = "Probando…";
+            fetch("/api/ceo/live_onboarding_save", {
+              method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ section: "ga4" }),
+            }).then(() => { renderConnectionsCenterPane(host); refreshLivePaneBadges(); });
           };
         }
       });
@@ -4391,7 +4452,7 @@
         <div class="lj-sync-strip">
           <div class="lj-sync-pills">
             <span class="lj-sync-chip"><span class="lj-sem ok" style="font-size:9px">TELEGRAM</span> @Pegantebot &amp; @ceojefesitobot en vivo</span>
-            <span class="lj-sync-chip"><span class="lj-sem ${mdBridge.connection === "connected" ? "ok" : "warn"}" style="font-size:9px">WHATSAPP</span> Meta Cloud API listo · Puente QR: ${esc(mdBridge.connection || "logged_out")}</span>
+            <span class="lj-sync-chip"><span class="lj-sem ${mdBridge.connection === "connected" ? "ok" : "warn"}" style="font-size:9px">WHATSAPP</span> WhatsApp Multi-Device (Sin Meta) · Estado: ${esc(mdBridge.connection || "pendiente_vincular")}</span>
             <span class="lj-sync-chip"><span class="lj-sem warn" style="font-size:9px">SMS</span> Telnyx / Twilio (${cntCh.sms} hilos)</span>
           </div>
           <a href="/conectar" target="_blank" class="lj-mini-btn pri" style="text-decoration:none">🔗 Vincular QR / Canales</a>

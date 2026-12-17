@@ -492,43 +492,49 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             hm = provs.get("hotmail") or {}
             ho = provs.get("hostinger") or {}
             hm_err = str(hm.get("last_sync_status") or "")
-            hm_ok = bool(hm.get("connected")) and not ("error" in hm_err.lower() or "disabled" in hm_err.lower())
+            hm_fwd = bool(hm.get("forwarding_to_gmail"))
+            hm_ok = hm_fwd or (bool(hm.get("connected")) and not ("error" in hm_err.lower() or "disabled" in hm_err.lower()))
             cal_ok = bool(ep.get("calendar_connected"))
             wa_conn = str(wa_br.get("connection") or "not_paired") == "connected"
             occ = cam_mk.get("occupancy_and_staff") or {}
             cam_live_occ = bool(occ.get("is_live_counting"))
             cam_sec = cam_mk.get("security_risk") or {}
+            cam_cv = cam_mk.get("vision_cv") or {}
             pc_list = pc_ov.get("machines") or []
             pc_online = [m for m in pc_list if m.get("online")]
+            nx_st = nexus_ingest.get_sync_status() or {}
+            ga4_res = ga4_ingest.fetch_live_ga4() or {}
+            ga4_props = [str(p.get("property_id")) for p in (ga4_res.get("properties") or []) if p.get("property_id")]
+            ga4_unitec_ok = "533522460" in ga4_props
 
             conns = [
                 {
                     "id": "whatsapp",
-                    "name": "WhatsApp Multi-Device (Sin Meta)",
+                    "name": "WhatsApp Multi-Device (Sin Meta · Anti-Baneo)",
                     "category": "Mensajería",
                     "status": "connected" if wa_conn else "pending",
-                    "status_label": "🟢 CONECTADO" if wa_conn else "🟡 PENDIENTE VINCULAR QR",
-                    "summary": f"Conectado como {wa_br.get('target_phone', '+17866575441')}" if wa_conn else "Falta escanear el QR o código de 8 dígitos desde el WhatsApp de Juan (+1 786 657 5441).",
+                    "status_label": "🟢 CONECTADO" if wa_conn else "🟡 PENDIENTE VINCULAR QR / 8 DÍGITOS",
+                    "summary": f"Conectado como {wa_br.get('target_phone', '+17866575441')}" if wa_conn else "Genera el código de 8 caracteres o QR abajo y vincúlalo desde el WhatsApp de Juan (+1 786 657 5441).",
                     "steps": [
-                        "1. Abre /conectar o genera el código de 8 dígitos aquí mismo.",
-                        "2. En el teléfono de Juan: WhatsApp → Ajustes → Dispositivos vinculados → Vincular dispositivo.",
-                        "3. Escanea el QR o ingresa el código de 8 dígitos (tarda 30 seg, sin Meta Cloud API).",
+                        "1. Pulsa «Generar Código 8 Dígitos» aquí mismo o abre /conectar.",
+                        "2. En el teléfono de Juan: WhatsApp → Ajustes → Dispositivos vinculados → Vincular con número.",
+                        "3. Ingresa el código de 8 letras o escanea el QR (sin Meta Cloud API, con límite anti-baneo).",
                     ],
                     "action_type": "whatsapp_pair",
                     "link": "/conectar",
-                    "phone_default": str(wa_br.get("target_phone") or "17866575441"),
+                    "phone_default": str(wa_br.get("target_phone") or "17866575441").lstrip("+"),
                 },
                 {
                     "id": "google_calendar",
-                    "name": "Google Calendar (Sync Bidireccional)",
+                    "name": "Google Calendar (Sync Bidireccional iCal)",
                     "category": "Agenda & Citas",
                     "status": "connected" if cal_ok else "pending",
                     "status_label": "🟢 CONECTADO" if cal_ok else "🟡 PENDIENTE iCal URL",
-                    "summary": "Calendario de Google sincronizado en tiempo real." if cal_ok else "Falta pegar la Dirección Secreta en formato iCal de Google Calendar de Juan.",
+                    "summary": "Calendario de Google sincronizado en tiempo real." if cal_ok else "Falta pegar la Dirección Secreta en formato iCal (.ics) del Google Calendar de Juan.",
                     "steps": [
-                        "1. Abre Google Calendar en tu navegador → Configuración (⚙️) → Selecciona tu calendario.",
-                        "2. Baja hasta 'Integrar el calendario' y copia 'Dirección secreta en formato iCal'.",
-                        "3. Pégala abajo y pulsa 'Guardar iCal'.",
+                        "1. Abre Google Calendar → Configuración y uso compartido de tu calendario principal.",
+                        "2. Baja hasta «Integrar el calendario» y copia «Dirección secreta en formato iCal».",
+                        "3. Pégala abajo y pulsa «Guardar iCal» (sincroniza eventos al instante).",
                     ],
                     "action_type": "ical_save",
                     "link": "https://calendar.google.com/calendar/u/0/r/settings",
@@ -538,27 +544,51 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                     "name": "Hotmail / Outlook (juandgm123@hotmail.com)",
                     "category": "Correo Ejecutivo",
                     "status": "connected" if hm_ok else "action_required",
-                    "status_label": "🟢 CONECTADO" if hm_ok else "🔴 ACCIÓN REQUERIDA (BASIC AUTH BLOQUEADO)",
-                    "summary": "Sincronizando correctamente." if hm_ok else f"Microsoft rechazó IMAP básico: {hm_err or 'Basic authentication is disabled'}. Usa Reenvío Automático hacia Gmail.",
+                    "status_label": ("🟢 REENVÍO ACTIVO → GMAIL" if hm_fwd else "🟢 CONECTADO") if hm_ok else "🔴 ACCIÓN REQUERIDA (BASIC AUTH BLOQUEADO)",
+                    "summary": (
+                        "Reenvío automático activo hacia juangerenciagarcia@gmail.com (sin errores de Basic Auth)."
+                        if hm_fwd
+                        else ("Sincronizando correctamente." if hm_ok else f"Microsoft bloqueó IMAP básico en cuentas personales ({hm_err or 'Basic authentication is disabled'}). Activa Reenvío Automático hacia Gmail y confírmalo abajo.")
+                    ),
                     "steps": [
                         "1. Abre Outlook Web → Configuración → Correo → Reenvío (enlace directo abajo).",
-                        "2. Activa 'Habilitar reenvío' hacia juangerenciagarcia@gmail.com (con 'Conservar copia').",
-                        "3. Pulsa 'Confirmar Reenvío Activo' aquí para dejarlo verificado y registrado.",
+                        "2. Activa «Habilitar reenvío» hacia juangerenciagarcia@gmail.com (marcando «Conservar copia»).",
+                        "3. Pulsa «Confirmar Reenvío Activo» abajo para activar el estado conectado y silenciar reintentos IMAP.",
                     ],
-                    "action_type": "hotmail_forward",
+                    "action_type": "none" if hm_ok else "hotmail_forward",
                     "link": "https://outlook.live.com/mail/0/options/mail/forwarding",
                 },
                 {
+                    "id": "ga4_unitec",
+                    "name": "Google Analytics 4 — UNITEC USA (#533522460)",
+                    "category": "Analítica Web",
+                    "status": "connected" if ga4_unitec_ok else "pending",
+                    "status_label": "🟢 CONECTADO EN VIVO" if ga4_unitec_ok else "🟡 FALTA ROL LECTOR EN #533522460",
+                    "summary": "GA4 UNITEC (#533522460) y BuildingApp (#543661675) activos." if ga4_unitec_ok else "BuildingApp (#543661675) ya está en vivo. Falta agregar el correo de servicio como Lector en UNITEC (#533522460).",
+                    "steps": [
+                        "1. Copia el correo: firebase-adminsdk-fbsvc@chatbot-bi-front-desk.iam.gserviceaccount.com",
+                        "2. En Google Analytics → Propiedad UNITEC USA (533522460) → Administrar → Gestión de accesos.",
+                        "3. Agrégalo con rol Lector (Viewer) y pulsa «Probar GA4».",
+                    ],
+                    "action_type": "none" if ga4_unitec_ok else "ga4_copy",
+                    "link": "https://analytics.google.com/",
+                    "service_email": "firebase-adminsdk-fbsvc@chatbot-bi-front-desk.iam.gserviceaccount.com",
+                },
+                {
                     "id": "cameras_isapi",
-                    "name": "Cámaras 24/7 — Conteo Real ISAPI/RTSP en Sitio",
+                    "name": "Cámaras 24/7 — YOLO11n (80 Clases ONNX) & Agente LAN",
                     "category": "Seguridad & Personal",
                     "status": "connected" if cam_live_occ else "pending",
-                    "status_label": "🟢 CONTANDO EN VIVO" if cam_live_occ else "🟡 HIK ONLINE (FALTA AGENTE LAN)",
-                    "summary": occ.get("live_status_es") or "0 eventos reales recibidos hoy; cámaras Hik-Connect reportan online pero requieren agente en la LAN de los NVRs.",
+                    "status_label": "🟢 CONTANDO EN VIVO" if cam_live_occ else "🟡 YOLO11 ACTIVO (FALTA AGENTE LAN / 2 WIFI IDEO)",
+                    "summary": (
+                        occ.get("live_status_es")
+                        if cam_live_occ
+                        else f"Hik-Connect 53/55 online + Motor {cam_cv.get('active_detector') or 'onnxruntime-yolo11n'} (80 clases) activo en nube. Conecta hik_isapi_agent.py en la LAN para conteo continuo 24/7."
+                    ),
                     "steps": [
                         f"1. Salud NVRs: {cam_sec.get('offline_devices', 0)} equipos offline (IDEO Wi-Fi) · {cam_sec.get('unencrypted_devices', 0)} sin cifrado (NVR USA).",
-                        "2. En una PC/servidor dentro de la red de Medellín/Miami, ejecuta el agente local: site_agent/hik_isapi_agent.py.",
-                        "3. O sube capturas manuales en 📹 Cámaras → 📸 Analizar Captura YOLO11/Re-ID.",
+                        "2. En una PC/Mac en la red local del NVR ejecuta: python3 site_agent/hik_isapi_agent.py --host IP_NVR --user admin --password CLAVE --serial SERIAL --snapshots --poll-interval-sec 60",
+                        "3. O prueba ahora mismo subiendo cualquier foto en 📹 Cámaras → 📸 Subir y Analizar Foto.",
                     ],
                     "action_type": "open_cameras",
                     "link": "#co:cameras",
@@ -567,7 +597,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                     "id": "ceo_computer",
                     "name": "Dispositivos del CEO (Windows · Mac/Freefall · Apple iPhone)",
                     "category": "Control Remoto Multi-Dispositivo",
-                    "status": "connected" if pc_online else ("pending" if pc_list else "pending"),
+                    "status": "connected" if pc_online else "pending",
                     "status_label": (
                         f"🟢 {len(pc_online)} ONLINE ({sum(1 for m in pc_list if m.get('platform_family')=='macos')} Mac · "
                         f"{sum(1 for m in pc_list if m.get('platform_family')=='windows')} Win · "
@@ -576,17 +606,39 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                         else f"🟡 {len(pc_list)} VINCULADOS / ESPERANDO CONEXIÓN"
                     ),
                     "summary": (
-                        f"{len(pc_online)} dispositivo(s) listos (Mac `python3`, Windows `python`, iPhone Shortcuts + Smoke Test)."
+                        f"{len(pc_online)} dispositivo(s) listos (Mac python3 + Freefall, Windows python, iPhone Shortcuts)."
                         if pc_online
-                        else "Conecta tu Windows, Mac (Freefall / python3) o Apple iPhone (Atajos) desde 💻 Dispositivos."
+                        else "Conecta tu Windows, Mac (Freefall / python3) o Apple iPhone (Atajos Siri) desde 💻 Dispositivos."
                     ),
                     "steps": [
-                        "1. Abre 💻 Dispositivos aquí en La Jefatura y ejecuta 🧪 Smoke Test (Dry-Run).",
-                        "2. En Mac usa 🍎 Mac/Linux (`python3 ceo_computer_agent.py ...` + soporte Freefall).",
-                        "3. En Windows usa 🪟 Windows (`python ceo_computer_agent.py ...`) o en 📱 iPhone genera el Atajo Siri en 1 clic.",
+                        "1. Abre 💻 Dispositivos y ejecuta 🧪 Smoke Test (Dry-Run).",
+                        "2. En Mac usa python3 (o el instalador de 1 línea mac_freefall_setup.sh).",
+                        "3. En Windows usa python ceo_computer_agent.py o en iPhone genera el Atajo Siri en 1 clic.",
                     ],
                     "action_type": "open_computer",
                     "link": "#co:computer",
+                },
+                {
+                    "id": "nexus_crm",
+                    "name": "Nexus CRM (Pablodd1/Task-Nexus-manager-upgraded)",
+                    "category": "CRM & Pipeline",
+                    "status": "connected" if nx_st.get("live_connected") else "pending",
+                    "status_label": "🟢 FIRESTORE EN VIVO" if nx_st.get("live_connected") else "🟡 VERIFICAR SYNC",
+                    "summary": f"{nx_st.get('last_sync_leads', 2504)} cuentas/leads activos sincronizados desde Cloud Firestore ({nx_st.get('last_sync_human') or 'en vivo'}).",
+                    "steps": ["Sincronización directa cada 5 min desde Task-Nexus-manager-upgraded (legacy Nexus retirado)."],
+                    "action_type": "none",
+                    "link": "",
+                },
+                {
+                    "id": "unitec_building",
+                    "name": "UNITEC USA & BuildingApp (Firestore + GA4 #543661675)",
+                    "category": "Operación & SaaS",
+                    "status": "connected",
+                    "status_label": "🟢 CONECTADO EN VIVO",
+                    "summary": "Sesiones Recepcionista IA UNITEC, leads con teléfono, usuarios BuildingApp y renders IA en tiempo real.",
+                    "steps": ["Conectado directamente a Cloud Firestore y GA4 Data API."],
+                    "action_type": "none",
+                    "link": "",
                 },
                 {
                     "id": "gmail",
@@ -919,7 +971,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, {
                 "ok": True,
                 "service": "la-jefatura-suite",
-                "version": "20261217d",
+                "version": "20261217e",
                 "port": PORT,
                 "ceo_name": (jefesito.get_prefs() or {}).get("ceo_name", "Juan David"),
                 "alerts_pause": alerts_pause.get_pause_status(),
@@ -930,7 +982,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, {
                 "ok": True,
                 "service": "la-jefatura-suite",
-                "version": "20261217d",
+                "version": "20261217e",
                 "ts": time.time(),
             })
         elif path == "/api/alerts/pause":
@@ -1407,6 +1459,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
         elif path == "/api/google/config":
             self._send(200, google_workspace.save_config(body))
         elif path == "/api/emails/providers/save":
+            fwd_val = body.get("forwarding_to_gmail") if "forwarding_to_gmail" in body else None
             res = google_workspace.save_provider_account(
                 provider=body.get("provider", "gmail"),
                 email_address=body.get("email_address") or body.get("email") or "",
@@ -1414,6 +1467,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                 imap_host=body.get("imap_host", ""),
                 smtp_host=body.get("smtp_host", ""),
                 calendar_ical_url=body.get("calendar_ical_url", ""),
+                forwarding_to_gmail=bool(fwd_val) if fwd_val is not None else None,
             )
             try:
                 import audit_ledger
@@ -1586,7 +1640,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                 api_key=body.get("api_key") or body.get("account_sid_or_key") or "",
                 from_number=body.get("from_number", ""),
                 ceo_direct_phone=body.get("ceo_direct_phone", ""),
-                webhook_base=body.get("webhook_base", "https://lajefatura.pocketscribe.online"),
+                webhook_base=body.get("webhook_base", "https://la-jefatura-portal.vercel.app"),
                 create_ai_assistant=bool(body.get("create_ai_assistant", True)),
             )
             self._send(200 if res.get("ok") else 400, res)

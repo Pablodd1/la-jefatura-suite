@@ -3,8 +3,8 @@ La Jefatura — Live Video Call Onboarding & Missing Connections Controller (`se
 ===========================================================================================================
 Provides a single unified status & live-action endpoint (`GET /api/ceo/live_onboarding_status` and
 `POST /api/ceo/live_onboarding_save`) so Jasmel and CEO Juan David García can complete, verify, and test
-every remaining external connection LIVE on the same page (`https://lajefatura.pocketscribe.online/ceo-deck`
-and `https://lajefatura.pocketscribe.online/demo.html`) during their video call.
+every remaining external connection LIVE on the same page (`https://la-jefatura-portal.vercel.app/ceo-deck`
+and `https://la-jefatura-portal.vercel.app/demo.html`) during their video call.
 """
 
 from __future__ import annotations
@@ -126,9 +126,9 @@ def get_live_onboarding_status() -> Dict[str, Any]:
     return {
         "ok": True,
         "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
-        "public_domain": "https://lajefatura.pocketscribe.online",
-        "public_deck_url": "https://lajefatura.pocketscribe.online/ceo-deck",
-        "public_suite_url": "https://lajefatura.pocketscribe.online/demo.html",
+        "public_domain": "https://la-jefatura-portal.vercel.app",
+        "public_deck_url": "https://la-jefatura-portal.vercel.app/ceo-deck",
+        "public_suite_url": "https://la-jefatura-portal.vercel.app/demo.html",
         "google_juan": google_st,
         "telephony": tel_st,
         "telegram_juan": tg_st,
@@ -201,7 +201,7 @@ def _detect_telegram_start_and_ping(custom_chat_id: str = "") -> Dict[str, Any]:
                 "durante la videollamada.\n\n"
                 "• Reportes automáticos: 08:00 AM y 06:00 PM\n"
                 "• Alertas de Llamadas Entrantes IA (Pasar llamada al CEO o Agendar para después)\n"
-                "• Dominio en vivo: https://lajefatura.pocketscribe.online/demo.html"
+                "• Dominio en vivo: https://la-jefatura-portal.vercel.app/demo.html"
             ),
             contact_name="Juan David García (CEO)",
             company="unitec_usa",

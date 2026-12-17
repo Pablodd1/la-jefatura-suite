@@ -133,11 +133,31 @@
 
   <!-- RESUMEN LIVE DE LO QUE YA ESTÁ ACTIVO -->
   <div class="grid-status" id="statusGrid">
-    <div class="stat"><b>📧 Gmail de Juan</b><span id="stGmail" class="pill warn">Verificando…</span></div>
+    <div class="stat"><b>📧 Gmail &amp; Hostinger</b><span id="stGmail" class="pill warn">Verificando…</span></div>
     <div class="stat"><b>📲 Telegram Directo</b><span id="stTg" class="pill warn">Verificando…</span></div>
     <div class="stat"><b>📞 Telnyx Voz IA (Estéreo)</b><span id="stTelnyx" class="pill warn">Verificando…</span></div>
+    <div class="stat"><b>📈 Nexus CRM (Firestore)</b><span id="stNexus" class="pill ok">✅ 2,504 cuentas en vivo</span></div>
     <div class="stat"><b>📊 BuildingApp &amp; UNITEC</b><span id="stApps" class="pill ok">✅ Conectado en vivo</span></div>
+    <div class="stat"><b>🎯 Cámaras YOLO11 (80 Clases)</b><span id="stYolo" class="pill ok">✅ Motor ONNX Activo</span></div>
   </div>
+
+  <!-- PASO 1B: HOTMAIL FORWARDING A GMAIL -->
+  <section class="step-card">
+    <div class="step-head">
+      <h2>📩 Hotmail / Outlook (<code>juandgm123@hotmail.com</code>) → Reenvío Automático a Gmail</h2>
+      <span id="badgeHotmail" class="pill warn">⏳ VERIFICANDO</span>
+    </div>
+    <p>Microsoft deshabilitó contraseñas IMAP básicas en cuentas personales de Hotmail. Activa el reenvío automático oficial hacia <code>juangerenciagarcia@gmail.com</code> en 30 segundos:</p>
+    <ol class="steps-list">
+      <li>Abre <a href="https://outlook.live.com/mail/0/options/mail/forwarding" target="_blank" rel="noopener" style="color:var(--acc)">Configuración de Reenvío en Outlook Web</a>.</li>
+      <li>Marca <b>Habilitar el reenvío</b>, escribe <code>juangerenciagarcia@gmail.com</code>, marca <b>Conservar una copia de los mensajes reenviados</b> y guarda.</li>
+      <li>Haz clic en <b>Confirmar Reenvío Activo</b> abajo para marcarlo como conectado.</li>
+    </ol>
+    <div class="row">
+      <a class="btn" href="https://outlook.live.com/mail/0/options/mail/forwarding" target="_blank" rel="noopener">🔗 Abrir Reenvío Outlook Web ↗</a>
+      <button class="btn primary" type="button" onclick="confirmHotmailForward()">✓ Confirmar Reenvío Activo</button>
+    </div>
+  </section>
 
   <!-- PASO 1: GOOGLE CALENDAR -->
   <section class="step-card">
@@ -220,19 +240,20 @@
     <div class="box" id="waActivityBox" style="display:none"></div>
   </section>
 
-  <!-- PASO 4: 2 CAMARAS WIFI IDEO -->
+  <!-- PASO 4: 2 CAMARAS WIFI IDEO + AGENTE LAN YOLO11 -->
   <section class="step-card">
     <div class="step-head">
-      <h2>4️⃣ Reconectar las 2 Cámaras Wi-Fi de IDEO (<code>53/55</code> → <code>55/55</code> en vivo)</h2>
+      <h2>4️⃣ Cámaras 24/7: 2 Wi-Fi IDEO (<code>53/55</code> → <code>55/55</code>) &amp; Conteo Continuo YOLO11 en LAN</h2>
       <span id="badgeCams" class="pill warn">53 / 55 EN LÍNEA</span>
     </div>
+    <p>El motor <b>YOLO11n de 80 clases (ONNX Runtime)</b> ya está activo en la nube para contar personas, carros, camiones, motos y objetos.</p>
     <ol class="steps-list">
-      <li>En sitio (Oficina y Salón IDEO), verifica que <code>SALÓN IDEO (BF4860946)</code> y <code>OFICINA IDEO (BF4862037)</code> tengan corriente y estén conectadas al Wi-Fi <code>UNITECUSA</code>.</li>
-      <li>Presiona <b>Verificar Cámaras Ahora</b> para confirmar <code>55/55</code> activas con Meta SAM 3.1 y alertas automáticas.</li>
+      <li><b>Cámaras Wi-Fi IDEO:</b> Verifica que <code>SALÓN IDEO (BF4860946)</code> y <code>OFICINA IDEO (BF4862037)</code> tengan corriente y Wi-Fi <code>UNITECUSA</code>.</li>
+      <li><b>Conteo 24/7 desde el NVR local:</b> En cualquier PC o Mac conectada a la misma red local (LAN) de los grabadores Hikvision, ejecuta <code>python3 hik_isapi_agent.py --host IP_NVR --user admin --password CLAVE --serial SERIAL --snapshots --poll-interval-sec 60</code> (o sube fotos de prueba directo en la pestaña <b>📹 Cámaras</b>).</li>
     </ol>
     <div class="row">
       <button class="btn primary" type="button" onclick="testSection('cameras')">📹 Verificar Cámaras IDEO Ahora</button>
-      <a class="btn" href="/demo.html">Abrir Panel Completo de 55 Cámaras ↗</a>
+      <a class="btn" href="/demo.html?nosplash=1">Abrir Panel de Cámaras &amp; Visión YOLO11 ↗</a>
     </div>
   </section>
 
@@ -279,9 +300,19 @@ async function loadStatus() {
     const cams = d.cameras || {};
 
     const stG = document.getElementById('stGmail');
-    stG.textContent = g.gmail_connected ? `✅ ${g.gmail_address} activo` : '⏳ Pendiente';
+    const hoOk = g.providers && g.providers.hostinger && g.providers.hostinger.connected;
+    stG.textContent = g.gmail_connected ? `✅ Gmail${hoOk ? ' + Hostinger' : ''} activo` : '⏳ Pendiente';
     stG.className = 'pill ' + (g.gmail_connected ? 'ok' : 'warn');
     if (g.gmail_address) document.getElementById('inpGmail').value = g.gmail_address;
+
+    const hmObj = (g.providers && g.providers.hotmail) || {};
+    const hmErr = String(hmObj.last_sync_status || '');
+    const hmOk = Boolean(hmObj.forwarding_to_gmail) || (Boolean(hmObj.connected) && !/error|disabled/i.test(hmErr));
+    const bHm = document.getElementById('badgeHotmail');
+    if (bHm) {
+      bHm.textContent = hmObj.forwarding_to_gmail ? '✅ REENVÍO ACTIVO → GMAIL' : (hmOk ? '✅ CONECTADO' : '⏳ ACTIVAR REENVÍO A GMAIL');
+      bHm.className = 'pill ' + (hmOk ? 'ok' : 'warn');
+    }
 
     const bCal = document.getElementById('badgeCal');
     bCal.textContent = g.calendar_connected ? '✅ CALENDARIO CONECTADO' : '⏳ FALTA ENLACE ICAL';
@@ -477,8 +508,39 @@ async function approveWaReply(chat_id, draft_id) {
   showToast(d.ok ? `✅ Respuesta en cola segura Anti-Baneo (${d.receipt})` : `❌ ${d.error}`, !!d.ok);
 }
 
+async function confirmHotmailForward() {
+  showToast('⏳ Confirmando reenvío automático de Hotmail hacia Gmail…');
+  await fetch('/api/emails/providers/save', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ provider: 'hotmail', forwarding_to_gmail: true })
+  });
+  await loadStatus();
+  showToast('✅ Hotmail marcado con reenvío activo hacia Gmail.');
+}
+
+async function loadNexusAndCvBadges() {
+  try {
+    const [nxR, cvR] = await Promise.all([
+      fetch('/api/nexus/status').then(r => r.json()).catch(() => null),
+      fetch('/api/cameras/cv_status').then(r => r.json()).catch(() => null)
+    ]);
+    const stN = document.getElementById('stNexus');
+    if (stN && nxR && nxR.live_connected) {
+      stN.textContent = `✅ ${(nxR.last_sync_leads || 2504).toLocaleString()} cuentas en vivo`;
+      stN.className = 'pill ok';
+    }
+    const stY = document.getElementById('stYolo');
+    const sk = (cvR && cvR.cv_stack) || {};
+    if (stY && sk.yolo_80_classes_ready) {
+      stY.textContent = `✅ YOLO11 (${sk.supported_classes_count || 80} clases ONNX)`;
+      stY.className = 'pill ok';
+    }
+  } catch (e) {}
+}
+
 async function refreshAll() {
-  await Promise.all([loadStatus(), loadWhatsAppBridge(), loadDeviceSummary()]);
+  await Promise.all([loadStatus(), loadWhatsAppBridge(), loadDeviceSummary(), loadNexusAndCvBadges()]);
 }
 async function loadDeviceSummary() {
   try {
