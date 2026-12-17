@@ -346,6 +346,12 @@ def build_report(day: str | None = None, save: bool = True, include_demo: bool =
         except Exception:
             pass
 
+    try:
+        import camera_cv_engine
+        cv_quant = camera_cv_engine.build_ceo_deep_report(day=day, site="all", lang="es")
+    except Exception:
+        cv_quant = {"counts": {}, "by_class": [], "behavior_alerts": [], "cv_stack": {}, "performance_kpis": {}}
+
     channels_total = sum(d["channels_total"] for d in out_devices)
     channels_online = sum(d.get("channels_online", 0) for d in out_devices)
     data = {
@@ -366,6 +372,7 @@ def build_report(day: str | None = None, save: bool = True, include_demo: bool =
                          "first": time.strftime("%H:%M", time.localtime(first_act[k])),
                          "last": time.strftime("%H:%M", time.localtime(last_act[k]))} for k, v in top_cams],
         "after_hours": after_hours[:20], "health_events": health_events[:40], "sources": sources,
+        "cv_quantification": cv_quant,
     }
     data["text_es"] = _text(data, "es")
     data["text_en"] = _text(data, "en")
@@ -473,6 +480,39 @@ def _text(d: dict, lang: str) -> str:
         for a in d["after_hours"][:10]:
             L.append(f"- {a['time']} · {a['cam']} · {a['kind']}")
         L.append("")
+    cv_q = d.get("cv_quantification") or {}
+    cv_c = cv_q.get("counts") or {}
+    cv_pk = cv_q.get("performance_kpis") or {}
+    cv_cls = cv_q.get("by_class") or []
+    cv_al = cv_q.get("behavior_alerts") or []
+    det_lbl = cv_pk.get("active_detector") or (cv_q.get("cv_stack") or {}).get("active_detector") or "yolo11n"
+    L.append(("CUANTIFICACIÓN VISIÓN IA YOLO11 (80 CLASES COCO · MEDICIÓN REAL SQLITE):" if es
+              else "YOLO11 AI VISION QUANTIFICATION (80 COCO CLASSES · LIVE SQLITE):"))
+    if int(cv_c.get("frames_analyzed") or 0) > 0:
+        cls_txt = ", ".join(
+            f"{c.get('label_es' if es else 'label', c.get('label'))}: {c.get('detections', 0)} det ({c.get('unique_entities', 0)} ún., {c.get('avg_confidence_pct', 0)}%)"
+            for c in cv_cls[:8]
+        ) or ("sin clases" if es else "no classes")
+        L.append(
+            (f"- Motor: {det_lbl} · Fotogramas: {cv_c.get('frames_analyzed', 0)} · Latencia prom.: {cv_pk.get('avg_latency_ms', 0)} ms · Confianza prom.: {cv_pk.get('avg_confidence_pct', 0)}%.\n"
+             f"- Personas: {cv_c.get('people_detections', 0)} det | {cv_c.get('unique_people', 0)} únicas | {cv_c.get('repeat_people_entities', 0)} repetidas (pico {cv_c.get('peak_people_in_frame', 0)}).\n"
+             f"- Vehículos: {cv_c.get('vehicle_detections', 0)} det | {cv_c.get('unique_vehicles', 0)} únicos | {cv_c.get('repeat_vehicle_entities', 0)} repetidos (pico {cv_c.get('peak_vehicles_in_frame', 0)}).\n"
+             f"- Objetos / Equipos: {cv_c.get('object_detections', 0)} det ({cv_c.get('unique_objects', 0)} únicos) · Alertas CV: {len(cv_al)}.\n"
+             f"- Desglose por clase: {cls_txt}.")
+            if es else
+            (f"- Engine: {det_lbl} · Frames: {cv_c.get('frames_analyzed', 0)} · Avg latency: {cv_pk.get('avg_latency_ms', 0)} ms · Avg confidence: {cv_pk.get('avg_confidence_pct', 0)}%.\n"
+             f"- People: {cv_c.get('people_detections', 0)} det | {cv_c.get('unique_people', 0)} unique | {cv_c.get('repeat_people_entities', 0)} repeats (peak {cv_c.get('peak_people_in_frame', 0)}).\n"
+             f"- Vehicles: {cv_c.get('vehicle_detections', 0)} det | {cv_c.get('unique_vehicles', 0)} unique | {cv_c.get('repeat_vehicle_entities', 0)} repeats (peak {cv_c.get('peak_vehicles_in_frame', 0)}).\n"
+             f"- Objects: {cv_c.get('object_detections', 0)} det ({cv_c.get('unique_objects', 0)} unique) · CV Alerts: {len(cv_al)}.\n"
+             f"- Class breakdown: {cls_txt}.")
+        )
+    else:
+        L.append(
+            (f"- Motor {det_lbl} (80 clases COCO) activo y listo; 0 fotogramas enviados hoy a /api/cameras/cv_analyze.")
+            if es else
+            (f"- Engine {det_lbl} (80 COCO classes) active and ready; 0 frames sent today to /api/cameras/cv_analyze.")
+        )
+    L.append("")
     s = d["sources"]
     L.append((f"Fuentes verificadas: {s['cloud_polls']} mediciones de nube Hik-Connect (apiisa.hik-connect.com), "
               f"{s['activity_events']} eventos de actividad, {s['site_agent_events']} eventos de agente local ISAPI.") if es else
@@ -1981,12 +2021,14 @@ def build_minimal_kpis(day: str | None = None, include_demo: bool = False) -> di
             "detail": "Stream transmitiendo sin cifrado (isEncrypt: 0). Habilitar TLS/Verification Code.",
             "yellow_note": f"Habilitar Stream Encryption en NVR {names_u}",
         })
+    cv_stack_info = cv_rep.get("cv_stack") or {}
     if int(cv_counts.get("frames_analyzed") or 0) == 0:
+        det_lbl = cv_stack_info.get("active_detector") or "YOLO11n"
         priorities.append({
             "severity": "info",
             "title": "Sin fotogramas RTSP/ISAPI en la nube hoy",
-            "detail": "Motor YOLO11 + OpenCV Re-ID listo: sube una captura o activa el agente local para conteo real 24/7.",
-            "yellow_note": "Activar agente local hik_isapi_agent.py o subir captura de prueba en Cámaras",
+            "detail": f"Motor {det_lbl} (80 clases COCO) + OpenCV Re-ID activo: sube una captura o inicia hik_isapi_agent.py (--poll-interval-sec 60) para conteo real 24/7.",
+            "yellow_note": "Activar agente local hik_isapi_agent.py --snapshots --poll-interval-sec 60 o subir captura en Cámaras",
         })
 
     risk_level = "CRITICAL" if offline_devs else ("MEDIUM" if unencrypted_devs else "LOW")
@@ -2004,13 +2046,22 @@ def build_minimal_kpis(day: str | None = None, include_demo: bool = False) -> di
         },
         "vision_cv": {
             "provenance": cv_rep.get("provenance"),
+            "active_detector": cv_stack_info.get("active_detector"),
+            "yolo_80_classes_ready": bool(cv_stack_info.get("yolo_80_classes_ready")),
+            "supported_classes_count": cv_stack_info.get("supported_classes_count", 80),
             "frames_analyzed": int(cv_counts.get("frames_analyzed") or 0),
+            "total_detections": int(cv_counts.get("total_detections") or 0),
             "unique_people": int(cv_counts.get("unique_people") or 0),
             "repeat_people": int(cv_counts.get("repeat_people_entities") or 0),
             "unique_vehicles": int(cv_counts.get("unique_vehicles") or 0),
             "repeat_vehicles": int(cv_counts.get("repeat_vehicle_entities") or 0),
+            "object_detections": int(cv_counts.get("object_detections") or 0),
+            "unique_objects": int(cv_counts.get("unique_objects") or 0),
             "behavior_alerts": len(cv_rep.get("behavior_alerts") or []),
-            "cv_stack": cv_rep.get("cv_stack") or {},
+            "by_class": cv_rep.get("by_class") or [],
+            "performance_kpis": cv_rep.get("performance_kpis") or {},
+            "latest_frame": cv_rep.get("latest_frame") or {},
+            "cv_stack": cv_stack_info,
         },
         "sla": {
             "ok_windows": sla_ok,

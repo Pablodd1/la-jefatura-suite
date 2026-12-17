@@ -530,8 +530,12 @@ def test_r4_camera_non_gated_and_provenance():
             ok_id = sam3_tracker_engine.assign_person_identity("PER-004", "Luis Torres", role_title=123, visual_cue_es=456, db_path=Path(tmp_db))
             assert ok_id.get("ok") is True
 
-            # 4. camera_report & jev_vision_engine
-            vig = camera_report.build_vigilant_mode_telemetry()
+            # 4. camera_report & jev_vision_engine (verify strict 0-mock default AND explicit include_demo=True schema)
+            vig_live = camera_report.build_vigilant_mode_telemetry(include_demo=False)
+            vt_live = vig_live.get("totals") or {}
+            assert vt_live.get("entries_total", 0) == 0 and vt_live.get("exits_total", 0) == 0, f"Unexpected mock data in live mode: {vt_live}"
+
+            vig = camera_report.build_vigilant_mode_telemetry(include_demo=True)
             vt = vig.get("totals") or {}
             assert vt.get("people_tracked") == 201 and vt.get("entries_total") == 217 and vt.get("exits_total") == 213
             assert sum(int(z.get("entries") or 0) for z in (vig.get("people_entries_exits") or [])) == 217
@@ -541,7 +545,10 @@ def test_r4_camera_non_gated_and_provenance():
             assert len((vig.get("sam3_tracker") or {}).get("traces") or []) >= 5
             assert vig.get("data_provenance")
 
-            rep = camera_report.build_report(save=False)
+            rep_live = camera_report.build_report(save=False, include_demo=False)
+            assert rep_live.get("example_report") is None and "cv_quantification" in rep_live
+
+            rep = camera_report.build_report(save=False, include_demo=True)
             ex = rep.get("example_report") or {}
             tb = float((ex.get("kpis") or {}).get("total_storage_tb") or 0)
             assert tb > 0 and abs(tb - 12.92) > 0.1, f"Storage TB still hardcoded: {tb}"
@@ -678,6 +685,11 @@ def test_r7_camera_cv_counts_repeats_and_behavior():
     import cv2
     import numpy as np
     import camera_cv_engine
+    import yolo_onnx_detector
+
+    st = camera_cv_engine.get_cv_stack_status()
+    assert st["onnx_weights_cached"] is True and st["yolo_80_classes_ready"] is True
+    assert st["supported_classes_count"] == 80 and len(yolo_onnx_detector.COCO_80_NAMES) == 80
 
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         cv_db = os.path.join(tmp, "r7_cv.db")
@@ -686,6 +698,10 @@ def test_r7_camera_cv_counts_repeats_and_behavior():
         frame[40:180, 30:100] = (30, 35, 210)   # red-ish person crop (BGR)
         frame[120:210, 160:290] = (200, 60, 30)  # blue-ish car crop (BGR)
         frame[180:225, 110:150] = (40, 160, 40)  # green-ish backpack object crop (BGR)
+
+        # Also exercise live ONNX 80-class inference pass cleanly on the frame
+        onnx_det_name, _ = camera_cv_engine._run_detectors(frame, conf=0.30, force_fallback=False)
+        assert onnx_det_name in ("onnxruntime-yolo11n", "opencv-dnn-yolo11n"), f"Expected ONNX YOLO11n detector, got {onnx_det_name}"
 
         dets = [
             {"label": "person", "category": "person", "confidence": 0.92, "bbox": [30, 40, 100, 180]},
@@ -697,31 +713,37 @@ def test_r7_camera_cv_counts_repeats_and_behavior():
         ts1 = 1795705200.0
         r1 = camera_cv_engine.analyze_frame(
             frame, camera_id="CAM-MUELLE-1", site="espacios", zone="Muelle 1",
-            timestamp=ts1, db_path=cv_db, prebuilt_detections=dets,
+            timestamp=ts1, db_path=cv_db, prebuilt_detections=dets, return_annotated=True,
         )
         assert r1["ok"] and r1["counts"]["people"] == 1 and r1["counts"]["vehicles"] == 1 and r1["counts"]["objects"] == 1
+        assert r1["annotated_image_b64"].startswith("data:image/jpeg;base64,") and len(r1["by_class"]) == 3
 
         # Visit 2 on CAM-MUELLE-2 10 minutes later -> must detect BOTH repeat person & repeat car!
         r2 = camera_cv_engine.analyze_frame(
             frame, camera_id="CAM-MUELLE-2", site="espacios", zone="Muelle 2",
-            timestamp=ts1 + 600.0, db_path=cv_db, prebuilt_detections=dets,
+            timestamp=ts1 + 600.0, db_path=cv_db, prebuilt_detections=dets, return_annotated=True,
         )
         assert r2["ok"] and r2["counts"]["repeat_people"] == 1 and r2["counts"]["repeat_vehicles"] == 1, f"Repeat detection failed: {r2}"
         ev_types = {b["event_type"] for b in r2["behaviors"]}
         assert "repeat_person" in ev_types and "repeat_vehicle" in ev_types, f"Expected repeat behavior alerts, got {ev_types}"
 
-        # Verify CEO Deep Report aggregates counts, repeat entities, and behavior alerts deterministically
+        lat = camera_cv_engine.get_latest_analyzed_frame(db_path=cv_db)
+        assert lat["ok"] and lat["has_frame"] is True and lat["camera_id"] == "CAM-MUELLE-2"
+
+        # Verify CEO Deep Report aggregates counts, per-class quantification, repeat entities, and behavior alerts deterministically
         rep = camera_cv_engine.build_ceo_deep_report(day=r1["day"], site="espacios", db_path=cv_db)
         assert rep["ok"] and rep["provenance"] == "live_cv_measured"
-        assert rep["counts"]["frames_analyzed"] == 2
+        assert rep["counts"]["frames_analyzed"] == 2 and rep["counts"]["total_detections"] == 6
+        assert len(rep["by_class"]) == 3 and abs(sum(c["share_pct"] for c in rep["by_class"]) - 100.0) < 0.5
+        assert rep["performance_kpis"]["yolo_80_classes_ready"] is True
         assert rep["counts"]["repeat_people_entities"] >= 1 and rep["counts"]["repeat_vehicle_entities"] >= 1
-        assert len(rep["behavior_alerts"]) >= 2
+        assert len(rep["behavior_alerts"]) >= 2 and rep.get("spoken_summary_es")
 
-    return "YOLO11/OpenCV CV engine: counts (people/cars/objects), cross-camera repeat Re-ID, behavior alerts & CEO deep report verified"
+    return "YOLO11n ONNX 80-class CV engine: annotated frames, per-class quantification, cross-camera Re-ID & CEO deep report verified"
 
 
 def test_r8_imap_strict_readonly_and_body_peek():
-    """Mandatory invariant: reading/syncing email must NEVER mark messages as Read (\Seen) in Gmail/IMAP."""
+    r"""Mandatory invariant: reading/syncing email must NEVER mark messages as Read (\Seen) in Gmail/IMAP."""
     srv_dir = os.path.join(REPO_ROOT, "server")
     checked = 0
     for fn in sorted(os.listdir(srv_dir)):

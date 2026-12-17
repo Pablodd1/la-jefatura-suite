@@ -764,6 +764,9 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
         elif path == "/api/cameras/cv_status":
             import camera_cv_engine
             self._send(200, {"ok": True, "cv_stack": camera_cv_engine.get_cv_stack_status()})
+        elif path == "/api/cameras/cv_latest_frame":
+            import camera_cv_engine
+            self._send(200, camera_cv_engine.get_latest_analyzed_frame())
         elif path == "/api/cameras/ceo_deep_report":
             import camera_cv_engine
             day = (qs.get("date") or [None])[0]
@@ -916,7 +919,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, {
                 "ok": True,
                 "service": "la-jefatura-suite",
-                "version": "20261217c",
+                "version": "20261217d",
                 "port": PORT,
                 "ceo_name": (jefesito.get_prefs() or {}).get("ceo_name", "Juan David"),
                 "alerts_pause": alerts_pause.get_pause_status(),
@@ -927,7 +930,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, {
                 "ok": True,
                 "service": "la-jefatura-suite",
-                "version": "20261217c",
+                "version": "20261217d",
                 "ts": time.time(),
             })
         elif path == "/api/alerts/pause":
@@ -2124,6 +2127,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                     site=str(body.get("site") or "general"),
                     zone=str(body.get("zone") or "general"),
                     conf=float(body.get("conf") or 0.30),
+                    return_annotated=bool(body.get("return_annotated", True)),
                 )
             self._send(200 if res.get("ok") else 400, res)
         elif path == "/api/telegram/sync":

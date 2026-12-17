@@ -2,9 +2,8 @@
 La Jefatura Suite — Open-Source Deep Camera CV Engine (`server/camera_cv_engine.py`)
 
 Max-capacity open-source computer vision analytics for CEO surveillance reporting:
-  - Object Detection: Ultralytics YOLO11 (`yolo11n.pt`, 80 COCO classes: person, car, truck,
-    bus, motorcycle, bicycle, backpack, handbag, suitcase, laptop, cell phone, etc.)
-    with automatic graceful OpenCV fallback when weights are offline.
+  - Object Detection: 80-Class YOLO11n via lightweight ONNX Runtime (`yolo_onnx_detector.py`,
+    ~45 ms CPU, zero PyTorch bloat), with Ultralytics PyTorch, OpenCV DNN, and OpenCV HOG fallbacks.
   - Multi-Object Tracking: Roboflow `supervision` (`sv.ByteTrack`) across video/RTSP frames.
   - Repeat People, Repeat Cars & Repeat Objects (Re-ID): OpenCV 3x2 spatial-grid HSV color
     histogram embeddings (L2-normalized 192-D vector) matched by cosine similarity across
@@ -15,15 +14,13 @@ Max-capacity open-source computer vision analytics for CEO surveillance reportin
       * Repeat visitor / repeat vehicle alerts (visit_count >= 2)
       * Crowding / high occupancy
       * After-hours activity (<07:00 or >=20:00)
-      * Unattended / tracked objects
   - Zero-hallucination CEO Deep Report (`build_ceo_deep_report`): 100% deterministic SQL
-    counts + exact provenance (never invents counts when 0 frames have been analyzed).
+    quantification (per-class, per-camera, per-site, unique vs repeat, dwell, latency, confidence).
 """
 from __future__ import annotations
 
 import base64
 import json
-import math
 import os
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 os.environ.setdefault("OMP_NUM_THREADS", "1")
@@ -38,12 +35,23 @@ from typing import Any
 import cv2
 import numpy as np
 
+from yolo_onnx_detector import (
+    COCO_80_NAMES,
+    detect_yolo11_onnx,
+    find_onnx_weights,
+    label_to_spanish,
+    render_annotated_frame_b64,
+)
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 DATA_DIR = ROOT / "data"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 MODELS_DIR = DATA_DIR / "cv_models"
 MODELS_DIR.mkdir(parents=True, exist_ok=True)
+REPORTS_DIR = DATA_DIR / "camera_reports"
+REPORTS_DIR.mkdir(parents=True, exist_ok=True)
+LATEST_FRAME_JSON = REPORTS_DIR / "latest_cv_frame.json"
 
 _PROD_DIR = "/root/.openclaw/workspace/mission-control"
 DB_PATH = os.environ.get("MC_DB_PATH") or (
@@ -51,13 +59,13 @@ DB_PATH = os.environ.get("MC_DB_PATH") or (
     else str(DATA_DIR / "mc.db")
 )
 
-# COCO class groups for structured CEO reporting
 PERSON_CLASSES = {"person"}
-VEHICLE_CLASSES = {"car", "truck", "bus", "motorcycle", "bicycle"}
+VEHICLE_CLASSES = {"car", "truck", "bus", "motorcycle", "bicycle", "train", "boat", "airplane"}
 OBJECT_CLASSES = {
     "backpack", "handbag", "suitcase", "bottle", "chair", "laptop",
     "cell phone", "tv", "keyboard", "mouse", "book", "clock", "scissors",
-    "umbrella", "box", "package",
+    "umbrella", "box", "package", "couch", "dining table", "potted plant",
+    "cup", "refrigerator", "microwave", "bench", "traffic light", "stop sign",
 }
 
 SCHEMA = """
@@ -82,8 +90,8 @@ CREATE INDEX IF NOT EXISTS ix_cv_frames_day ON cam_cv_frames(day, camera_id);
 
 CREATE TABLE IF NOT EXISTS cam_cv_entities (
     entity_id TEXT PRIMARY KEY,
-    category TEXT NOT NULL,          -- 'person' | 'vehicle' | 'object'
-    label TEXT NOT NULL,             -- 'person', 'car', 'truck', 'backpack', etc.
+    category TEXT NOT NULL,
+    label TEXT NOT NULL,
     dominant_color TEXT DEFAULT '',
     embedding_json TEXT NOT NULL,
     first_seen_ts REAL NOT NULL,
@@ -107,8 +115,8 @@ CREATE TABLE IF NOT EXISTS cam_cv_events (
     camera_id TEXT NOT NULL,
     site TEXT DEFAULT 'general',
     zone TEXT DEFAULT 'general',
-    event_type TEXT NOT NULL,        -- 'repeat_person' | 'repeat_vehicle' | 'loitering' | 'crowding' | 'after_hours' | 'object_alert'
-    severity TEXT DEFAULT 'info',    -- 'high' | 'medium' | 'info'
+    event_type TEXT NOT NULL,
+    severity TEXT DEFAULT 'info',
     entity_id TEXT DEFAULT '',
     summary_es TEXT NOT NULL,
     summary_en TEXT NOT NULL,
@@ -120,10 +128,25 @@ CREATE INDEX IF NOT EXISTS ix_cv_ev_day ON cam_cv_events(day, severity);
 _MODEL_LOCK = threading.Lock()
 _YOLO_MODEL = None
 _YOLO_ERROR = None
+_MEM_LATEST_FRAMES: dict[str, dict[str, Any]] = {}
+
+
+def _resolve_db_path(db_path: str | None = None) -> str:
+    return str(db_path or os.environ.get("MC_DB_PATH") or DB_PATH)
+
+
+def _is_default_live_db(db_path: str | None) -> bool:
+    if db_path is not None:
+        return False
+    cur = os.path.abspath(_resolve_db_path(None))
+    live_default = os.path.abspath(
+        os.path.join(_PROD_DIR, "mc.db") if os.path.isdir(_PROD_DIR) else str(DATA_DIR / "mc.db")
+    )
+    return cur == live_default
 
 
 def _db(db_path: str | None = None) -> sqlite3.Connection:
-    p = db_path or os.environ.get("MC_DB_PATH") or DB_PATH
+    p = _resolve_db_path(db_path)
     os.makedirs(os.path.dirname(os.path.abspath(p)), exist_ok=True)
     conn = sqlite3.connect(p, timeout=30.0)
     conn.row_factory = sqlite3.Row
@@ -131,8 +154,19 @@ def _db(db_path: str | None = None) -> sqlite3.Connection:
     return conn
 
 
+def _classify_category(label: str) -> str:
+    low = (label or "").strip().lower()
+    if low in PERSON_CLASSES:
+        return "person"
+    if low in VEHICLE_CLASSES:
+        return "vehicle"
+    return "object"
+
+
 def get_cv_stack_status() -> dict[str, Any]:
-    """Report exact installed open-source CV libraries (zero assumptions)."""
+    """Report exact installed open-source CV libraries, weights, and 80-class readiness."""
+    onnx_w = find_onnx_weights()
+    pt_w = (MODELS_DIR / "yolo11n.pt").is_file()
     info: dict[str, Any] = {
         "opencv": getattr(cv2, "__version__", "unknown"),
         "numpy": getattr(np, "__version__", "unknown"),
@@ -141,7 +175,10 @@ def get_cv_stack_status() -> dict[str, Any]:
         "onnxruntime": None,
         "torch": None,
         "cuda_available": False,
-        "model_weights_cached": (MODELS_DIR / "yolo11n.pt").is_file(),
+        "onnx_weights_cached": onnx_w is not None,
+        "onnx_weights_file": onnx_w.name if onnx_w is not None else None,
+        "pt_weights_cached": pt_w,
+        "model_weights_cached": (onnx_w is not None) or pt_w,
         "reid_method": "OpenCV 3x2 Spatial-Grid HSV Histogram Cosine Re-ID (privacy-safe, non-biometric)",
         "tracker_method": "Roboflow Supervision ByteTrack",
     }
@@ -153,6 +190,29 @@ def get_cv_stack_status() -> dict[str, Any]:
                 info["cuda_available"] = bool(m.cuda.is_available())
         except Exception:
             info[mod_name] = None
+
+    if onnx_w is not None and info["onnxruntime"]:
+        active_det = "onnxruntime-yolo11n"
+        yolo_80 = True
+    elif info["ultralytics"] and pt_w:
+        active_det = "ultralytics-yolo11n"
+        yolo_80 = True
+    elif onnx_w is not None:
+        active_det = "opencv-dnn-yolo11n"
+        yolo_80 = True
+    else:
+        active_det = "opencv-hog-fallback"
+        yolo_80 = False
+
+    info["active_detector"] = active_det
+    info["yolo_80_classes_ready"] = yolo_80
+    info["supported_classes_count"] = len(COCO_80_NAMES) if yolo_80 else 1
+    info["classes_catalog"] = {
+        "total_coco_classes": len(COCO_80_NAMES),
+        "person_classes": sorted(PERSON_CLASSES),
+        "vehicle_classes": sorted(VEHICLE_CLASSES),
+        "highlighted_object_classes": sorted(OBJECT_CLASSES),
+    }
     return info
 
 
@@ -173,17 +233,7 @@ def _get_yolo_model(model_name: str = "yolo11n.pt"):
             return None
 
 
-def _classify_category(label: str) -> str:
-    low = (label or "").strip().lower()
-    if low in PERSON_CLASSES:
-        return "person"
-    if low in VEHICLE_CLASSES:
-        return "vehicle"
-    return "object"
-
-
 def _dominant_color_name(bgr_crop: np.ndarray) -> str:
-    """Classify dominant color of a person's clothing or vehicle chassis in Spanish/English."""
     if bgr_crop is None or bgr_crop.size == 0:
         return "desconocido"
     hsv = cv2.cvtColor(bgr_crop, cv2.COLOR_BGR2HSV)
@@ -194,7 +244,6 @@ def _dominant_color_name(bgr_crop: np.ndarray) -> str:
         return "negro"
     if mean_s < 42:
         return "blanco" if mean_v > 175 else "gris"
-    # Chromatic median hue (OpenCV hue range 0..179)
     mask = s >= 42
     med_h = float(np.median(h[mask])) if np.any(mask) else float(np.median(h))
     if med_h < 10 or med_h >= 165:
@@ -211,10 +260,6 @@ def _dominant_color_name(bgr_crop: np.ndarray) -> str:
 
 
 def compute_appearance_embedding(bgr_crop: np.ndarray) -> list[float]:
-    """
-    Compute a compact L2-normalized 192-D appearance vector (3x2 spatial grid x 32 HSV bins).
-    Fast on CPU (<1ms per crop) and resilient to small scale/lighting shifts for repeat Re-ID.
-    """
     if bgr_crop is None or bgr_crop.size == 0 or bgr_crop.shape[0] < 4 or bgr_crop.shape[1] < 4:
         return []
     resized = cv2.resize(bgr_crop, (64, 96), interpolation=cv2.INTER_AREA)
@@ -260,7 +305,6 @@ def _match_or_register_entity(
     day: str,
     revisit_gap_sec: float = 300.0,
 ) -> dict[str, Any]:
-    """Match crop embedding against stored entities of the same category to detect repeat visits."""
     threshold = 0.88 if category == "vehicle" else (0.85 if category == "person" else 0.87)
     rows = conn.execute(
         "SELECT * FROM cam_cv_entities WHERE category = ? ORDER BY last_seen_ts DESC LIMIT 250",
@@ -283,7 +327,6 @@ def _match_or_register_entity(
     if best_row is not None and best_sim >= threshold:
         eid = best_row["entity_id"]
         gap = max(0.0, now_ts - float(best_row["last_seen_ts"]))
-        # A new "visit" is counted if seen again after revisit_gap_sec OR on a different camera
         cams = json.loads(best_row["cameras_json"] or "[]")
         sites = json.loads(best_row["sites_json"] or "[]")
         switched_camera = bool(camera_id and best_row["last_camera"] and camera_id != best_row["last_camera"])
@@ -296,7 +339,6 @@ def _match_or_register_entity(
             cams.append(camera_id)
         if site and site not in sites:
             sites.append(site)
-        # Running EMA update on embedding so lighting drift stays smooth
         try:
             old_v = np.asarray(json.loads(best_row["embedding_json"]), dtype=np.float32)
             new_v = np.asarray(embedding, dtype=np.float32)
@@ -333,7 +375,6 @@ def _match_or_register_entity(
             "dominant_color": best_row["dominant_color"] or color_name,
         }
 
-    # Register brand-new entity
     prefix = "PER" if category == "person" else ("VEH" if category == "vehicle" else "OBJ")
     cnt = conn.execute("SELECT COUNT(*) FROM cam_cv_entities WHERE category = ?", (category,)).fetchone()[0]
     eid = f"{prefix}-{cnt + 1:04d}"
@@ -393,33 +434,38 @@ def _decode_image_input(image_input: Any) -> np.ndarray | None:
 
 
 def _run_detectors(frame: np.ndarray, conf: float = 0.30, force_fallback: bool = False) -> tuple[str, list[dict[str, Any]]]:
-    """Run Ultralytics YOLO11 detector (or OpenCV HOG person fallback if unavailable)."""
+    """Run 80-class YOLO11n (ONNX Runtime -> Ultralytics PyTorch -> OpenCV DNN) or OpenCV HOG fallback."""
     h, w = frame.shape[:2]
-    model = None if force_fallback else _get_yolo_model("yolo11n.pt")
-    if model is not None:
-        results = model.predict(frame, conf=conf, verbose=False)
-        dets: list[dict[str, Any]] = []
-        for r in results:
-            names = r.names or {}
-            boxes = r.boxes
-            if boxes is None:
-                continue
-            for i in range(len(boxes)):
-                xyxy = boxes.xyxy[i].tolist()
-                cls_id = int(boxes.cls[i].item())
-                score = float(boxes.conf[i].item())
-                label = str(names.get(cls_id, cls_id)).lower()
-                x1, y1, x2, y2 = [max(0, int(v)) for v in xyxy]
-                x2, y2 = min(w, x2), min(h, y2)
-                dets.append({
-                    "label": label,
-                    "category": _classify_category(label),
-                    "confidence": round(score, 3),
-                    "bbox": [x1, y1, x2, y2],
-                })
-        return "ultralytics-yolo11n", dets
+    if not force_fallback:
+        onnx_res = detect_yolo11_onnx(frame, classify_fn=_classify_category, conf=conf)
+        if onnx_res is not None:
+            return onnx_res
 
-    # Graceful OpenCV HOG fallback (works completely offline without weights)
+        model = _get_yolo_model("yolo11n.pt")
+        if model is not None:
+            results = model.predict(frame, conf=conf, verbose=False)
+            dets: list[dict[str, Any]] = []
+            for r in results:
+                names = r.names or {}
+                boxes = r.boxes
+                if boxes is None:
+                    continue
+                for i in range(len(boxes)):
+                    xyxy = boxes.xyxy[i].tolist()
+                    cls_id = int(boxes.cls[i].item())
+                    score = float(boxes.conf[i].item())
+                    label = str(names.get(cls_id, cls_id)).lower()
+                    x1, y1, x2, y2 = [max(0, int(v)) for v in xyxy]
+                    x2, y2 = min(w, x2), min(h, y2)
+                    dets.append({
+                        "label": label,
+                        "label_es": label_to_spanish(label),
+                        "category": _classify_category(label),
+                        "confidence": round(score, 3),
+                        "bbox": [x1, y1, x2, y2],
+                    })
+            return "ultralytics-yolo11n", dets
+
     hog = cv2.HOGDescriptor()
     hog.setSVMDetector(cv2.HOGDescriptor_getDefaultPeopleDetector())
     rects, weights = hog.detectMultiScale(frame, winStride=(8, 8), padding=(8, 8), scale=1.05)
@@ -427,11 +473,39 @@ def _run_detectors(frame: np.ndarray, conf: float = 0.30, force_fallback: bool =
     for (x, y, bw, bh), sc in zip(rects, weights):
         dets.append({
             "label": "person",
+            "label_es": "Persona",
             "category": "person",
             "confidence": round(float(sc), 3),
             "bbox": [int(x), int(y), int(min(w, x + bw)), int(min(h, y + bh))],
         })
     return "opencv-hog-fallback", dets
+
+
+def _save_latest_frame_record(record: dict[str, Any], db_path: str | None = None) -> None:
+    key = os.path.abspath(_resolve_db_path(db_path))
+    _MEM_LATEST_FRAMES[key] = record
+    if _is_default_live_db(db_path):
+        try:
+            REPORTS_DIR.mkdir(parents=True, exist_ok=True)
+            LATEST_FRAME_JSON.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
+        except Exception:
+            pass
+
+
+def get_latest_analyzed_frame(db_path: str | None = None) -> dict[str, Any]:
+    """Return the latest analyzed frame with annotated bounding-box JPEG preview & detections."""
+    key = os.path.abspath(_resolve_db_path(db_path))
+    if key in _MEM_LATEST_FRAMES:
+        return {"ok": True, **_MEM_LATEST_FRAMES[key]}
+    if _is_default_live_db(db_path) and LATEST_FRAME_JSON.is_file():
+        try:
+            data = json.loads(LATEST_FRAME_JSON.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                _MEM_LATEST_FRAMES[key] = data
+                return {"ok": True, **data}
+        except Exception:
+            pass
+    return {"ok": True, "has_frame": False, "annotated_image_b64": "", "detections": [], "counts": {}}
 
 
 def analyze_frame(
@@ -447,14 +521,9 @@ def analyze_frame(
     db_path: str | None = None,
     force_fallback: bool = False,
     prebuilt_detections: list[dict[str, Any]] | None = None,
+    return_annotated: bool = True,
 ) -> dict[str, Any]:
-    """
-    Analyze one camera frame:
-      - Detects people, cars/trucks/vehicles, and objects (YOLO11 + OpenCV)
-      - Computes appearance Re-ID embeddings to identify repeat people & repeat cars
-      - Evaluates behavior rules (loitering, repeat visits, crowding, after-hours)
-      - Persists everything to SQLite (`cam_cv_frames`, `cam_cv_entities`, `cam_cv_events`)
-    """
+    """Analyze one camera frame with 80-class YOLO11n, Re-ID embeddings, behavior rules, and annotated preview."""
     t0 = time.monotonic()
     frame = _decode_image_input(image_input)
     if frame is None or frame.size == 0:
@@ -462,6 +531,7 @@ def analyze_frame(
 
     now_ts = float(timestamp if timestamp is not None else time.time())
     day = time.strftime("%Y-%m-%d", time.localtime(now_ts))
+    time_hms = time.strftime("%H:%M:%S", time.localtime(now_ts))
     hour = int(time.strftime("%H", time.localtime(now_ts)))
 
     if prebuilt_detections is not None:
@@ -473,11 +543,9 @@ def analyze_frame(
     conn = _db(db_path)
     enriched: list[dict[str, Any]] = []
     behaviors: list[dict[str, Any]] = []
-    people_cnt = 0
-    vehicle_cnt = 0
-    object_cnt = 0
-    repeat_people = 0
-    repeat_vehicles = 0
+    people_cnt = vehicle_cnt = object_cnt = 0
+    repeat_people = repeat_vehicles = 0
+    class_tally: dict[str, int] = {}
 
     h, w = frame.shape[:2]
     for d in raw_dets:
@@ -487,26 +555,21 @@ def analyze_frame(
         crop = frame[y1:y2, x1:x2]
         color_name = _dominant_color_name(crop)
         emb = compute_appearance_embedding(crop)
-        cat = d.get("category") or _classify_category(d.get("label", "object"))
-        lbl = d.get("label", "object")
+        lbl = str(d.get("label", "object")).lower()
+        lbl_es = d.get("label_es") or label_to_spanish(lbl)
+        cat = d.get("category") or _classify_category(lbl)
+        class_tally[lbl] = class_tally.get(lbl, 0) + 1
 
         reid = _match_or_register_entity(
-            conn=conn,
-            category=cat,
-            label=lbl,
-            embedding=emb,
-            color_name=color_name,
-            camera_id=camera_id,
-            site=site,
-            zone=zone,
-            now_ts=now_ts,
-            day=day,
+            conn=conn, category=cat, label=lbl, embedding=emb, color_name=color_name,
+            camera_id=camera_id, site=site, zone=zone, now_ts=now_ts, day=day,
             revisit_gap_sec=revisit_gap_sec,
         )
         item = {
             "label": lbl,
+            "label_es": lbl_es,
             "category": cat,
-            "confidence": d.get("confidence", 1.0),
+            "confidence": round(float(d.get("confidence", 1.0)), 3),
             "bbox": [x1, y1, x2, y2],
             "dominant_color": reid["dominant_color"],
             "entity_id": reid["entity_id"],
@@ -538,7 +601,7 @@ def analyze_frame(
                         "event_type": "repeat_vehicle",
                         "severity": "medium" if reid["visit_count"] >= 3 else "info",
                         "entity_id": reid["entity_id"],
-                        "summary_es": f"Vehículo repetido {reid['entity_id']} ({lbl} {reid['dominant_color']}) detectado {reid['visit_count']} veces en {camera_id} ({zone}).",
+                        "summary_es": f"Vehículo repetido {reid['entity_id']} ({lbl_es} {reid['dominant_color']}) detectado {reid['visit_count']} veces en {camera_id} ({zone}).",
                         "summary_en": f"Repeat vehicle {reid['entity_id']} ({lbl} {reid['dominant_color']}) seen {reid['visit_count']}x on {camera_id} ({zone}).",
                     })
         else:
@@ -549,7 +612,7 @@ def analyze_frame(
                 "event_type": "loitering",
                 "severity": "high" if cat == "person" else "medium",
                 "entity_id": reid["entity_id"],
-                "summary_es": f"Permanencia prolongada ({int(reid['total_dwell_sec'])}s) de {reid['entity_id']} ({lbl}) en {camera_id} ({zone}).",
+                "summary_es": f"Permanencia prolongada ({int(reid['total_dwell_sec'])}s) de {reid['entity_id']} ({lbl_es}) en {camera_id} ({zone}).",
                 "summary_en": f"Extended dwell ({int(reid['total_dwell_sec'])}s) by {reid['entity_id']} ({lbl}) on {camera_id} ({zone}).",
             })
 
@@ -610,25 +673,60 @@ def analyze_frame(
     conn.commit()
     conn.close()
 
+    counts_payload = {
+        "people": people_cnt,
+        "vehicles": vehicle_cnt,
+        "objects": object_cnt,
+        "repeat_people": repeat_people,
+        "repeat_vehicles": repeat_vehicles,
+        "total": len(enriched),
+    }
+    by_class_frame = [
+        {"label": k, "label_es": label_to_spanish(k), "category": _classify_category(k), "count": v}
+        for k, v in sorted(class_tally.items(), key=lambda kv: (-kv[1], kv[0]))
+    ]
+    annotated_b64 = ""
+    if return_annotated:
+        annotated_b64 = render_annotated_frame_b64(
+            frame, enriched, camera_id=camera_id, site=site, detector=detector_name, latency_ms=latency_ms
+        )
+        _save_latest_frame_record(
+            {
+                "has_frame": True,
+                "frame_id": frame_id,
+                "day": day,
+                "time": time_hms,
+                "camera_id": camera_id,
+                "site": site,
+                "zone": zone,
+                "detector": detector_name,
+                "latency_ms": latency_ms,
+                "resolution": f"{w}x{h}",
+                "counts": counts_payload,
+                "by_class": by_class_frame,
+                "behaviors": behaviors,
+                "detections": enriched,
+                "annotated_image_b64": annotated_b64,
+            },
+            db_path=db_path,
+        )
+
     return {
         "ok": True,
         "frame_id": frame_id,
         "day": day,
+        "time": time_hms,
         "camera_id": camera_id,
         "site": site,
         "zone": zone,
         "detector": detector_name,
         "latency_ms": latency_ms,
-        "counts": {
-            "people": people_cnt,
-            "vehicles": vehicle_cnt,
-            "objects": object_cnt,
-            "repeat_people": repeat_people,
-            "repeat_vehicles": repeat_vehicles,
-            "total": len(enriched),
-        },
+        "resolution": f"{w}x{h}",
+        "counts": counts_payload,
+        "by_class": by_class_frame,
         "behaviors": behaviors,
         "detections": enriched,
+        "annotated_image_b64": annotated_b64,
     }
 
 
@@ -642,10 +740,6 @@ def analyze_video_or_rtsp(
     conf: float = 0.30,
     db_path: str | None = None,
 ) -> dict[str, Any]:
-    """
-    Sample frames from an RTSP stream or MP4 video file using OpenCV + YOLO11 + Roboflow Supervision ByteTrack,
-    logging per-frame counts, tracked IDs, repeat entities, and behavior alerts.
-    """
     cap = cv2.VideoCapture(source)
     if not cap.isOpened():
         return {"ok": False, "error": f"unable_to_open_video_source:{source}"}
@@ -661,6 +755,7 @@ def analyze_video_or_rtsp(
     idx = 0
     track_ids_seen: set[int] = set()
     summaries: list[dict[str, Any]] = []
+    last_annotated = ""
     try:
         while processed < max_frames:
             ok, frame = cap.read()
@@ -669,7 +764,12 @@ def analyze_video_or_rtsp(
             idx += 1
             if (idx - 1) % max(1, sample_every_n) != 0:
                 continue
-            res = analyze_frame(frame, camera_id=camera_id, site=site, zone=zone, conf=conf, db_path=db_path)
+            res = analyze_frame(
+                frame, camera_id=camera_id, site=site, zone=zone, conf=conf,
+                db_path=db_path, return_annotated=(processed == 0 or processed == max_frames - 1),
+            )
+            if res.get("annotated_image_b64"):
+                last_annotated = res["annotated_image_b64"]
             if tracker is not None and res.get("detections"):
                 try:
                     import supervision as sv
@@ -695,6 +795,7 @@ def analyze_video_or_rtsp(
         "frames_analyzed": processed,
         "bytetrack_active": tracker is not None,
         "unique_bytetrack_ids": len(track_ids_seen),
+        "annotated_image_b64": last_annotated,
         "totals": {
             "people": sum(s.get("people", 0) for s in summaries),
             "vehicles": sum(s.get("vehicles", 0) for s in summaries),
@@ -711,7 +812,6 @@ def list_repeat_entities(
     limit: int = 50,
     db_path: str | None = None,
 ) -> dict[str, Any]:
-    """Return tracked repeat people, repeat cars/vehicles, and repeat objects."""
     conn = _db(db_path)
     if category and category != "all":
         rows = conn.execute(
@@ -724,12 +824,12 @@ def list_repeat_entities(
             (int(min_visits), int(limit)),
         ).fetchall()
     conn.close()
-    items = []
-    for r in rows:
-        items.append({
+    items = [
+        {
             "entity_id": r["entity_id"],
             "category": r["category"],
             "label": r["label"],
+            "label_es": label_to_spanish(r["label"]),
             "dominant_color": r["dominant_color"],
             "visit_count": r["visit_count"],
             "total_frames": r["total_frames"],
@@ -740,7 +840,9 @@ def list_repeat_entities(
             "sites_seen": json.loads(r["sites_json"] or "[]"),
             "last_camera": r["last_camera"],
             "last_zone": r["last_zone"],
-        })
+        }
+        for r in rows
+    ]
     return {"ok": True, "count": len(items), "entities": items}
 
 
@@ -750,14 +852,9 @@ def build_ceo_deep_report(
     lang: str = "es",
     db_path: str | None = None,
 ) -> dict[str, Any]:
-    """
-    Build the max-detail CEO camera intelligence report:
-      - Exact counts (people, vehicles/cars, objects) from analyzed frames
-      - Repeat people & repeat vehicles (visit count, dwell time, cameras visited, dominant color)
-      - Behavior alerts (loitering, repeat visits, crowding, after-hours)
-      - Open-source CV stack status & honest data provenance (zero fabricated numbers)
-    """
+    """Build deterministic CEO camera intelligence & per-class YOLO11 quantification report."""
     target_day = day or time.strftime("%Y-%m-%d", time.localtime())
+    is_en = str(lang).lower().startswith("en")
     conn = _db(db_path)
 
     where_site = "" if site in ("", "all") else " AND site = ?"
@@ -772,12 +869,18 @@ def build_ceo_deep_report(
                COALESCE(SUM(repeat_people_count), 0) AS rep_people_sum,
                COALESCE(SUM(repeat_vehicle_count), 0) AS rep_vehicle_sum,
                COALESCE(MAX(people_count), 0) AS peak_people,
-               COALESCE(MAX(vehicle_count), 0) AS peak_vehicles
+               COALESCE(MAX(vehicle_count), 0) AS peak_vehicles,
+               COALESCE(AVG(latency_ms), 0) AS avg_latency
           FROM cam_cv_frames
          WHERE day = ? {where_site}
         """,
         params,
     ).fetchone()
+
+    det_rows = conn.execute(
+        f"SELECT detections_json FROM cam_cv_frames WHERE day = ? {where_site}",
+        params,
+    ).fetchall()
 
     cam_rows = conn.execute(
         f"""
@@ -785,11 +888,28 @@ def build_ceo_deep_report(
                COUNT(*) AS frames,
                COALESCE(SUM(people_count), 0) AS people,
                COALESCE(SUM(vehicle_count), 0) AS vehicles,
-               COALESCE(SUM(object_count), 0) AS objects
+               COALESCE(SUM(object_count), 0) AS objects,
+               COALESCE(AVG(latency_ms), 0) AS avg_lat
           FROM cam_cv_frames
          WHERE day = ? {where_site}
          GROUP BY camera_id, site, zone
-         ORDER BY people DESC, vehicles DESC
+         ORDER BY people DESC, vehicles DESC, objects DESC
+        """,
+        params,
+    ).fetchall()
+
+    site_rows = conn.execute(
+        f"""
+        SELECT site,
+               COUNT(*) AS frames,
+               COUNT(DISTINCT camera_id) AS cameras_active,
+               COALESCE(SUM(people_count), 0) AS people,
+               COALESCE(SUM(vehicle_count), 0) AS vehicles,
+               COALESCE(SUM(object_count), 0) AS objects
+          FROM cam_cv_frames
+         WHERE day = ? {where_site}
+         GROUP BY site
+         ORDER BY frames DESC
         """,
         params,
     ).fetchall()
@@ -805,19 +925,56 @@ def build_ceo_deep_report(
         params,
     ).fetchall()
 
-    uniq_people = conn.execute(
-        "SELECT COUNT(*) FROM cam_cv_entities WHERE category = 'person' AND last_seen_day = ?",
+    ent_day_rows = conn.execute(
+        "SELECT category, label, visit_count, total_dwell_sec FROM cam_cv_entities WHERE last_seen_day = ?",
         (target_day,),
-    ).fetchone()[0]
-    uniq_vehicles = conn.execute(
-        "SELECT COUNT(*) FROM cam_cv_entities WHERE category = 'vehicle' AND last_seen_day = ?",
-        (target_day,),
-    ).fetchone()[0]
-    uniq_objects = conn.execute(
-        "SELECT COUNT(*) FROM cam_cv_entities WHERE category = 'object' AND last_seen_day = ?",
-        (target_day,),
-    ).fetchone()[0]
+    ).fetchall()
     conn.close()
+
+    uniq_people = sum(1 for r in ent_day_rows if r["category"] == "person")
+    uniq_vehicles = sum(1 for r in ent_day_rows if r["category"] == "vehicle")
+    uniq_objects = sum(1 for r in ent_day_rows if r["category"] == "object")
+
+    ent_by_label: dict[str, dict[str, int]] = {}
+    dwells: list[float] = []
+    for r in ent_day_rows:
+        lbl = str(r["label"] or "object").lower()
+        slot = ent_by_label.setdefault(lbl, {"unique": 0, "repeat": 0})
+        slot["unique"] += 1
+        if int(r["visit_count"] or 0) >= 2:
+            slot["repeat"] += 1
+        dwells.append(float(r["total_dwell_sec"] or 0.0))
+
+    class_stats: dict[str, dict[str, Any]] = {}
+    all_confs: list[float] = []
+    for dr in det_rows:
+        try:
+            arr = json.loads(dr["detections_json"] or "[]")
+        except Exception:
+            continue
+        for item in arr:
+            lbl = str(item.get("label") or "object").lower()
+            cf = float(item.get("confidence") or 1.0)
+            all_confs.append(cf)
+            st_c = class_stats.setdefault(lbl, {"detections": 0, "conf_sum": 0.0})
+            st_c["detections"] += 1
+            st_c["conf_sum"] += cf
+
+    total_dets_all = sum(v["detections"] for v in class_stats.values())
+    by_class = []
+    for lbl, st_c in sorted(class_stats.items(), key=lambda kv: (-kv[1]["detections"], kv[0])):
+        eb = ent_by_label.get(lbl, {"unique": 0, "repeat": 0})
+        cnt_d = st_c["detections"]
+        by_class.append({
+            "label": lbl,
+            "label_es": label_to_spanish(lbl),
+            "category": _classify_category(lbl),
+            "detections": cnt_d,
+            "unique_entities": eb["unique"],
+            "repeat_entities": eb["repeat"],
+            "avg_confidence_pct": round(100.0 * (st_c["conf_sum"] / max(1, cnt_d)), 1),
+            "share_pct": round(100.0 * cnt_d / max(1, total_dets_all), 1),
+        })
 
     repeats_all = list_repeat_entities(category="all", min_visits=2, limit=30, db_path=db_path)["entities"]
     repeat_people_list = [e for e in repeats_all if e["category"] == "person"]
@@ -827,6 +984,8 @@ def build_ceo_deep_report(
     frames_n = int(frame_row["frames"]) if frame_row else 0
     counts = {
         "frames_analyzed": frames_n,
+        "total_detections": total_dets_all,
+        "active_cameras_count": len(cam_rows),
         "people_detections": int(frame_row["people_sum"]) if frame_row else 0,
         "unique_people": int(uniq_people),
         "repeat_people_entities": len(repeat_people_list),
@@ -849,10 +1008,16 @@ def build_ceo_deep_report(
             "event_type": r["event_type"],
             "severity": r["severity"],
             "entity_id": r["entity_id"],
-            "summary": r["summary_en"] if str(lang).lower().startswith("en") else r["summary_es"],
+            "summary": r["summary_en"] if is_en else r["summary_es"],
         }
         for r in ev_rows
     ]
+    sev_counts = {"high": 0, "medium": 0, "info": 0}
+    type_counts: dict[str, int] = {}
+    for b in behaviors:
+        sv_k = b["severity"] if b["severity"] in sev_counts else "info"
+        sev_counts[sv_k] += 1
+        type_counts[b["event_type"]] = type_counts.get(b["event_type"], 0) + 1
 
     by_camera = [
         {
@@ -863,39 +1028,95 @@ def build_ceo_deep_report(
             "people": r["people"],
             "vehicles": r["vehicles"],
             "objects": r["objects"],
+            "avg_latency_ms": int(round(float(r["avg_lat"] or 0))),
         }
         for r in cam_rows
     ]
+    by_site = [
+        {
+            "site": r["site"],
+            "frames": r["frames"],
+            "cameras_active": r["cameras_active"],
+            "people": r["people"],
+            "vehicles": r["vehicles"],
+            "objects": r["objects"],
+        }
+        for r in site_rows
+    ]
 
     stack = get_cv_stack_status()
+    avg_lat_ms = int(round(float(frame_row["avg_latency"] or 0))) if frame_row else 0
+    avg_conf_pct = round(100.0 * (sum(all_confs) / len(all_confs)), 1) if all_confs else 0.0
+    performance_kpis = {
+        "active_detector": stack.get("active_detector"),
+        "yolo_80_classes_ready": bool(stack.get("yolo_80_classes_ready")),
+        "supported_classes_count": stack.get("supported_classes_count", 80),
+        "avg_latency_ms": avg_lat_ms,
+        "avg_confidence_pct": avg_conf_pct,
+        "repeat_rate_people_pct": round(100.0 * len(repeat_people_list) / uniq_people, 1) if uniq_people else 0.0,
+        "repeat_rate_vehicles_pct": round(100.0 * len(repeat_vehicles_list) / uniq_vehicles, 1) if uniq_vehicles else 0.0,
+        "max_dwell_sec": round(max(dwells), 1) if dwells else 0.0,
+        "avg_dwell_sec": round(sum(dwells) / len(dwells), 1) if dwells else 0.0,
+        "alerts_by_severity": sev_counts,
+        "alerts_by_type": type_counts,
+    }
+
+    latest_rec = get_latest_analyzed_frame(db_path=db_path)
+    latest_meta = {
+        "has_frame": bool(latest_rec.get("has_frame")),
+        "frame_id": latest_rec.get("frame_id"),
+        "day": latest_rec.get("day"),
+        "time": latest_rec.get("time"),
+        "camera_id": latest_rec.get("camera_id"),
+        "site": latest_rec.get("site"),
+        "zone": latest_rec.get("zone"),
+        "detector": latest_rec.get("detector"),
+        "latency_ms": latest_rec.get("latency_ms"),
+        "resolution": latest_rec.get("resolution"),
+        "counts": latest_rec.get("counts") or {},
+        "by_class": latest_rec.get("by_class") or [],
+        "has_annotated_image": bool(latest_rec.get("annotated_image_b64")),
+    }
+
+    det_badge = f"YOLO11n 80-Clases ({stack.get('active_detector')})" if stack.get("yolo_80_classes_ready") else str(stack.get("active_detector"))
     if frames_n == 0:
         provenance_note = (
-            "Motor Open-Source CV listo (YOLO11 + Supervision ByteTrack + OpenCV Re-ID), "
-            "pero aún hay 0 fotogramas en vivo ingeridos hoy. Envía fotogramas RTSP/ISAPI a "
-            "POST /api/cameras/cv_analyze para poblar conteos reales, repetidos y comportamiento."
-            if not str(lang).lower().startswith("en")
-            else "Open-Source CV engine is ready (YOLO11 + Supervision ByteTrack + OpenCV Re-ID), "
-            "with 0 live frames ingested today. Push RTSP/ISAPI frames to POST /api/cameras/cv_analyze "
-            "to populate live counts, repeat entities, and behavior alerts."
+            f"Motor {det_badge} activo + OpenCV Re-ID listo en la nube, con 0 fotogramas ingeridos hoy. "
+            "Sube una captura con «Subir y Analizar Foto» o activa hik_isapi_agent.py en la LAN para poblar conteos reales."
+            if not is_en
+            else f"Engine {det_badge} active + OpenCV Re-ID ready in the cloud, with 0 live frames ingested today. "
+            "Upload a snapshot or run hik_isapi_agent.py on the LAN to populate live counts."
         )
     else:
+        top_cls_txt = ", ".join(f"{c['label_es']}: {c['detections']}" for c in by_class[:5]) or "sin objetos"
         provenance_note = (
-            f"Reporte determinista generado sobre {frames_n} fotogramas reales analizados hoy "
-            f"(Personas únicas: {uniq_people}, Repetidas: {len(repeat_people_list)}; "
-            f"Vehículos únicos: {uniq_vehicles}, Repetidos: {len(repeat_vehicles_list)}; "
-            f"Alertas de comportamiento: {len(behaviors)})."
+            f"Cuantificación determinista YOLO11 ({det_badge} · {avg_lat_ms}ms prom · {avg_conf_pct}% conf) sobre {frames_n} fotograma(s) reales hoy: "
+            f"{top_cls_txt}."
         )
 
+    cls_line = ", ".join(f"{c['label_es']} ({c['detections']} det / {c['unique_entities']} ún.)" for c in by_class[:6]) or "Sin clases detectadas aún"
     lines_es = [
-        f"📹 REPORTE PROFUNDO DE CÁMARAS PARA EL CEO ({target_day})",
-        f"• Fotogramas analizados: {frames_n}",
-        f"• Personas: {counts['people_detections']} detecciones | {uniq_people} únicas | {len(repeat_people_list)} repetidas (pico {counts['peak_people_in_frame']})",
-        f"• Carros / Vehículos: {counts['vehicle_detections']} detecciones | {uniq_vehicles} únicos | {len(repeat_vehicles_list)} repetidos (pico {counts['peak_vehicles_in_frame']})",
-        f"• Objetos detectados: {counts['object_detections']} ({uniq_objects} únicos)",
-        f"• Alertas de comportamiento: {len(behaviors)} (merodeo, repetidos, aforo, fuera de horario)",
+        f"📹 REPORTE PROFUNDO YOLO11 (80 CLASES) PARA EL CEO ({target_day})",
+        f"• Motor activo: {det_badge} · Fotogramas analizados: {frames_n} · Latencia prom.: {avg_lat_ms} ms · Confianza prom.: {avg_conf_pct}%",
+        f"• Personas: {counts['people_detections']} detecciones | {uniq_people} únicas | {len(repeat_people_list)} repetidas (pico simultáneo: {counts['peak_people_in_frame']})",
+        f"• Vehículos: {counts['vehicle_detections']} detecciones | {uniq_vehicles} únicos | {len(repeat_vehicles_list)} repetidos (pico simultáneo: {counts['peak_vehicles_in_frame']})",
+        f"• Objetos / Equipos: {counts['object_detections']} detecciones ({uniq_objects} únicos)",
+        f"• Desglose por clase YOLO11: {cls_line}",
+        f"• Alertas de comportamiento: {len(behaviors)} (Alta: {sev_counts['high']} · Media: {sev_counts['medium']} · Info: {sev_counts['info']})",
     ]
     for b in behaviors[:8]:
         lines_es.append(f"  - [{b['severity'].upper()}] {b['time']} · {b['summary']}")
+
+    spoken_es = (
+        f"Motor YOLO once de ochenta clases listo en vivo, aún con cero fotogramas analizados hoy. Sube una captura o conecta el agente local para iniciar el conteo."
+        if frames_n == 0
+        else (
+            f"Resumen de visión YOLO once hoy: {frames_n} fotogramas analizados en {len(cam_rows)} cámaras con {avg_conf_pct} por ciento de confianza. "
+            f"Detecté {uniq_people} personas únicas con pico de {counts['peak_people_in_frame']}, {len(repeat_people_list)} repetidas; "
+            f"{uniq_vehicles} vehículos únicos, {len(repeat_vehicles_list)} repetidos; "
+            f"{counts['object_detections']} objetos y {len(behaviors)} alertas de comportamiento."
+        )
+    )
 
     return {
         "ok": True,
@@ -905,10 +1126,15 @@ def build_ceo_deep_report(
         "provenance_note": provenance_note,
         "cv_stack": stack,
         "counts": counts,
+        "by_class": by_class,
         "by_camera": by_camera,
+        "by_site": by_site,
+        "performance_kpis": performance_kpis,
+        "latest_frame": latest_meta,
         "repeat_people": repeat_people_list,
         "repeat_vehicles": repeat_vehicles_list,
         "repeat_objects": repeat_objects_list,
         "behavior_alerts": behaviors,
         "ceo_summary_text": "\n".join(lines_es),
+        "spoken_summary_es": spoken_es,
     }

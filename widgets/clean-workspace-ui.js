@@ -1543,10 +1543,12 @@
       fetch("/api/cameras/report").then((r) => r.json()).catch(() => ({})),
       fetch("/api/cameras/minimal_kpis").then((r) => r.json()).catch(() => ({})),
       fetch("/api/cameras/ceo_deep_report?site=all&lang=es").then((r) => r.json()).catch(() => ({})),
-    ]).then(([st, vig, pb, sam3Raw, rep, minKpi, cvDeep]) => {
+      fetch("/api/cameras/cv_latest_frame").then((r) => r.json()).catch(() => ({})),
+    ]).then(([st, vig, pb, sam3Raw, rep, minKpi, cvDeep, cvLatest]) => {
       UI_STATE.camerasCache = st;
       UI_STATE.camMinKpiCache = minKpi;
       UI_STATE.camDeepCvCache = cvDeep;
+      UI_STATE.camLatestFrameCache = cvLatest;
       if (UI_STATE.activeView !== expectedView) return;
       const n = normalizeCameraPayloads(st, vig, pb, sam3Raw, rep);
       const liveProv = n.isCachedFallback ? "cache" : (n.devices.length ? "live" : "crit");
@@ -1562,9 +1564,18 @@
       const fleetKpi = (minKpi && minKpi.fleet) || {};
       const secRisk = (minKpi && minKpi.security_risk) || {};
       const cvVis = (minKpi && minKpi.vision_cv) || {};
+      const cvStack = (cvDeep && cvDeep.cv_stack) || cvVis.cv_stack || {};
+      const cvPerf = (cvDeep && cvDeep.performance_kpis) || cvVis.performance_kpis || {};
       const cvCounts = (cvDeep && cvDeep.counts) || {};
+      const cvByClass = (cvDeep && Array.isArray(cvDeep.by_class)) ? cvDeep.by_class : [];
+      const cvByCamera = (cvDeep && Array.isArray(cvDeep.by_camera)) ? cvDeep.by_camera : [];
       const cvRepeats = [].concat((cvDeep && cvDeep.repeat_people) || [], (cvDeep && cvDeep.repeat_vehicles) || [], (cvDeep && cvDeep.repeat_objects) || []);
       const cvAlerts = (cvDeep && cvDeep.behavior_alerts) || [];
+      const liveFrameObj = (UI_STATE.lastCvAnalyzeResult && UI_STATE.lastCvAnalyzeResult.annotated_image_b64)
+        ? UI_STATE.lastCvAnalyzeResult
+        : ((cvLatest && cvLatest.has_frame) ? cvLatest : null);
+      const isYolo80Ready = Boolean(cvStack.yolo_80_classes_ready || cvPerf.yolo_80_classes_ready);
+      const activeDetName = cvStack.active_detector || cvPerf.active_detector || "yolo11n";
       const siteCards = (minKpi && Array.isArray(minKpi.sites) && minKpi.sites.length) ? minKpi.sites : n.devices.map((d) => ({
         serial: d.serial,
         name: d.name,
@@ -2019,9 +2030,9 @@
             <div class="lj-mkpi-sub">${esc(offlineListTxt)} · Sin cifrar: <b>${n.unencryptedDevs.length}</b></div>
           </div>
           <div class="lj-mkpi-card">
-            <div class="lj-mkpi-top"><span>Visión IA En Vivo (CV)</span>${provBadge((cvCounts.frames_analyzed || 0) > 0 ? "live" : "sqlite", (cvCounts.frames_analyzed || 0) > 0 ? "CV MEDIDO" : "LISTO CV")}</div>
+            <div class="lj-mkpi-top"><span>Visión IA YOLO11 (80 Clases)</span>${provBadge((cvCounts.frames_analyzed || 0) > 0 ? "live" : (isYolo80Ready ? "live" : "sqlite"), (cvCounts.frames_analyzed || 0) > 0 ? "YOLO11 MEDIDO" : (isYolo80Ready ? "YOLO11 ONNX ACTIVO" : "LISTO CV"))}</div>
             <div class="lj-mkpi-val">${cvCounts.frames_analyzed ?? 0} <span style="font-size:13px;font-weight:700;color:var(--txt2)">frames</span></div>
-            <div class="lj-mkpi-sub">Únicas: <b>${cvCounts.unique_people ?? 0}</b> pers. (Rep. ${cvCounts.repeat_people_entities ?? 0}) · <b>${cvCounts.unique_vehicles ?? 0}</b> carros · <b>${cvAlerts.length}</b> alertas</div>
+            <div class="lj-mkpi-sub">Únicas: <b>${cvCounts.unique_people ?? 0}</b> pers. (Rep. ${cvCounts.repeat_people_entities ?? 0}) · <b>${cvCounts.unique_vehicles ?? 0}</b> veh. · <b>${cvCounts.object_detections ?? 0}</b> obj.</div>
           </div>
           <div class="lj-mkpi-card">
             <div class="lj-mkpi-top"><span>🔒 Cifrado &amp; Discos HDD</span>${provBadge(n.unencryptedDevs.length ? "warn" : "live", n.unencryptedDevs.length ? "REVISAR CIFRADO" : "CIFRADO OK")}</div>
@@ -2072,32 +2083,153 @@
         </div>
       `;
 
+      const cvClassRowsHtml = cvByClass.length ? `
+        <div class="lj-table-wrap" style="margin-top:10px">
+          <table class="lj-cam-table">
+            <thead>
+              <tr>
+                <th>Clase Detectada (YOLO11 · 80 COCO)</th>
+                <th>Categoría</th>
+                <th>Detecciones</th>
+                <th>Únicas (Re-ID)</th>
+                <th>Repetidas</th>
+                <th>Confianza Prom.</th>
+                <th>Participación %</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${cvByClass.map((cl) => {
+                const catMap = { person: ["ok", "👥 Persona"], vehicle: ["warn", "🚗 Vehículo"], object: ["live", "📦 Objeto / Equipo"] };
+                const cMeta = catMap[cl.category] || ["live", cl.category || "Objeto"];
+                const sh = Math.max(0, Math.min(100, Number(cl.share_pct || 0)));
+                return `
+                  <tr>
+                    <td><b>${esc(cl.label_es || cl.label)}</b> <span class="lj-cam-code" style="margin-left:4px">${esc(cl.label)}</span></td>
+                    <td><span class="lj-sem ${cMeta[0]}" style="font-size:9px">${cMeta[1]}</span></td>
+                    <td><b>${cl.detections ?? 0}</b></td>
+                    <td><b>${cl.unique_entities ?? 0}</b></td>
+                    <td>${(cl.repeat_entities || 0) > 0 ? `<b style="color:var(--warn)">${cl.repeat_entities}</b>` : "0"}</td>
+                    <td><b>${cl.avg_confidence_pct ?? 0}%</b></td>
+                    <td style="min-width:120px">
+                      <div style="font-size:11px;font-weight:800">${sh}%</div>
+                      <div style="height:5px;background:var(--inset);border-radius:999px;overflow:hidden;margin-top:2px">
+                        <div style="width:${Math.max(4, sh)}%;height:100%;background:var(--acc)"></div>
+                      </div>
+                    </td>
+                  </tr>`;
+              }).join("")}
+            </tbody>
+          </table>
+        </div>` : `<div class="muted" style="font-size:11.5px;margin-top:8px">Aún no hay clases cuantificadas hoy. Sube cualquier foto de bodega, oficina, calle o parqueadero arriba para ver el desglose exacto por clase YOLO11.</div>`;
+
+      const cvCamRowsHtml = cvByCamera.length ? `
+        <div class="lj-table-wrap" style="margin-top:10px">
+          <table class="lj-cam-table">
+            <thead>
+              <tr>
+                <th>Cámara</th>
+                <th>Sede / Zona</th>
+                <th>Fotogramas</th>
+                <th>Personas</th>
+                <th>Vehículos</th>
+                <th>Objetos</th>
+                <th>Latencia Prom.</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${cvByCamera.map((cm) => `
+                <tr>
+                  <td><span class="lj-cam-code">${esc(cm.camera_id)}</span></td>
+                  <td><b>${esc(cm.site)}</b> · <span class="muted">${esc(cm.zone)}</span></td>
+                  <td><b>${cm.frames ?? 0}</b></td>
+                  <td><b>${cm.people ?? 0}</b></td>
+                  <td><b>${cm.vehicles ?? 0}</b></td>
+                  <td><b>${cm.objects ?? 0}</b></td>
+                  <td>${cm.avg_latency_ms ?? 0} ms</td>
+                </tr>`).join("")}
+            </tbody>
+          </table>
+        </div>` : "";
+
+      const livePreviewHtml = (liveFrameObj && liveFrameObj.annotated_image_b64) ? `
+        <div style="margin-top:12px;background:var(--inset);border:1px solid var(--hair);border-radius:12px;padding:12px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+            <div>
+              <b style="font-size:13px;color:var(--txt)">🖼️ Última Captura Analizada en Vivo con Cajas YOLO11 &amp; Re-ID</b>
+              <div class="muted" style="font-size:11px;margin-top:2px">
+                Cámara: <b>${esc(liveFrameObj.camera_id || "UPLOAD-CEO")}</b> (${esc(liveFrameObj.site || "espacios")} · ${esc(liveFrameObj.zone || "general")})
+                · Hora: <b>${esc(liveFrameObj.time || "")}</b>
+                · Motor: <span class="lj-cam-code">${esc(liveFrameObj.detector || activeDetName)}</span>
+                · Latencia: <b>${liveFrameObj.latency_ms ?? 0} ms</b>
+                ${liveFrameObj.resolution ? ` · Res: ${esc(liveFrameObj.resolution)}` : ""}
+              </div>
+            </div>
+            <span class="lj-sem ok" style="font-size:9.5px">TOTAL DETECTADOS: ${(liveFrameObj.counts && liveFrameObj.counts.total) ?? (liveFrameObj.detections || []).length}</span>
+          </div>
+          <div style="text-align:center;background:#0b1020;border-radius:10px;overflow:hidden;border:1px solid var(--hair)">
+            <img src="${esc(liveFrameObj.annotated_image_b64)}" alt="Captura YOLO11 anotada" style="max-width:100%;max-height:430px;object-fit:contain;display:block;margin:0 auto">
+          </div>
+          ${(liveFrameObj.detections && liveFrameObj.detections.length) ? `
+            <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:9px">
+              ${liveFrameObj.detections.slice(0, 18).map((dt) => `
+                <span style="background:var(--panel);border:1px solid ${dt.is_repeat ? "var(--crit)" : "var(--hair)"};border-radius:8px;padding:4px 8px;font-size:11px;color:var(--txt)">
+                  <b>${esc(dt.entity_id)}</b> · ${esc(dt.label_es || dt.label)} <b>${Math.round(Number(dt.confidence || 1) * 100)}%</b>
+                  <span class="muted">[${esc(dt.dominant_color || "—")}]</span>
+                  ${dt.is_repeat ? `<b style="color:var(--crit)"> · Repetido x${dt.visit_count}</b>` : ""}
+                </span>`).join("")}
+            </div>` : `<div class="muted" style="font-size:11.5px;margin-top:8px">Fotograma procesado correctamente (0 objetos por encima del umbral 30%).</div>`}
+        </div>` : "";
+
       const cvDeepTabHtml = `
         <div class="lj-subcard">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap">
             <div>
-              <h4>🎯 Visión por Computadora Open-Source en Vivo (YOLO11 + ByteTrack + OpenCV Re-ID)</h4>
-              <div class="muted" style="font-size:11.5px">${esc((cvDeep && cvDeep.provenance_note) || "Sin fotogramas analizados hoy.")}</div>
+              <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap">
+                <h4 style="margin:0">🎯 Visión IA YOLO11 (80 Clases COCO) + ByteTrack + OpenCV Re-ID</h4>
+                <span class="lj-sem ${isYolo80Ready ? "ok" : "warn"}" style="font-size:9.5px">${isYolo80Ready ? `🟢 YOLO11 80-CLASES (${esc(activeDetName)})` : `🟡 ${esc(activeDetName)}`}</span>
+              </div>
+              <div class="muted" style="font-size:11.5px;margin-top:3px">${esc((cvDeep && cvDeep.provenance_note) || "Sin fotogramas analizados hoy.")}</div>
+              <div class="muted" style="font-size:11px;margin-top:2px">
+                Detecta en vivo: <b>Personas</b> (+ color de ropa y visitas repetidas), <b>Carros / Camiones / Autobuses / Motos / Bicicletas</b> y <b>71 Objetos</b> (morrales, maletas, portátiles, celulares, cajas, monitores, sillas) · Latencia prom.: <b>${cvPerf.avg_latency_ms ?? 0} ms</b> · Confianza prom.: <b>${cvPerf.avg_confidence_pct ?? 0}%</b>
+              </div>
             </div>
-            <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+              <select id="ljCamUploadSiteSel" class="lj-search-in" style="width:auto;padding:5px 8px;font-size:11.5px">
+                <option value="espacios">Medellín · Espacios</option>
+                <option value="miami">Miami · UNITEC USA</option>
+                <option value="pickin">Planta Pick-In</option>
+                <option value="ideo">Sede IDEO</option>
+              </select>
+              <input id="ljCamUploadCamId" class="lj-search-in" style="width:130px;padding:5px 8px;font-size:11.5px" value="UPLOAD-CEO" placeholder="Cámara ID…">
               <button type="button" class="lj-mini-btn pri" id="ljCamUploadCvBtn2">📸 Subir y Analizar Foto</button>
               <button type="button" class="lj-mini-btn" id="ljCamSpeakCvBtn">🔊 Escuchar Resumen CV</button>
             </div>
           </div>
-          <div class="lj-mkpi-grid">
-            <div class="lj-mkpi-card"><div class="lj-mkpi-top"><span>Fotogramas Hoy</span>${provBadge("sqlite")}</div><div class="lj-mkpi-val">${cvCounts.frames_analyzed ?? 0}</div><div class="lj-mkpi-sub">${esc((cvVis.cv_stack && cvVis.cv_stack.reid_method) || "OpenCV Re-ID")}</div></div>
-            <div class="lj-mkpi-card"><div class="lj-mkpi-top"><span>Personas Reales</span></div><div class="lj-mkpi-val">${cvCounts.unique_people ?? 0}</div><div class="lj-mkpi-sub">${cvCounts.people_detections ?? 0} det. · <b>${cvCounts.repeat_people_entities ?? 0}</b> repetidas</div></div>
-            <div class="lj-mkpi-card"><div class="lj-mkpi-top"><span>Vehículos Reales</span></div><div class="lj-mkpi-val">${cvCounts.unique_vehicles ?? 0}</div><div class="lj-mkpi-sub">${cvCounts.vehicle_detections ?? 0} det. · <b>${cvCounts.repeat_vehicle_entities ?? 0}</b> repetidos</div></div>
-            <div class="lj-mkpi-card"><div class="lj-mkpi-top"><span>Objetos &amp; Alertas</span></div><div class="lj-mkpi-val">${cvCounts.object_detections ?? 0}</div><div class="lj-mkpi-sub"><b>${cvAlerts.length}</b> alertas de comportamiento</div></div>
+
+          <div class="lj-mkpi-grid" style="margin-top:10px">
+            <div class="lj-mkpi-card"><div class="lj-mkpi-top"><span>Fotogramas &amp; Total</span>${provBadge("sqlite")}</div><div class="lj-mkpi-val">${cvCounts.frames_analyzed ?? 0}</div><div class="lj-mkpi-sub"><b>${cvCounts.total_detections ?? 0}</b> cajas totales · <b>${cvCounts.active_cameras_count ?? 0}</b> cám. · ${cvPerf.avg_latency_ms ?? 0}ms</div></div>
+            <div class="lj-mkpi-card"><div class="lj-mkpi-top"><span>👥 Personas</span></div><div class="lj-mkpi-val">${cvCounts.unique_people ?? 0}</div><div class="lj-mkpi-sub">${cvCounts.people_detections ?? 0} det. · <b>${cvCounts.repeat_people_entities ?? 0}</b> rep. · Pico: <b>${cvCounts.peak_people_in_frame ?? 0}</b></div></div>
+            <div class="lj-mkpi-card"><div class="lj-mkpi-top"><span>🚗 Vehículos / Camiones</span></div><div class="lj-mkpi-val">${cvCounts.unique_vehicles ?? 0}</div><div class="lj-mkpi-sub">${cvCounts.vehicle_detections ?? 0} det. · <b>${cvCounts.repeat_vehicle_entities ?? 0}</b> rep. · Pico: <b>${cvCounts.peak_vehicles_in_frame ?? 0}</b></div></div>
+            <div class="lj-mkpi-card"><div class="lj-mkpi-top"><span>📦 Objetos &amp; Alertas</span></div><div class="lj-mkpi-val">${cvCounts.object_detections ?? 0}</div><div class="lj-mkpi-sub"><b>${cvCounts.unique_objects ?? 0}</b> únicos · <b>${cvAlerts.length}</b> alertas · Máx ${Math.round(cvPerf.max_dwell_sec || 0)}s</div></div>
           </div>
-          <div class="lj-two-col">
+
+          ${livePreviewHtml}
+
+          <div style="margin-top:12px">
+            <div class="lj-ext-sec-lbl">📊 Resumen Cuantificado por Clase Detectada (${cvByClass.length} clases activas hoy)</div>
+            ${cvClassRowsHtml}
+          </div>
+
+          ${cvCamRowsHtml ? `<div style="margin-top:12px"><div class="lj-ext-sec-lbl">📹 Cuantificación por Cámara y Sede (${cvByCamera.length})</div>${cvCamRowsHtml}</div>` : ""}
+
+          <div class="lj-two-col" style="margin-top:12px">
             <div class="lj-cam-dev">
-              <b style="font-size:12.5px">🔁 Entidades Repetidas Detectadas (${cvRepeats.length})</b>
-              ${cvRepeats.length ? cvRepeats.slice(0, 8).map((e) => `<div style="font-size:11.5px;border-top:1px solid var(--hair);padding-top:4px"><b>${esc(e.entity_id)}</b> (${esc(e.label)}) — <b>${e.visit_count} visitas</b> · ${Math.round(e.total_dwell_sec || 0)}s</div>`).join("") : `<div class="muted" style="font-size:11.5px">Sin entidades repetidas aún. Sube una captura arriba o envía fotogramas a <code>/api/cameras/cv_analyze</code>.</div>`}
+              <b style="font-size:12.5px">🔁 Entidades Repetidas Re-ID (${cvRepeats.length})</b>
+              ${cvRepeats.length ? cvRepeats.slice(0, 10).map((e) => `<div style="font-size:11.5px;border-top:1px solid var(--hair);padding-top:5px"><b>${esc(e.entity_id)}</b> (${esc(e.label_es || e.label)} · <b>${esc(e.dominant_color || "—")}</b>) — <b>${e.visit_count} visitas</b> · ${Math.round(e.total_dwell_sec || 0)}s · <span class="muted">${esc((e.cameras_seen || []).join(" → "))}</span></div>`).join("") : `<div class="muted" style="font-size:11.5px">Sin entidades repetidas aún hoy. Al detectar la misma persona o vehículo en otra cámara o tras 5+ min, queda registrado aquí.</div>`}
             </div>
             <div class="lj-cam-dev">
-              <b style="font-size:12.5px">⚠️ Alertas CV Reales (${cvAlerts.length})</b>
-              ${cvAlerts.length ? cvAlerts.slice(0, 8).map((a) => `<div style="font-size:11.5px;border-top:1px solid var(--hair);padding-top:4px"><b>${esc(a.time || "")}</b> [${esc((a.severity || "info").toUpperCase())}] · ${esc(a.summary || "")}</div>`).join("") : `<div class="muted" style="font-size:11.5px">Sin alertas de merodeo, aforo o fuera de horario en capturas reales.</div>`}
+              <b style="font-size:12.5px">⚠️ Alertas CV de Comportamiento (${cvAlerts.length})</b>
+              ${cvAlerts.length ? cvAlerts.slice(0, 10).map((a) => `<div style="font-size:11.5px;border-top:1px solid var(--hair);padding-top:5px"><b>${esc(a.time || "")}</b> <span class="lj-sem ${a.severity === "high" ? "crit" : (a.severity === "medium" ? "warn" : "ok")}" style="font-size:9px">${esc((a.severity || "info").toUpperCase())}</span> · ${esc(a.summary || "")}</div>`).join("") : `<div class="muted" style="font-size:11.5px">Sin alertas de merodeo (&gt;=180s), aforo (&gt;=5 personas) o fuera de horario (20:00–07:00) en capturas reales.</div>`}
             </div>
           </div>
         </div>
@@ -2305,6 +2437,12 @@
         };
       });
 
+      const showCamStatus = (msg) => {
+        const el = document.getElementById("ljCamActionStatus");
+        if (el) { el.style.display = "block"; el.textContent = msg; }
+        if (typeof window.showToast === "function") window.showToast(msg);
+      };
+
       const wireUploadBtn = (btnId) => {
         const upBtn = document.getElementById(btnId);
         let fIn = document.getElementById("ljCamFocusPhotoIn");
@@ -2319,15 +2457,36 @@
         fIn.onchange = () => {
           const file = fIn.files && fIn.files[0];
           if (!file) return;
+          const siteSel = document.getElementById("ljCamUploadSiteSel");
+          const camIn = document.getElementById("ljCamUploadCamId");
+          const chosenSite = (siteSel && siteSel.value) || "espacios";
+          const chosenCam = ((camIn && camIn.value) || "UPLOAD-CEO").trim() || "UPLOAD-CEO";
+          showCamStatus("⏳ Analizando captura con YOLO11n (80 clases COCO) + OpenCV Re-ID…");
           const rd = new FileReader();
           rd.onload = () => {
             fetch("/api/cameras/cv_analyze", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ camera_id: "UPLOAD-CEO", site: "espacios", zone: "Revisión CEO", image_base64: String(rd.result || "") }),
-            }).then((r) => r.json()).then(() => {
+              body: JSON.stringify({
+                camera_id: chosenCam,
+                site: chosenSite,
+                zone: "Revisión CEO",
+                image_base64: String(rd.result || ""),
+                return_annotated: true,
+              }),
+            }).then((r) => r.json()).then((res) => {
+              if (res && res.ok) {
+                UI_STATE.lastCvAnalyzeResult = res;
+                const c = res.counts || {};
+                showCamStatus(`✅ YOLO11 (${res.detector || "onnx"}) en ${res.latency_ms || 0}ms: ${c.people || 0} personas, ${c.vehicles || 0} vehículos, ${c.objects || 0} objetos.`);
+              } else {
+                showCamStatus("⚠️ No se pudo procesar la imagen seleccionada.");
+              }
               UI_STATE.cameraSubTab = "cv";
               renderCamerasFullPane(host);
+              refreshLivePaneBadges();
+            }).catch(() => {
+              showCamStatus("⚠️ Error de red enviando captura a /api/cameras/cv_analyze.");
             });
           };
           rd.readAsDataURL(file);
@@ -2338,15 +2497,10 @@
       wireUploadBtn("ljCamUploadCvBtn2");
       const spkCv = document.getElementById("ljCamSpeakCvBtn");
       if (spkCv) spkCv.onclick = () => {
-        if (cvDeep && cvDeep.ceo_summary_text && typeof window.speakSpanishClean === "function") {
-          window.speakSpanishClean(cvDeep.ceo_summary_text.replace(/[📹•⚠️🔁📸🚗👥📦]/g, " "));
+        const txt = (cvDeep && (cvDeep.spoken_summary_es || cvDeep.ceo_summary_text)) || "";
+        if (txt && typeof window.speakSpanishClean === "function") {
+          window.speakSpanishClean(txt.replace(/[📹•⚠️🔁📸🚗👥📦]/g, " "));
         }
-      };
-
-      const showCamStatus = (msg) => {
-        const el = document.getElementById("ljCamActionStatus");
-        if (el) { el.style.display = "block"; el.textContent = msg; }
-        if (typeof window.showToast === "function") window.showToast(msg);
       };
 
       const syncBtn = document.getElementById("ljCamSyncNowBtn");
