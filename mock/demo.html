@@ -9371,7 +9371,33 @@ code,pre,.lj-kbd{font-family:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,
 })();
 </script>
 <script src="/widgets/spark-copilot.js?v=20261216a"></script>
-<script src="/widgets/clean-workspace-ui.js?v=20261216b"></script>
+<script src="/widgets/clean-workspace-ui.js?v=20261217a"></script>
 <script src="/widgets/yellow-note-and-web-skill.js?v=20261216a"></script>
+<script>
+(function(){
+  var CUR_VER = '20261217a';
+  window.__LJ_BUILD_VER = CUR_VER;
+  function _checkPortalBuild(){
+    try {
+      fetch('/api/version?t=' + Date.now(), { cache: 'no-store' })
+        .then(function(r){ return r.ok ? r.json() : null; })
+        .then(function(d){
+          if (!d || !d.version) return;
+          try { localStorage.setItem('ljPortalBuildVer', d.version); } catch (e) {}
+          if (d.version !== CUR_VER) {
+            var lastReload = 0;
+            try { lastReload = Number(sessionStorage.getItem('ljLastAutoReloadTs') || '0'); } catch (e) {}
+            if (Date.now() - lastReload > 15000) {
+              try { sessionStorage.setItem('ljLastAutoReloadTs', String(Date.now())); } catch (e) {}
+              window.location.reload();
+            }
+          }
+        }).catch(function(){});
+    } catch (e) {}
+  }
+  document.addEventListener('visibilitychange', function(){ if (!document.hidden) _checkPortalBuild(); });
+  setInterval(_checkPortalBuild, 180000);
+})();
+</script>
 </body>
 </html>

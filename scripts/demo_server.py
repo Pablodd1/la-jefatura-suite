@@ -313,10 +313,15 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             "/api/reports/company_daily/html",
             "/api/telemetry/beacon",
             "/api/health",
+            "/api/version",
             "/api/computer/agent.py",
+            "/api/computer/mac_freefall_setup.sh",
+            "/api/computer/smoke_test",
             "/api/computer/claim_pair",
             "/api/computer/heartbeat",
             "/api/computer/result",
+            "/api/computer/iphone_poll",
+            "/api/computer/iphone_webhook",
         ):
             return True
         if path.startswith("/api/") and mc_auth.is_remote(self.headers):
@@ -860,14 +865,29 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                 self._send(404, {"error": "recording not found"})
         elif path == "/api/health":
             import alerts_pause
+            import computer_control_bridge
             live_flag = (qs.get("live") or ["0"])[0] == "1"
+            try:
+                ov = computer_control_bridge.get_overview(limit_commands=1, include_screenshots=False)
+                dev_sum = ov.get("counts") or {}
+            except Exception:
+                dev_sum = {}
             self._send(200, {
                 "ok": True,
                 "service": "la-jefatura-suite",
+                "version": "20261217a",
                 "port": PORT,
                 "ceo_name": (jefesito.get_prefs() or {}).get("ceo_name", "Juan David"),
                 "alerts_pause": alerts_pause.get_pause_status(),
+                "devices_summary": dev_sum,
                 "llm": llm_router.health_probe(live_call=live_flag),
+            })
+        elif path == "/api/version":
+            self._send(200, {
+                "ok": True,
+                "service": "la-jefatura-suite",
+                "version": "20261217a",
+                "ts": time.time(),
             })
         elif path == "/api/alerts/pause":
             import alerts_pause
@@ -879,6 +899,10 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
         elif path == "/api/computer/smoke_test":
             import computer_control_bridge
             self._send(200, computer_control_bridge.run_smoke_test(include_live_probe=True))
+        elif path == "/api/computer/mac_freefall_setup.sh":
+            import computer_control_bridge
+            sh_src = computer_control_bridge.get_mac_freefall_setup_script()
+            self._send(200, sh_src.encode("utf-8"), "text/x-shellscript; charset=utf-8")
         elif path == "/api/computer/iphone_poll":
             import computer_control_bridge
             mid = (qs.get("machine_id") or [""])[0]

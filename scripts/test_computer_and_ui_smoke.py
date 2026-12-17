@@ -35,11 +35,12 @@ def test_cross_device_bridge_smoke():
 
         sm = ccb.run_smoke_test(include_live_probe=True, db_path=iso_db)
         assert sm["ok"] is True, f"Smoke test failed: {sm}"
-        assert sm["passed"] == sm["total"] == 4
+        assert sm["passed"] == sm["total"] == 5
         assert sm["matrix"]["windows"] is True
         assert sm["matrix"]["macos_freefall"] is True
         assert sm["matrix"]["apple_iphone"] is True
         assert sm["matrix"]["security_mode_c"] is True
+        assert "mac_freefall_setup" in (sm.get("recommended_cli_commands") or {})
 
         # Verify iPhone webhook authentication & live routing
         ios = ccb.pair_iphone_shortcut("iPhone CEO Smoke", shortcut_name="El Jefecito CEO", db_path=iso_db)
@@ -99,10 +100,11 @@ def test_frontend_ui_ux_standardization_and_ios_safety():
         "lajefatura-widget.js?v=20261216a",
         "ceo-splash-3d.js?v=20261216a",
         "spark-copilot.js?v=20261216a",
-        "clean-workspace-ui.js?v=20261216b",
+        "clean-workspace-ui.js?v=20261217a",
         "yellow-note-and-web-skill.js?v=20261216a",
     ):
         assert wname in demo_html, f"Expected bumped cache-buster {wname} in demo.html"
+    assert "CUR_VER = '20261217a'" in demo_html and "__LJ_BUILD_VER" in demo_html and "/api/version" in demo_html
 
     # Light-theme contrast check on conectar.html (no orphaned dark neon #34d399/#7dd3fc text on limestone cream)
     assert "#34d399" not in conectar_html and "#7dd3fc" not in conectar_html
@@ -123,23 +125,66 @@ def test_frontend_ui_ux_standardization_and_ios_safety():
     cw_txt = widget_paths[3].read_text(encoding="utf-8")
     assert "ljDevSmokeBtn" in cw_txt and "ljDevIosPairBtn" in cw_txt and "minmax(min(100%" in cw_txt
 
-    # Backend routes wired cleanly
+    # Backend routes wired cleanly (including iPhone Shortcuts & Mac Freefall Setup _gate exemptions)
     for route in (
+        "/api/version",
         "/api/computer/smoke_test",
+        "/api/computer/mac_freefall_setup.sh",
         "/api/computer/iphone_pair",
         "/api/computer/iphone_webhook",
         "/api/computer/iphone_poll",
         "/api/computer/emergency_stop",
     ):
         assert route in demo_server, f"Missing route {route} in demo_server.py"
+    assert (Path(ROOT, "scripts", "monitor_app.py")).is_file(), "Missing monitor_app.py"
     print("PASS: test_frontend_ui_ux_standardization_and_ios_safety")
+
+
+def test_audit_ledger_and_freefall_agent_flags():
+    from unittest import mock
+    import audit_ledger
+    import computer_control_bridge as ccb
+
+    with tempfile.TemporaryDirectory(prefix="lj_audit_comp_") as td:
+        iso_db = os.path.join(td, "audit_comp.db")
+        inv = ccb.create_pairing_invite("Mac Audit", db_path=iso_db)
+        cl = ccb.claim_pairing_code(inv["pair_code"], hostname="MacBook-M4", os_platform="Darwin 24.0 arm64", db_path=iso_db)
+        cmd = ccb.execute_natural_command(
+            "Usa Freefall en segundo plano en Safari para revisar reportes excluyendo 1password",
+            requested_via="voice",
+            lang="es",
+            db_path=iso_db,
+        )
+        cid = cmd["command"]["cmd_id"]
+        assert cmd["command"]["params"]["target_app"] == "Safari"
+        assert cmd["command"]["params"]["background"] is True
+        assert "com.1password.1password" in cmd["command"]["params"]["exclude_apps"]
+        ccb.decide_command(cid, decision="approve", db_path=iso_db)
+        ccb.agent_heartbeat_and_poll(cl["machine_id"], cl["machine_token"], db_path=iso_db)
+
+        with mock.patch.object(ccb, "DEFAULT_DB", iso_db), mock.patch.object(audit_ledger, "log_event") as m_log:
+            res = ccb.agent_report_result(
+                cl["machine_id"],
+                cl["machine_token"],
+                cid,
+                ok=True,
+                output_text="Freefall ejecutado OK",
+                screenshot_b64="aGVsbG8=",
+                db_path=iso_db,
+            )
+            assert res["ok"] is True
+            assert m_log.called, "Expected agent_report_result to log to audit_ledger"
+            kw = m_log.call_args.kwargs
+            assert kw["category"] == "computer" and kw["entity_id"] == cid and "captura" in kw["title"]
+    print("PASS: test_audit_ledger_and_freefall_agent_flags")
 
 
 def run_all():
     test_cross_device_bridge_smoke()
     test_local_companion_agent_dry_run_and_sandbox()
     test_frontend_ui_ux_standardization_and_ios_safety()
-    print("ALL CROSS-DEVICE & UI/UX SMOKE TESTS PASSED (3/3)")
+    test_audit_ledger_and_freefall_agent_flags()
+    print("ALL CROSS-DEVICE & UI/UX SMOKE TESTS PASSED (4/4)")
 
 
 if __name__ == "__main__":

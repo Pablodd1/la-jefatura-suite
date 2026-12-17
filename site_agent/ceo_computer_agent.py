@@ -64,6 +64,15 @@ def detect_capabilities() -> dict:
             if os.path.isfile(cand):
                 freefall_bin = cand
                 break
+    freefall_client_bin = shutil.which("freefall-client") or ""
+    if not freefall_client_bin and pf == "macos":
+        for cand in (
+            "/Applications/Freefall.app/Contents/MacOS/freefall-client",
+            str(Path.home() / "freefall" / "app" / "build" / "freefall-client"),
+        ):
+            if os.path.isfile(cand):
+                freefall_client_bin = cand
+                break
     freefall_app = pf == "macos" and Path("/Applications/Freefall.app").exists()
     osascript_bin = shutil.which("osascript") or "" if pf == "macos" else ""
     powershell_bin = (shutil.which("powershell") or shutil.which("pwsh") or "") if pf == "windows" else ""
@@ -75,6 +84,7 @@ def detect_capabilities() -> dict:
         "apple_silicon": (pf == "macos" and arch in ("arm64", "aarch64")),
         "freefall_cli": bool(freefall_bin),
         "freefall_bin": freefall_bin,
+        "freefall_client_bin": freefall_client_bin,
         "freefall_app": freefall_app,
         "osascript_available": bool(osascript_bin),
         "powershell_available": bool(powershell_bin),
@@ -277,25 +287,87 @@ def execute_command(cmd: dict) -> tuple[bool, str, str]:
         if not goal:
             return False, "Objetivo UI vacío.", ""
         dry_run = bool(params.get("dry_run"))
+        target_app = str(params.get("target_app") or "").strip()
+        background = bool(params.get("background"))
+        raw_excludes = params.get("exclude_apps") if isinstance(params.get("exclude_apps"), list) else []
+        exclude_apps = [str(x).strip()[:120] for x in raw_excludes if str(x).strip()]
+        stt_lang = str(params.get("stt_language") or "es").strip()[:12]
+        capture_after = bool(params.get("capture_after", True))
         caps = detect_capabilities()
 
         if caps["platform_family"] == "macos":
+            if background and target_app and caps.get("freefall_client_bin") and not dry_run:
+                client_args = [
+                    caps["freefall_client_bin"],
+                    "connect",
+                    "--target-app",
+                    target_app,
+                    "--mode",
+                    "background",
+                    "--live",
+                    "--text",
+                    goal[:600],
+                ]
+                proc = subprocess.run(client_args, capture_output=True, text=True, timeout=60)
+                out = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
+                shot_b64 = ""
+                if capture_after:
+                    ok_s, _, s_b64 = capture_screenshot_b64()
+                    if ok_s:
+                        shot_b64 = s_b64
+                return proc.returncode == 0, out[:6000] or f"Freefall background exit={proc.returncode}", shot_b64
+
             if caps["freefall_cli"]:
+                if target_app and not dry_run and not background and caps.get("osascript_available"):
+                    try:
+                        subprocess.run(
+                            ["osascript", "-e", f"tell application {json.dumps(target_app)} to activate"],
+                            capture_output=True,
+                            text=True,
+                            timeout=6,
+                        )
+                    except Exception:
+                        pass
                 ff_args = [caps["freefall_bin"], "run"]
                 if dry_run:
-                    ff_args += ["--provider", "fake:demo", "--decider", "local"]
+                    ff_args += ["--dry-run", "--provider", "fake:demo", "--decider", "local"]
+                else:
+                    ff_args += ["--live", "--yes-live"]
+                    if stt_lang:
+                        ff_args += ["--stt-language", stt_lang]
+                for bid in exclude_apps[:8]:
+                    ff_args += ["--exclude-app", bid]
                 ff_args += ["--text", goal[:600]]
                 proc = subprocess.run(ff_args, capture_output=True, text=True, timeout=60)
                 out = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
-                return proc.returncode == 0, out[:6000] or f"Freefall exit={proc.returncode}", ""
+                if background and target_app and not caps.get("freefall_client_bin"):
+                    out = f"[Nota: Freefall CLI ejecutó modo scoped para «{target_app}»]\n" + out
+                shot_b64 = ""
+                if capture_after and not dry_run:
+                    ok_s, _, s_b64 = capture_screenshot_b64()
+                    if ok_s:
+                        shot_b64 = s_b64
+                return proc.returncode == 0, out[:6000] or f"Freefall exit={proc.returncode}", shot_b64
+
             if dry_run:
                 return (
                     True,
                     f"[Dry-Run macOS] osascript={'OK' if caps['osascript_available'] else 'NO'}, "
-                    f"freefall={'OK' if caps['freefall_cli'] else 'No instalado (usar fallback AppleScript)'}. "
+                    f"freefall={'OK' if caps['freefall_cli'] else 'No instalado (usar fallback AppleScript)'}"
+                    f"{f', target={target_app}' if target_app else ''}. "
                     f"Objetivo validado sin tocar mouse/teclado: «{goal[:180]}»",
                     "",
                 )
+            if target_app and caps.get("osascript_available"):
+                try:
+                    subprocess.run(
+                        ["osascript", "-e", f"tell application {json.dumps(target_app)} to activate"],
+                        capture_output=True,
+                        text=True,
+                        timeout=6,
+                    )
+                except Exception:
+                    pass
             safe_msg = json.dumps(goal[:240])
             proc = subprocess.run(
                 ["osascript", "-e", f'display notification {safe_msg} with title "El Jefesito CEO"'],
@@ -303,11 +375,16 @@ def execute_command(cmd: dict) -> tuple[bool, str, str]:
                 text=True,
                 timeout=10,
             )
+            shot_b64 = ""
+            if capture_after:
+                ok_s, _, s_b64 = capture_screenshot_b64()
+                if ok_s:
+                    shot_b64 = s_b64
             return (
                 proc.returncode == 0,
                 f"macOS UI notificación enviada ({'AppleScript' if not caps['freefall_cli'] else 'Freefall'}). "
                 "Instala `freefall` (Apple Silicon macOS 14+) para clicks visuales completos.",
-                "",
+                shot_b64,
             )
 
         if caps["platform_family"] == "windows":
@@ -317,10 +394,11 @@ def execute_command(cmd: dict) -> tuple[bool, str, str]:
                 ok_ps = proc.returncode == 0 and "UIA_READY" in (proc.stdout or "")
                 return (
                     ok_ps,
-                    f"[Dry-Run Windows] PowerShell UIAutomation={'READY' if ok_ps else 'ERROR'} · Objetivo validado sin clicks: «{goal[:180]}»",
+                    f"[Dry-Run Windows] PowerShell UIAutomation={'READY' if ok_ps else 'ERROR'}"
+                    f"{f' · target={target_app}' if target_app else ''} · Objetivo validado sin clicks: «{goal[:180]}»",
                     "",
                 )
-            # Safe live desktop cue via PowerShell balloon/notification + focus ready
+            # Safe live desktop cue via PowerShell notification + optional post-step visual proof
             b64_goal = base64.b64encode(goal[:300].encode("utf-16le")).decode("ascii")
             ps_live = (
                 "Add-Type -AssemblyName System.Windows.Forms; "
@@ -328,16 +406,27 @@ def execute_command(cmd: dict) -> tuple[bool, str, str]:
                 "Write-Output ('Windows UI listo: ' + $msg)"
             )
             proc = subprocess.run(["powershell", "-NoProfile", "-Command", ps_live], capture_output=True, text=True, timeout=15)
-            return proc.returncode == 0, ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()[:4000], ""
+            shot_b64 = ""
+            if capture_after:
+                ok_s, _, s_b64 = capture_screenshot_b64()
+                if ok_s:
+                    shot_b64 = s_b64
+            return proc.returncode == 0, ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()[:4000], shot_b64
 
         # Linux
         if dry_run:
             return (
                 True,
-                f"[Dry-Run Linux] xdotool={'OK' if caps['xdotool_available'] else 'NO'}. Objetivo validado sin clicks: «{goal[:180]}»",
+                f"[Dry-Run Linux] xdotool={'OK' if caps['xdotool_available'] else 'NO'}"
+                f"{f' · target={target_app}' if target_app else ''}. Objetivo validado sin clicks: «{goal[:180]}»",
                 "",
             )
-        return True, f"Linux UI puente listo ({'xdotool OK' if caps['xdotool_available'] else 'xdotool opcional'}): «{goal[:180]}»", ""
+        shot_b64 = ""
+        if capture_after:
+            ok_s, _, s_b64 = capture_screenshot_b64()
+            if ok_s:
+                shot_b64 = s_b64
+        return True, f"Linux UI puente listo ({'xdotool OK' if caps['xdotool_available'] else 'xdotool opcional'}): «{goal[:180]}»", shot_b64
 
     if act == "run_shell":
         sh_cmd = str(params.get("command") or "").strip()

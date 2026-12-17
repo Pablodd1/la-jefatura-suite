@@ -3184,6 +3184,19 @@
               <h4>⚡ Enviar Orden por Texto o Automatización UI (Windows · Mac/Freefall · iPhone)</h4>
               <div style="display:flex;gap:8px;flex-wrap:wrap">
                 <input id="ljDevCmdInput" class="lj-search-in" style="flex:1;min-width:220px" placeholder="Ej: «Toma captura de mi Mac», «Simula dry-run en Freefall abrir Calendario», «Abre Excel en mi Windows»…">
+                <select id="ljDevTargetApp" class="lj-search-in" style="width:170px" title="App objetivo para Freefall">
+                  <option value="">App: Automática</option>
+                  <option value="Calendar">App: Calendario</option>
+                  <option value="Microsoft Excel">App: Excel</option>
+                  <option value="Google Chrome">App: Chrome</option>
+                  <option value="Safari">App: Safari</option>
+                  <option value="WhatsApp">App: WhatsApp</option>
+                  <option value="Hik-Connect">App: Hik-Connect</option>
+                  <option value="Notes">App: Notas</option>
+                </select>
+                <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--txt2);padding:0 4px">
+                  <input type="checkbox" id="ljDevBgMode"> 2º Plano
+                </label>
                 <button type="button" class="lj-mini-btn pri" id="ljDevCmdSendBtn">▶ Ejecutar Orden</button>
               </div>
               <div id="ljDevCmdFeedback" style="display:none;font-size:12px;padding:7px 10px;border-radius:8px;background:var(--panel);border:1px solid var(--acc)"></div>
@@ -3195,10 +3208,16 @@
                 <div style="display:flex;gap:6px;flex-wrap:wrap">
                   <input id="ljDevPairLbl" class="lj-search-in" style="flex:1;min-width:170px" value="Computadora Principal del CEO" placeholder="Nombre del equipo…">
                   <button type="button" class="lj-mini-btn pri" id="ljDevGenPairBtn">+ Generar Código 1-Clic</button>
+                  <button type="button" class="lj-mini-btn" id="ljDevFreefallHelpBtn">🍎 Setup Mac + Freefall</button>
                 </div>
                 <div id="ljDevPairBox" style="display:none;flex-direction:column;gap:8px;font-size:12px"></div>
+                <div id="ljDevFreefallBox" style="display:none;flex-direction:column;gap:6px;font-size:12px;padding:8px 10px;border-radius:8px;background:var(--panel);border:1px solid var(--hair)">
+                  <div><strong class="lj-b">Instalador Mac Freefall + Smoke Test (1 comando en Terminal):</strong></div>
+                  <div><code class="lj-kbd">curl -fsSL https://la-jefatura-portal.vercel.app/api/computer/mac_freefall_setup.sh | bash</code></div>
+                  <div style="color:var(--txt2);font-size:11.5px">Verifica Apple Silicon, macOS 14+, <code class="lj-kbd">python3</code>, instala Freefall CLI y revisa permisos de Grabación de Pantalla y Accesibilidad.</div>
+                </div>
                 <div style="font-size:11.5px;color:var(--txt2);line-height:1.45">
-                  • <strong class="lj-b">macOS (Terminal):</strong> Usa siempre <code class="lj-kbd">python3</code> (no <code class="lj-kbd">python</code>). Compatible con <strong class="lj-b">Freefall</strong> para UI visual en Apple Silicon.<br>
+                  • <strong class="lj-b">macOS (Terminal):</strong> Usa siempre <code class="lj-kbd">python3</code> (no <code class="lj-kbd">python</code>). Compatible con <strong class="lj-b">Freefall</strong> (<code class="lj-kbd">--live</code> + scoping + prueba visual).<br>
                   • <strong class="lj-b">Windows (PowerShell):</strong> Usa <code class="lj-kbd">python ceo_computer_agent.py ...</code> (Cero dependencias extra).
                 </div>
               </div>
@@ -3255,6 +3274,7 @@
                   </div>
                   <div style="display:flex;flex-direction:column;gap:6px">${rows}</div>
                   <div style="font-size:11.5px;color:var(--txt2)">
+                    <strong class="lj-b">Setup Mac + Freefall (1-línea):</strong> <code class="lj-kbd">${esc(cli.mac_freefall_setup || "")}</code><br>
                     <strong class="lj-b">Prueba local en terminal (Mac / Freefall):</strong> <code class="lj-kbd">${esc(cli.mac_smoke_test || "")}</code><br>
                     <strong class="lj-b">Prueba local en terminal (Windows):</strong> <code class="lj-kbd">${esc(cli.win_smoke_test || "")}</code>
                   </div>`;
@@ -3276,8 +3296,12 @@
         const cmdBtn = document.getElementById("ljDevCmdSendBtn");
         const cmdIn = document.getElementById("ljDevCmdInput");
         const runCmd = () => {
-          const val = ((cmdIn && cmdIn.value) || "").trim();
+          let val = ((cmdIn && cmdIn.value) || "").trim();
           if (!val) return;
+          const tApp = ((document.getElementById("ljDevTargetApp") || {}).value || "").trim();
+          const bgOn = !!((document.getElementById("ljDevBgMode") || {}).checked);
+          if (tApp && val.toLowerCase().indexOf(tApp.toLowerCase()) === -1) val += " en " + tApp;
+          if (bgOn && val.toLowerCase().indexOf("segundo plano") === -1) val += " en segundo plano";
           cmdBtn.disabled = true;
           fetch("/api/computer/command", {
             method: "POST", headers: { "Content-Type": "application/json" },
@@ -3294,6 +3318,14 @@
         };
         if (cmdBtn) cmdBtn.onclick = runCmd;
         if (cmdIn) cmdIn.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); runCmd(); } };
+
+        const ffHelpBtn = document.getElementById("ljDevFreefallHelpBtn");
+        if (ffHelpBtn) {
+          ffHelpBtn.onclick = () => {
+            const fb = document.getElementById("ljDevFreefallBox");
+            if (fb) fb.style.display = fb.style.display === "none" ? "flex" : "none";
+          };
+        }
 
         const pairBtn = document.getElementById("ljDevGenPairBtn");
         if (pairBtn) {
@@ -3312,6 +3344,7 @@
                 box.innerHTML = `
                   <div>Código 15 min: <span class="lj-hi">${esc(d.pair_code)}</span></div>
                   <div><strong class="lj-b">🍎 Mac / Freefall / Linux:</strong><br><code class="lj-kbd">${esc(d.install_command_mac || d.install_command_unix)}</code></div>
+                  <div><strong class="lj-b">🚀 Setup Freefall Mac (1-línea):</strong><br><code class="lj-kbd">${esc(d.mac_freefall_setup_command || "")}</code></div>
                   <div><strong class="lj-b">🪟 Windows PowerShell:</strong><br><code class="lj-kbd">${esc(d.install_command_win)}</code></div>
                   <div><strong class="lj-b">🧪 Smoke Test Terminal (Dry-Run):</strong><br><code class="lj-kbd">${esc(d.smoke_test_command_mac)}</code></div>`;
               })

@@ -499,7 +499,8 @@ async function runPortalSmokeTest() {
   box.style.display = 'block';
   box.innerHTML = `<b>🧪 Smoke Test: <span class="lj-hi">${sm.passed}/${sm.total} PASS</span> (${sm.duration_ms} ms)</b>` +
     (sm.checks || []).map(c => `<div style="margin-top:6px">• <b>${c.platform}</b> (<code>${c.check}</code>): ${c.detail}</div>`).join('') +
-    `<div style="margin-top:8px"><b>Mac Smoke Test:</b> <code>${(sm.recommended_cli_commands||{}).mac_smoke_test||''}</code></div>`;
+    `<div style="margin-top:8px"><b>Mac Freefall Setup (1-Línea):</b> <code>${(sm.recommended_cli_commands||{}).mac_freefall_setup||''}</code></div>` +
+    `<div style="margin-top:6px"><b>Mac Smoke Test:</b> <code>${(sm.recommended_cli_commands||{}).mac_smoke_test||''}</code></div>`;
   showToast(sm.ok ? '✅ Smoke Test 100% PASS!' : '⚠️ Revisar resultado del Smoke Test', !!sm.ok);
 }
 async function pairIphoneQuick() {

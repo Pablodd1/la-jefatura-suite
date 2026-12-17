@@ -293,6 +293,7 @@ def create_pairing_invite(label: str = "Computadora Principal del CEO", ttl_sec:
         "install_command_unix": unix_cmd,
         "install_command_mac": unix_cmd,
         "install_command_linux": unix_cmd,
+        "mac_freefall_setup_command": f"curl -fsSL {portal}/api/computer/mac_freefall_setup.sh | bash",
         "smoke_test_command_win": f"curl -fsSL {portal}/api/computer/agent.py -o ceo_computer_agent.py ; python ceo_computer_agent.py --smoke-test --dry-run --server {portal}",
         "smoke_test_command_mac": f"curl -fsSL {portal}/api/computer/agent.py -o ceo_computer_agent.py && python3 ceo_computer_agent.py --smoke-test --dry-run --server {portal}",
         "device_profiles": {
@@ -302,6 +303,51 @@ def create_pairing_invite(label: str = "Computadora Principal del CEO", ttl_sec:
             "linux": "xdotool + xclip + LibreOffice + Python 3 agente HTTPS saliente",
         },
     }
+
+
+def get_mac_freefall_setup_script(portal_url: str = "") -> str:
+    """Return a clean macOS helper script verifying Apple Silicon, Freefall CLI, permissions & companion agent."""
+    portal = (portal_url or os.environ.get("PUBLIC_PORTAL_URL", "https://la-jefatura-portal.vercel.app")).rstrip("/")
+    return f"""#!/usr/bin/env bash
+set -euo pipefail
+echo "══════════════════════════════════════════════════════════"
+echo " 🍎 La Jefatura CEO — Mac & Freefall Setup + Smoke Test"
+echo "══════════════════════════════════════════════════════════"
+ARCH="$(uname -m)"
+MAC_VER="$(sw_vers -productVersion 2>/dev/null || echo 'unknown')"
+echo "• Arquitectura : $ARCH"
+echo "• macOS        : $MAC_VER"
+if [[ "$ARCH" != "arm64" ]]; then
+  echo "⚠️  Freefall nativo requiere Apple Silicon (M1-M4) y macOS 14+."
+  echo "   El agente de La Jefatura seguirá funcionando con AppleScript/screencapture."
+fi
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "❌ Falta python3. Instala Xcode Command Line Tools: xcode-select --install"
+  exit 1
+fi
+echo "• Python3      : $(python3 --version)"
+if ! command -v freefall >/dev/null 2>&1 && [[ ! -x /opt/homebrew/bin/freefall ]]; then
+  if [[ "$ARCH" == "arm64" ]]; then
+    echo "📦 Instalando Freefall (walidboulanouar/freefall)..."
+    curl -fsSL https://walidboulanouar.github.io/freefall/install.sh | sh || true
+  fi
+fi
+FF_BIN="$(command -v freefall || ([ -x /opt/homebrew/bin/freefall ] && echo /opt/homebrew/bin/freefall) || true)"
+if [[ -n "$FF_BIN" ]]; then
+  echo "✅ Freefall detectado: $FF_BIN"
+  "$FF_BIN" doctor || true
+else
+  echo "ℹ️  Freefall CLI opcional no instalado (AppleScript fallback activo)."
+fi
+echo "⬇️  Descargando ceo_computer_agent.py y corriendo Smoke Test (Dry-Run)..."
+curl -fsSL "{portal}/api/computer/agent.py" -o "$HOME/ceo_computer_agent.py"
+python3 "$HOME/ceo_computer_agent.py" --smoke-test --dry-run --server "{portal}"
+echo ""
+echo "🔐 Permisos recomendados en macOS (Ajustes del Sistema -> Privacidad y Seguridad):"
+echo "   1) Grabación de Pantalla -> Terminal / iTerm / Freefall"
+echo "   2) Accesibilidad        -> Terminal / iTerm / Freefall"
+echo "Para vincular esta Mac con tu Portal: abre {portal}/conectar"
+"""
 
 
 def pair_iphone_shortcut(
@@ -521,6 +567,10 @@ def agent_report_result(
     cid = (cmd_id or "").strip()
     st = "completed" if ok else "failed"
     now = time.time()
+    prev = conn.execute(
+        "SELECT action_type, title FROM machine_commands WHERE cmd_id=? AND machine_id=?",
+        (cid, machine_id),
+    ).fetchone()
     cur = conn.execute(
         """UPDATE machine_commands
            SET status=?, output_text=?, screenshot_b64=?, updated_at=?
@@ -530,6 +580,25 @@ def agent_report_result(
     conn.commit()
     updated = cur.rowcount > 0
     conn.close()
+    if updated and (not db_path or os.path.abspath(db_path) == os.path.abspath(DEFAULT_DB)):
+        try:
+            import audit_ledger
+            act_lbl = (prev["action_type"] if prev else "device_cmd") or "device_cmd"
+            cmd_title = (prev["title"] if prev else cid) or cid
+            shot_note = " + captura" if screenshot_b64 else ""
+            audit_ledger.log_event(
+                category="computer",
+                action=f"computer_{st}",
+                title=f"💻 {cmd_title[:70]}{shot_note}",
+                detail=f"[{machine_id} · {act_lbl}] {(output_text or '')[:320]}",
+                entity_type="machine_command",
+                entity_id=cid,
+                actor=machine_id,
+                channel="device_agent",
+                status=st,
+            )
+        except Exception:
+            pass
     return {"ok": updated, "cmd_id": cid, "status": st}
 
 
@@ -812,6 +881,33 @@ def run_smoke_test(include_live_probe: bool = True, db_path: str | None = None) 
         except Exception as exc:
             _rec("emergency_stop_and_nlu_guard", "Multi-Device Seguridad", False, str(exc))
 
+        # 5. Freefall Target-App Scoping, Background Mode & Mac Setup Helper
+        try:
+            ff_sc = execute_natural_command(
+                "Simula (dry-run) en segundo plano en mi Mac con Freefall abrir Calendario excluyendo 1password",
+                requested_via="smoke_test",
+                lang="es",
+                db_path=tmp_db,
+            )
+            fp_params = (ff_sc.get("command") or {}).get("params") or {}
+            setup_sh = get_mac_freefall_setup_script()
+            ok5 = bool(
+                fp_params.get("dry_run") is True
+                and fp_params.get("background") is True
+                and fp_params.get("target_app") == "Calendar"
+                and "com.1password.1password" in (fp_params.get("exclude_apps") or [])
+                and "walidboulanouar.github.io/freefall/install.sh" in setup_sh
+                and "ceo_computer_agent.py" in setup_sh
+            )
+            _rec(
+                "freefall_scoping_and_mac_setup",
+                "macOS + Freefall",
+                ok5,
+                f"target_app={fp_params.get('target_app')} · background={fp_params.get('background')} · exclude_apps={len(fp_params.get('exclude_apps') or [])} · setup_sh OK",
+            )
+        except Exception as exc:
+            _rec("freefall_scoping_and_mac_setup", "macOS + Freefall", False, str(exc))
+
     live_fleet = get_overview(limit_commands=10, include_screenshots=False, db_path=db_path) if include_live_probe else {"machines": [], "counts": {}}
     machines = live_fleet.get("machines") or []
     passed = sum(1 for c in checks if c["ok"])
@@ -840,6 +936,7 @@ def run_smoke_test(include_live_probe: bool = True, db_path: str | None = None) 
         },
         "recommended_cli_commands": {
             "mac_smoke_test": f"curl -fsSL {portal}/api/computer/agent.py -o ceo_computer_agent.py && python3 ceo_computer_agent.py --smoke-test --dry-run --server {portal}",
+            "mac_freefall_setup": f"curl -fsSL {portal}/api/computer/mac_freefall_setup.sh | bash",
             "win_smoke_test": f"curl -fsSL {portal}/api/computer/agent.py -o ceo_computer_agent.py ; python ceo_computer_agent.py --smoke-test --dry-run --server {portal}",
             "freefall_dry_run": 'freefall run --provider fake:demo --decider local --text "Verifica permisos Mac para El Jefesito (dry-run)"',
         },
@@ -892,12 +989,47 @@ def execute_natural_command(
     # 1. Desktop UI Automation / Freefall (macOS Freefall or Windows PowerShell UIA; always Mode C gated!)
     if re.search(r"\b(freefall|automatiza\s+en\s+pantalla|ui\s+task|desktop\s+ui|simula\s*\(?\s*dry[-\s]?run|dry[-\s]?run|control\s+visual|interfaz\s+gr[aá]fica|usa\s+freefall)\b", low):
         is_dry = bool(re.search(r"\b(dry[-\s]?run|simula|simulaci[oó]n|prueba|smoke)\b", low))
+        is_bg = bool(re.search(r"\b(segundo\s+plano|background|sin\s+robar\s+foco|without\s+stealing\s+focus)\b", low))
+        target_map = {
+            "calendario": "Calendar",
+            "calendar": "Calendar",
+            "excel": "Microsoft Excel",
+            "chrome": "Google Chrome",
+            "safari": "Safari",
+            "whatsapp": "WhatsApp",
+            "notas": "Notes",
+            "notes": "Notes",
+            "mail": "Mail",
+            "correo": "Mail",
+            "finder": "Finder",
+            "hik-connect": "Hik-Connect",
+            "terminal": "Terminal",
+        }
+        target_app = ""
+        for kw, canonical in target_map.items():
+            if re.search(r"\b" + re.escape(kw) + r"\b", low):
+                target_app = canonical
+                break
+        exclude_apps = []
+        if re.search(r"\b(1password|llavero|keychain|contrase[nñ]as|excluy|privacidad)\b", low):
+            exclude_apps.extend(["com.1password.1password", "com.apple.keychainaccess"])
         action_type = "desktop_ui_task"
-        params = {"goal": raw, "dry_run": is_dry, "engine": "auto_os_freefall"}
+        params = {
+            "goal": raw,
+            "dry_run": is_dry,
+            "engine": "auto_os_freefall",
+            "target_app": target_app,
+            "background": is_bg,
+            "exclude_apps": exclude_apps,
+            "capture_after": True,
+            "stt_language": "en" if is_en else "es",
+        }
+        scope_tag = f" · {target_app}" if target_app else ""
+        bg_tag = " [2º Plano]" if is_bg else ""
         title = (
-            f"🧪 {'Dry-Run UI Preview' if is_en else 'Simulación UI Dry-Run'} (Freefall / OS)"
+            f"🧪 {'Dry-Run UI Preview' if is_en else 'Simulación UI Dry-Run'}{scope_tag}{bg_tag} (Freefall / OS)"
             if is_dry
-            else (f"🤖 {'Desktop UI Automation' if is_en else 'Automatización Pantalla (Freefall / OS)'}: {raw[:48]}")
+            else (f"🤖 {'Desktop UI Automation' if is_en else 'Automatización Pantalla'}{scope_tag}{bg_tag}: {raw[:42]}")
         )
 
     # 2. Lock screen
