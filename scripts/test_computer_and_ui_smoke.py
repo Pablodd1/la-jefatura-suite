@@ -240,6 +240,11 @@ def test_faster_voice_nexus_v2_and_followup_monitor():
         q = sfe.get_active_queue(include_turns=False)
         assert any(r["id"] == res_send["reminder_id"] for r in (q.get("reminders") or []))
         assert any(t["id"] == res_send["followup_task_id"] for t in (q.get("tasks") or []))
+
+        # 3. Full executive help & spoken_summary via handle_live_turn
+        lt = sfe.handle_live_turn("qué puedes hacer", channel="chat", lang="es")
+        assert lt["ok"] is True and lt["action"] == "executive_help"
+        assert len(lt.get("spoken_summary") or "") > 40
     print("PASS: test_faster_voice_nexus_v2_and_followup_monitor")
 
 
