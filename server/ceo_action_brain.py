@@ -1340,14 +1340,14 @@ def get_executive_watchdog_alerts(company: str = "all") -> dict:
         {
             "id": "WD-NEXUS-PIPELINE",
             "company": "saleinn",
-            "company_label": "NEXUS CRM (Pipeline B2B)",
+            "company_label": "NEXUS CRM (Task-Nexus-manager-upgraded)",
             "severity": "medium",
             "category": "pipeline_velocity",
-            "title_es": "$104,600 USD en Pipeline Activo ($28,000 USD Cerrados · $39,800 en Cotización)",
-            "title_en": "$104,600 USD Active Pipeline ($28,000 USD Closed · $39,800 Quoted)",
-            "metric": "8 prospectos B2B · Conversión 12.5%",
-            "quick_command_es": "Guardar nota: priorizar cierre de los $39,800 USD en cotizaciones abiertas del pipeline Nexus",
-            "quick_command_en": "Save note: prioritize closing the $39,800 USD in open quotes in the Nexus pipeline",
+            "title_es": "Nexus Firestore En Vivo: Clientes UNITEC Colombia + Cartera Vencida & Cotizaciones Internacionales",
+            "title_en": "Nexus Firestore Live: UNITEC Colombia Accounts + Overdue A/R & International Quotes",
+            "metric": "Pablodd1/Task-Nexus-manager-upgraded · Firestore Live",
+            "quick_command_es": "Guardar nota: priorizar cobro de cartera vencida y seguimiento a cotizaciones abiertas en Nexus CRM",
+            "quick_command_en": "Save note: prioritize overdue receivables collection and open quotes follow-up in Nexus CRM",
         },
     ]
 

@@ -14,7 +14,7 @@ Generates the Fully Elaborated Daily Morning Executive Newspaper PDF for La Jefa
     2. BUILDING INNOVATION (buildingapp.us + buildinginnovation.us · Firestore + GA4 #543661675)
     3. 55 CÁMARAS CCTV (Hik-Connect Cloud API · 53/55 Live · 4 Sedes · 11.04 TB HDD)
     4. ESPACIOS IMPORTADOS (Medellín / Colombia · 45/45 Cámaras Industriales & Comerciales)
-    5. NEXUS CRM (Pipeline B2B $104,600 USD · $28,000 USD Cerrados · Bandeja IA Mode C)
+    5. NEXUS CRM (Pablodd1/Task-Nexus-manager-upgraded · Firestore En Vivo · Bandeja IA Mode C)
   - Connected Daily Channels & Zero-Guessing Provenance Matrix.
 """
 import datetime
@@ -372,13 +372,13 @@ def build(out_path: str, lang: str = None, day: str = None, today=None, focus_co
                 Paragraph("🟢 <b>100% Real En Vivo</b><br/>Hik-Connect + Agenda Logística mc.db", st_small),
             ],
             [
-                Paragraph("<b>5. NEXUS CRM &amp; COMMS</b><br/><font size='7' color='#475569'>Pipeline B2B &amp; Modo C</font>", st_body),
+                Paragraph("<b>5. NEXUS CRM &amp; COMMS</b><br/><font size='7' color='#475569'>Task-Nexus-manager-upgraded</font>", st_body),
                 Paragraph(
-                    f"• <b>Pipeline B2B Activo:</b> $104,600 USD en negociación ($28,000 USD cerrados ganados · 14 oportunidades B2B activas).<br/>"
+                    f"• <b>Nexus Firestore En Vivo:</b> Conectado a <i>Pablodd1/Task-Nexus-manager-upgraded</i> (clientes activos, ventas 90d COP, cartera vencida y cotizaciones B2B).<br/>"
                     f"• <b>Bandeja IA (Modo C):</b> {len(drafts)} borradores pre-redactados en la voz del CEO listos para aprobar y enviar con 1 clic.",
                     st_body
                 ),
-                Paragraph("🟢 <b>100% Real En Vivo</b><br/>SQLite <i>mc.db</i> (Nexus &amp; Comms Brain)", st_small),
+                Paragraph("🟢 <b>100% Real En Vivo</b><br/>Firestore <i>Task-Nexus</i> + <i>mc.db</i>", st_small),
             ],
         ]
         proj_tbl = Table(proj_rows, colWidths=[1.55 * inch, 4.55 * inch, 1.5 * inch])

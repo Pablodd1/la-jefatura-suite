@@ -622,7 +622,7 @@ def build_company_report(company_slug: str = "building", lang: str = "es", porta
       <div style="background:#FAF6EE;border-left:4px solid #27AE60;padding:14px 18px;border-radius:8px;margin-bottom:20px;">
         <div style="font-size:12px;font-weight:800;color:#27AE60;text-transform:uppercase;letter-spacing:0.06em;">⚡ Resumen Ejecutivo (BLUF — Bottom Line Up Front)</div>
         <p style="margin:6px 0 0;font-size:13.5px;line-height:1.55;">
-          <b>1. Captura Comercial y Pipeline (CFO):</b> <b>{u_phones} teléfonos reales de clientes capturados</b> por el Recepcionista IA, <b>{u_adv} asignaciones a asesores humanos</b> ({u_kpis.get('completed_sessions', 101)} flujos completados), más <b>${nex_kpis.get('pipeline_total_estimado_usd', 104600):,.0f} USD en pipeline comercial Nexus</b> (${nex_kpis.get('ventas_cerradas_total_usd', 28000):,.0f} USD cerrados).<br>
+          <b>1. Captura Comercial y Pipeline (CFO):</b> <b>{u_phones} teléfonos reales de clientes capturados</b> por el Recepcionista IA, <b>{u_adv} asignaciones a asesores humanos</b> ({u_kpis.get('completed_sessions', 101)} flujos completados), más <b>{nex_kpis.get('leads_activos', 0):,} cuentas/leads en Nexus CRM</b> (Ventas 90d ${nex_kpis.get('ventas_90d_cop', 0):,.0f} COP · Cartera vencida ${nex_kpis.get('cartera_vencida_cop', 0):,.0f} COP · Int'l ${nex_kpis.get('pipeline_internacional_usd', 0):,.0f} USD).<br>
           <b>2. Recepcionista IA & SLA (CTO):</b> <b>{u_kpis.get('total_raw_with_tests', 4665)} sesiones auditadas</b> en Firestore (<b>{u_kpis.get('real_interactions', 193)} conversaciones reales</b> · {u_today} hoy) y <b>{u_esc.get('delivery_rate_pct', 98.3)}% de entrega exitosa de alertas por Telegram</b> ({u_esc.get('any_delivered_ok', 155)}/{u_esc.get('total_escalations', 157)} escalaciones entregadas).<br>
           <b>3. Seguridad Física Hik-Connect (CTO/Operaciones):</b> <b>{hik_sum.get('live_signal_channels', 53)} de {hik_sum.get('total_channels', 55)} cámaras transmitiendo EN VIVO</b> en 5 grabadores con <b>12.92 TB de discos duros</b>. Alerta activa: <b>2 cámaras Wi-Fi (`SALON IDEO` y `OFICINA IDEO`) OFFLINE</b> desde el 26 de Octubre.
         </p>
@@ -654,9 +654,9 @@ def build_company_report(company_slug: str = "building", lang: str = "es", porta
           </td>
           <td width="25%" style="padding:4px;">
             <div style="background:#FAF6EE;border:1px solid #E6DEC8;border-radius:10px;padding:12px;text-align:center;">
-              <div style="font-size:10px;color:#6E6556;font-weight:700;text-transform:uppercase;">Pipeline Nexus (CFO)</div>
-              <div style="font-size:22px;font-weight:900;color:#8E44AD;margin-top:4px;">${int(nex_kpis.get('pipeline_total_estimado_usd', 104600)/1000)}k</div>
-              <div style="font-size:11px;color:#27AE60;font-weight:700;">${int(nex_kpis.get('ventas_cerradas_total_usd', 28000)/1000)}k cerrados</div>
+              <div style="font-size:10px;color:#6E6556;font-weight:700;text-transform:uppercase;">Nexus CRM (En Vivo)</div>
+              <div style="font-size:22px;font-weight:900;color:#8E44AD;margin-top:4px;">{nex_kpis.get('leads_activos', 0):,}</div>
+              <div style="font-size:11px;color:#27AE60;font-weight:700;">{nex_kpis.get('clientes_activos_comprando', 0)} activos · {nex_kpis.get('tareas_abiertas_nexus', 0)} tareas</div>
             </div>
           </td>
         </tr>
@@ -706,7 +706,7 @@ def build_company_report(company_slug: str = "building", lang: str = "es", porta
             f"💰 *VISIÓN CFO (Leads, Conversión y Pipeline):*\n"
             f"• *Teléfonos Reales Capturados:* {u_phones} clientes verificados\n"
             f"• *Asignaciones a Asesores:* {u_adv} casos ({u_kpis.get('completed_sessions', 101)} completados)\n"
-            f"• *Pipeline Comercial Nexus:* ${nex_kpis.get('pipeline_total_estimado_usd', 104600):,.0f} USD activos · ${nex_kpis.get('ventas_cerradas_total_usd', 28000):,.0f} USD cerrados\n"
+            f"• *Nexus CRM (Task-Nexus-manager-upgraded):* {nex_kpis.get('leads_activos', 0):,} cuentas/leads activos · Ventas 90d ${nex_kpis.get('ventas_90d_cop', 0):,.0f} COP · Cartera vencida ${nex_kpis.get('cartera_vencida_cop', 0):,.0f} COP\n"
             f"• *Top Intenciones:* Cotización/Precio (20), Atención Humana (12), Catálogo (9)\n\n"
             f"⚙️ *VISIÓN CTO (Recepcionista IA & 55 Cámaras Hik-Connect):*\n"
             f"• *Sesiones Auditadas:* {u_kpis.get('total_raw_with_tests', 4665)} totales · {u_kpis.get('real_interactions', 193)} conversaciones reales ({u_today} hoy)\n"

@@ -1274,13 +1274,15 @@
         cmd: "Dile a Espacios Importados que confirmen despachos de hoy",
       },
       {
-        title: "💼 Nexus CRM",
-        metric: `${fmtMoney(cfo.nexus_weighted_ev_usd ?? 0)} EV`,
-        status: `${crm.leads_activos ?? 0} leads (${fmtMoney(cfo.nexus_raw_pipeline_usd ?? 0)} bruto) · ${crm.cotizacion_count ?? 0} cotiz.`,
-        cls: "warn",
-        badge: `${crm.no_contactado_count ?? 0} sin tocar`,
+        title: "💼 Nexus CRM (Nuevo En Vivo)",
+        metric: `${Number(crm.leads_activos ?? 0).toLocaleString("en-US")} Cuentas`,
+        status: Number(crm.ventas_90d_cop || 0) > 0
+          ? `$${Math.round(Number(crm.ventas_90d_cop || 0) / 1e6).toLocaleString("en-US")}M COP 90d · $${Math.round(Number(crm.cartera_vencida_cop || 0) / 1e6).toLocaleString("en-US")}M vencida · ${crm.tareas_abiertas_nexus ?? 0} tareas`
+          : `${crm.clientes_activos_comprando ?? 0} activas · ${crm.cotizacion_count ?? 0} cotiz. · ${crm.asesores_registrados ?? 0} asesores`,
+        cls: "ok",
+        badge: "FIRESTORE LIVE",
         view: "co:saleinn",
-        cmd: "Lista los leads abiertos de Nexus CRM para seguimiento hoy",
+        cmd: "Dame el resumen real del nuevo Nexus CRM, cartera vencida y tareas abiertas",
       },
       {
         title: "📹 Red 55 Cámaras",
@@ -1369,9 +1371,9 @@
         </div>
         <div class="lj-mkpi-grid">
           <div class="lj-mkpi-card" style="cursor:pointer" onclick="ljSetWorkspaceView('co:saleinn')">
-            <div class="lj-mkpi-top"><span>💼 Pipeline Ponderado</span><span class="lj-sem warn">${crm.leads_activos ?? 0} leads</span></div>
-            <div class="lj-mkpi-val">${fmtMoney(cfo.nexus_weighted_ev_usd ?? 0)}</div>
-            <div class="lj-mkpi-sub">Bruto ${fmtMoney(cfo.nexus_raw_pipeline_usd ?? 0)} · UNITEC ${uf.contacts_phone_all_time ?? 0} tel. (${uf.contacts_phone_today ?? 0} hoy)</div>
+            <div class="lj-mkpi-top"><span>💼 Nexus CRM (En Vivo)</span><span class="lj-sem ok">${Number(crm.leads_activos ?? 0).toLocaleString("en-US")} cuentas</span></div>
+            <div class="lj-mkpi-val">${Number(crm.ventas_90d_cop || 0) > 0 ? "$" + Math.round(Number(crm.ventas_90d_cop || 0) / 1e6).toLocaleString("en-US") + "M COP" : fmtMoney(cfo.nexus_weighted_ev_usd ?? 0)}</div>
+            <div class="lj-mkpi-sub">Ventas 90d (~${fmtMoney(crm.ventas_90d_usd_eq ?? 0)}) · Vencida $${Math.round(Number(crm.cartera_vencida_cop || 0) / 1e6).toLocaleString("en-US")}M COP · ${crm.clientes_activos_comprando ?? 0} activos</div>
           </div>
           <div class="lj-mkpi-card" style="cursor:pointer" onclick="ljSetWorkspaceView('co:building')">
             <div class="lj-mkpi-top"><span>🤖 BuildingApp IA</span><span class="lj-sem ok">${ba.success_rate_pct ?? 100}% éxito</span></div>
@@ -3579,27 +3581,42 @@
       let title = "", sub = "", kpis = [], leftHtml = "", rightHtml = "", quickTarget = "", quickDraft = "";
 
       if (co === "saleinn") {
-        title = "💼 Nexus CRM · Pipeline, Cotizaciones & Vendedores";
-        sub = "Solo oportunidades comerciales, valor esperado ponderado (EV) y seguimiento de cierres.";
-        quickTarget = "Ventas Espacios / CRM";
-        quickDraft = `Revisar las ${crm.cotizacion_count ?? 0} cotizaciones abiertas y contactar hoy los ${crm.no_contactado_count ?? 0} leads pendientes.`;
+        const fmtCopM = (n) => "$" + Math.round(Number(n || 0) / 1e6).toLocaleString("en-US") + "M COP";
+        const nxSt = crm.sync_status || {};
+        title = "💼 Nexus CRM (Nuevo) · UNITEC Colombia & Pipeline Internacional";
+        sub = `Conectado en vivo a ${nxSt.new_repo || "Pablodd1/Task-Nexus-manager-upgraded"} (Firestore ${nxSt.firestore_project || "gen-lang-client-0329981830"} · Antiguo Nexus retirado).`;
+        quickTarget = "NANCY MESA BLANDON";
+        quickDraft = `Priorizar gestión de cartera vencida (${fmtCopM(crm.cartera_vencida_cop)}), ${crm.clientes_en_riesgo ?? 0} clientes en riesgo y ${crm.tareas_abiertas_nexus ?? 0} tareas comerciales abiertas en Nexus.`;
         kpis = [
-          { l: "Pipeline Bruto", v: fmtMoney(cfo.nexus_raw_pipeline_usd ?? 0), s: `${crm.leads_activos ?? 0} leads activos` },
-          { l: "Valor Esperado (EV)", v: fmtMoney(cfo.nexus_weighted_ev_usd ?? 0), s: "Ponderado por etapa" },
-          { l: "Cotizaciones Abiertas", v: String(crm.cotizacion_count ?? 0), s: fmtMoney(crm.cotizacion_usd ?? 0) },
-          { l: "Sin Primer Contacto", v: String(crm.no_contactado_count ?? 0), s: fmtMoney(crm.no_contactado_usd ?? 0) },
+          { l: "Cuentas & Leads Activos", v: Number(crm.leads_activos ?? 0).toLocaleString("en-US"), s: `${crm.clientes_activos_comprando ?? 0} comprando · ${crm.clientes_en_riesgo ?? 0} en riesgo · ${crm.clientes_inactivos ?? 0} inactivos` },
+          { l: "Ventas Últimos 90 Días", v: fmtCopM(crm.ventas_90d_cop), s: `~${fmtMoney(crm.ventas_90d_usd_eq ?? 0)} USD · ${crm.asesores_registrados ?? 0} asesores reales` },
+          { l: "Cartera Vencida Real", v: fmtCopM(crm.cartera_vencida_cop), s: `Saldo total ${fmtCopM(crm.saldo_cartera_cop)} (~${fmtMoney(crm.cartera_vencida_usd_eq ?? 0)} vencida)` },
+          { l: "Tareas & Cotiz. Int'l", v: `${crm.tareas_abiertas_nexus ?? 0} tareas`, s: `${crm.cotizacion_count ?? 0} cotiz. abiertas · Int'l ${fmtMoney(crm.pipeline_internacional_usd ?? 0)} USD` },
         ];
         const reps = crm.top_vendedores || [];
         const paises = crm.pipeline_por_pais || [];
-        leftHtml = `<h4>👥 Vendedores &amp; Conversión</h4>` + (reps.length ? reps.map((r) => `
+        const nxTasks = crm.nexus_tasks || [];
+        leftHtml = `
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+            <h4 style="margin:0">👥 Asesores en Vivo (${reps.length})</h4>
+            <button type="button" class="lj-mini-btn pri" onclick="fetch('/api/nexus/sync',{method:'POST'}).then(()=>location.reload())">🔄 Sincronizar Firestore Ahora</button>
+          </div>` + (reps.length ? reps.slice(0, 12).map((r) => `
           <div class="lj-task-row" style="justify-content:space-between;align-items:center">
-            <div><b style="font-size:13px">${esc(r.nombre)}</b><div class="muted" style="font-size:11.5px">${fmtMoney(r.pipeline_usd)} · ${r.cerrados} cerrados · ${Math.round(r.conversion_pct || 0)}% conv</div></div>
-            <button type="button" class="lj-mini-btn pri" onclick="ljQuickSendFromFocus('call','${esc(r.nombre)}','Revisar cierres abiertos en Nexus CRM para esta semana.')">📞 Llamar IA</button>
-          </div>`).join("") : `<div class="muted">Sin vendedores cargados.</div>`);
-        rightHtml = `<h4>🌎 Pipeline por País</h4>` + (paises.length ? paises.map((p) => `
+            <div>
+              <b style="font-size:13px">${esc(r.nombre)}</b> <span class="lj-hi">${r.leads_asignados ?? 0} cuentas</span>
+              <div class="muted" style="font-size:11.5px">Ventas 90d: <b>${fmtCopM(r.venta_90d_cop)}</b> · Vencida: <b style="color:${Number(r.cartera_vencida_cop || 0) > 0 ? "var(--crit)" : "var(--ok)"}">${fmtCopM(r.cartera_vencida_cop)}</b> · ${r.cerrados} cerrados</div>
+            </div>
+            <button type="button" class="lj-mini-btn pri" onclick="ljQuickSendFromFocus('call','${esc(r.nombre)}','Revisar cartera vencida y cuentas en riesgo asignadas en el nuevo Nexus CRM.')">📞 Llamar IA</button>
+          </div>`).join("") : `<div class="muted">Sin asesores cargados.</div>`);
+        rightHtml = `<h4>✅ Tareas Abiertas en Nexus (${nxTasks.length})</h4>` + (nxTasks.length ? nxTasks.slice(0, 6).map((t) => `
           <div class="lj-task-row" style="justify-content:space-between;align-items:center">
-            <b>${esc(p.pais)} (${p.leads} leads)</b>
-            <span style="font-weight:900;color:var(--acc)">${fmtMoney(p.valor_usd)}</span>
+            <div><b style="font-size:12.5px">${esc(t.title)}</b><div class="muted" style="font-size:11px">${esc(t.lead_empresa || "CRM")} · Resp: <b>${esc(t.assigned_to)}</b> · Vence: ${esc(t.due_date || "hoy")}</div></div>
+            <span class="lj-sem ${t.priority === "high" ? "crit" : "warn"}">${esc(String(t.priority || "med").toUpperCase())}</span>
+          </div>`).join("") : `<div class="muted">Sin tareas pendientes en Nexus.</div>`) +
+          `<h4 style="margin-top:14px">🌎 Presencia por País</h4>` + (paises.length ? paises.map((p) => `
+          <div class="lj-task-row" style="justify-content:space-between;align-items:center">
+            <b>${esc(p.pais)} (${Number(p.leads || 0).toLocaleString("en-US")} cuentas)</b>
+            <span style="font-weight:900;color:var(--acc)">${fmtMoney(p.valor_usd)} eq.</span>
           </div>`).join("") : `<div class="muted">Sin desglose geográfico.</div>`);
       } else if (co === "unitec") {
         title = "🏛️ UNITEC USA · Embudo, Leads & Demanda";

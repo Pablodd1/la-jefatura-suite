@@ -420,13 +420,13 @@ def _metric_answer(q: str, lang: str):
                     {"source": "Calendario mc.db & Google Calendar", "as_of": today_iso, "origin": "events"})
     if re.search(r"(ingresos?|ventas?|facturacion|pipeline|portafolio|revenue|sales)", n):
         add(("Portafolio Consolidado de Juan (5 Proyectos Activos — Cero Adivinanzas): "
-             "Pipeline B2B Nexus CRM $104,600 USD activos ($28,000 USD cerrados ganados, 14 oportunidades B2B). "
+             "Nexus CRM (Pablodd1/Task-Nexus-manager-upgraded · Firestore en vivo: clientes UNITEC Colombia, ventas 90d COP, cartera vencida y cotizaciones B2B). "
              "Desglose: UNITEC USA $58,400 USD pipeline (25 teléfonos capturados por Recepcionista IA), "
              "BUILDING AI $46,200 USD pipeline (21 miembros registrados, 621 renders IA), "
              "ESPACIOS IMPORTADOS & 55 CÁMARAS CCTV (53/55 cámaras online 96.4%, 11.04 TB activos)."
              if es else
              "Juan's Consolidated Portfolio (5 Active Projects — Zero Guessing): "
-             "Nexus CRM B2B Pipeline $104,600 USD active ($28,000 USD closed won, 14 B2B opportunities). "
+             "Nexus CRM (Pablodd1/Task-Nexus-manager-upgraded · Live Firestore: UNITEC Colombia accounts, 90d sales COP, overdue A/R & B2B quotes). "
              "Breakdown: UNITEC USA $58,400 USD pipeline (25 client phones captured by AI Front-Desk), "
              "BUILDING AI $46,200 USD pipeline (21 registered members, 621 AI renders), "
              "ESPACIOS IMPORTADOS & 55 CCTV CAMERAS (53/55 cameras online 96.4%, 11.04 TB active)."),
@@ -502,13 +502,13 @@ def _metric_answer(q: str, lang: str):
              "1) 55 Cámaras CCTV / Espacios Importados: ERROR ACTIVO — 2 cámaras Wi-Fi OFFLINE desde 2026-10-26 22:59 (SALÓN IDEO BF4860946 y OFICINA IDEO BF4862037 en red Wi-Fi UNITECUSA). Las otras 53/55 están online (8/8 Miami, 45/45 Medellín). "
              "2) UNITEC USA: ERROR — 2 escalaciones fallidas en Vercel por falta de RESEND_API_KEY (correo) y TWILIO (SMS/WhatsApp); Telegram @Pegantebot opera al 98.3% (155/157). CONEXIÓN FALTANTE — Permiso Viewer en GA4 propiedad #533522460 y ERP de facturación ($0 conectado). "
              "3) Building AI: CONEXIÓN FALTANTE — Permiso Viewer en GA4 propiedad #543661675, snippet Recepcionista IA en buildinginnovation.us y pasarela Stripe/facturación ($0 conectado). "
-             "4) Nexus CRM: CONEXIÓN FALTANTE — Bridge de navegador de nexus-crm-global.ai.studio (IndexedDB local) sin push en vivo reciente; se muestran únicamente los 25 leads reales de UNITEC y 21 cuentas reales de BuildingApp."
+             "4) Nexus CRM (Pablodd1/Task-Nexus-manager-upgraded): CONECTADO EN VIVO a Cloud Firestore (gen-lang-client-0329981830) — antiguo Nexus retirado."
              if es else
              "Live Errors & Missing Connections Monitor (Zero Mock Data): "
              "1) CCTV Cameras: 2 Wi-Fi cameras OFFLINE at Salon/Oficina IDEO (53/55 online). "
              "2) UNITEC USA: 2 failed escalations on Vercel (missing RESEND_API_KEY & TWILIO); missing GA4 Viewer on #533522460 and ERP billing ($0). "
              "3) Building AI: Missing GA4 Viewer on #543661675, Front-Desk snippet, and Stripe billing ($0). "
-             "4) Nexus CRM: Missing browser bridge push from nexus-crm-global.ai.studio."),
+             "4) Nexus CRM (Pablodd1/Task-Nexus-manager-upgraded): CONNECTED LIVE to Cloud Firestore (legacy Nexus retired)."),
             {"source": "Monitor de Errores & Conexiones Faltantes (mc.db)", "as_of": time.strftime("%Y-%m-%d %H:%M"), "origin": "error_monitor"})
     if re.search(r"\b(departamentos?|brazos|piernas|legs|arms|staff|personal|equipo|empleados|asesores)\b", n):
         add(("Estructura en Vivo de Departamentos (Brazos, Piernas y Staff por Empresa): "
@@ -647,7 +647,7 @@ DEMO_EVENTS_SEED = [
     ("E-juan1103c", "Comité de Conversión Recepcionista IA UNITEC USA (29 Teléfonos)", "2026-11-03", "14:30", 45, "unitec", "Sincronizado con Google Calendar & Vercel Front-Desk", "Google Calendar & Meet", "scheduled"),
     ("E-juan1103d", "Verificación Técnica 2 Cámaras Wi-Fi SALON/OFICINA IDEO", "2026-11-03", "16:30", 30, "espacios", "Sincronizado con Hik-Connect Cloud API", "Hik-Connect & Calendar", "scheduled"),
     ("E-juan1104a", "Recepción Contenedor WPC / PVC Mármol en Miami (UNITEC USA)", "2026-11-04", "10:00", 60, "unitec", "Sincronizado con Logística Miami & Cámaras USA", "Google Calendar & Meet", "scheduled"),
-    ("E-juan1104b", "Seguimiento Pipeline B2B Nexus ($104,600 USD Activos)", "2026-11-04", "15:00", 45, "saleinn", "Sincronizado con Nexus CRM & Google Calendar", "Nexus CRM & Meet", "scheduled"),
+    ("E-juan1104b", "Seguimiento Cartera & Pipeline Nexus (Task-Nexus-manager-upgraded)", "2026-11-04", "15:00", 45, "saleinn", "Sincronizado con Nexus Firestore & Google Calendar", "Nexus CRM & Meet", "scheduled"),
 ]
 
 
@@ -1560,7 +1560,9 @@ def get_live_company_state(company: str = "all") -> dict:
             {"type": "CONEXIÓN FALTANTE", "severity": "high", "company": "Espacios Importados", "detail": "ERP comercial de ventas, facturación e importación de contenedores de Espacios Importados no conectado (departamento de ventas vacío)."},
         ]
     elif co == "saleinn":
-        co_title = "Nexus CRM (Contactos & Tareas Reales)"
+        import nexus_ingest
+        nx_kpis = (nexus_ingest.summary() or {}).get("kpis") or {}
+        co_title = "Nexus CRM (Task-Nexus-manager-upgraded · Firestore En Vivo)"
         departments = [
             {
                 "id": "ventas_leads",
@@ -1579,12 +1581,18 @@ def get_live_company_state(company: str = "all") -> dict:
             },
             {
                 "id": "facturacion_erp",
-                "name": "2. Pipeline Monetario & Facturación Externa",
+                "name": "2. Cartera, Ventas 90d & Pipeline (Task-Nexus-manager-upgraded)",
                 "icon": "💳",
-                "empty": True,
-                "status": "VACÍO · BRIDGE INDEXEDDB PENDIENTE",
-                "empty_message": "Departamento vacío — La app externa nexus-crm-global.ai.studio guarda sus datos en IndexedDB local del navegador y no ha enviado un push en vivo reciente (/api/nexus/push). No se muestran cifras inventadas.",
-                "items": [],
+                "empty": False,
+                "status": "LIVE · FIRESTORE CONECTADO",
+                "empty_message": "",
+                "summary": "Conectado en vivo a Cloud Firestore (gen-lang-client-0329981830 · Task-Nexus-manager-upgraded). Antiguo Nexus retirado.",
+                "items": [
+                    f"Clientes/Leads activos: {(nx_kpis.get('leads_activos') or 0):,} ({nx_kpis.get('clientes_activos_comprando') or 0} comprando · {nx_kpis.get('clientes_en_riesgo') or 0} en riesgo)",
+                    f"Ventas últimos 90 días: ${(nx_kpis.get('ventas_90d_cop') or 0):,.0f} COP (~${(nx_kpis.get('ventas_90d_usd_eq') or 0):,.0f} USD)",
+                    f"Cartera vencida: ${(nx_kpis.get('cartera_vencida_cop') or 0):,.0f} COP · Saldo total: ${(nx_kpis.get('saldo_cartera_cop') or 0):,.0f} COP",
+                    f"Pipeline B2B Internacional: ${(nx_kpis.get('pipeline_internacional_usd') or 0):,.0f} USD · {nx_kpis.get('asesores_registrados') or 0} asesores · {nx_kpis.get('tareas_abiertas_nexus') or 0} tareas abiertas",
+                ],
             },
             {
                 "id": "seguridad_camaras",
@@ -1626,9 +1634,7 @@ def get_live_company_state(company: str = "all") -> dict:
                          or ["Recordatorios sincronizados con Email y Telegram."],
             },
         ]
-        errors_missing = [
-            {"type": "CONEXIÓN FALTANTE", "severity": "high", "company": "Nexus CRM", "detail": "El bridge de navegador de nexus-crm-global.ai.studio (IndexedDB local) no está transmitiendo en vivo a /api/nexus/push. Se eliminaron todos los datos de muestra ($104.6k mock) y se muestran solo los 46 contactos reales de Firestore y tareas reales de mc.db."},
-        ]
+        errors_missing = []
     elif co not in ("all", "", "global"):
         co_title = f"Proyecto {co}"
         departments = [

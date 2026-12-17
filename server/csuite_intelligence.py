@@ -162,12 +162,20 @@ def _build_cfo_lens(
             internal_visible += 1
 
     return {
-        "erp_connected": False,
-        "erp_revenue_usd": 0.0,
-        "erp_status_label": "Sin ERP conectado ($0 USD reales)",
+        "erp_connected": bool(_num(nx_kpis.get("ventas_90d_cop")) > 0),
+        "erp_revenue_usd": round(_num(nx_kpis.get("ventas_90d_usd_eq")), 2),
+        "erp_status_label": (
+            f"Nexus UNITEC Colombia En Vivo (${int(_num(nx_kpis.get('ventas_90d_cop'))):,} COP / ~${_format_money(_num(nx_kpis.get('ventas_90d_usd_eq')))} USD 90d)"
+            if _num(nx_kpis.get("ventas_90d_cop")) > 0
+            else "Sin ERP conectado ($0 USD reales)"
+        ),
         "nexus_closed_usd": round(closed_usd, 2),
         "nexus_raw_pipeline_usd": round(raw_pipeline, 2),
         "nexus_weighted_ev_usd": weighted_ev,
+        "nexus_ventas_90d_cop": round(_num(nx_kpis.get("ventas_90d_cop")), 0),
+        "nexus_saldo_cartera_cop": round(_num(nx_kpis.get("saldo_cartera_cop")), 0),
+        "nexus_cartera_vencida_cop": round(_num(nx_kpis.get("cartera_vencida_cop")), 0),
+        "nexus_pipeline_internacional_usd": round(_num(nx_kpis.get("pipeline_internacional_usd")), 2),
         "pipeline_stage_ev": stage_rows,
         "buildingapp": {
             "members_total": _int(members.get("total")),
@@ -215,26 +223,41 @@ def _build_crm_lens(nx: dict[str, Any], cfo: dict[str, Any]) -> dict[str, Any]:
     cold_stage = next((s for s in stages if s["etapa"] == "no_contactado"), {"count": 0, "valor_usd": 0.0})
 
     return {
-        "source": nx.get("source") or "sqlite-nexus-crm",
+        "source": nx.get("source") or "task-nexus-firestore-live",
+        "sync_status": nx.get("sync_status") or {},
         "leads_activos": _int(nx_kpis.get("leads_activos")),
+        "clientes_activos_comprando": _int(nx_kpis.get("clientes_activos_comprando")),
+        "clientes_en_riesgo": _int(nx_kpis.get("clientes_en_riesgo")),
+        "clientes_inactivos": _int(nx_kpis.get("clientes_inactivos")),
+        "leads_internacionales": _int(nx_kpis.get("leads_internacionales")),
+        "tareas_abiertas_nexus": _int(nx_kpis.get("tareas_abiertas_nexus")),
+        "asesores_registrados": _int(nx_kpis.get("asesores_registrados")),
+        "ventas_90d_cop": round(_num(nx_kpis.get("ventas_90d_cop")), 0),
+        "ventas_90d_usd_eq": round(_num(nx_kpis.get("ventas_90d_usd_eq")), 2),
+        "saldo_cartera_cop": round(_num(nx_kpis.get("saldo_cartera_cop")), 0),
+        "cartera_vencida_cop": round(_num(nx_kpis.get("cartera_vencida_cop")), 0),
+        "cartera_vencida_usd_eq": round(_num(nx_kpis.get("cartera_vencida_usd_eq")), 2),
+        "pipeline_internacional_usd": round(_num(nx_kpis.get("pipeline_internacional_usd")), 2),
         "visitas_registradas": _int(nx_kpis.get("visitas_registradas")),
         "ventas_cerradas_total_usd": round(_num(nx_kpis.get("ventas_cerradas_total_usd")), 2),
         "pipeline_total_estimado_usd": round(_num(nx_kpis.get("pipeline_total_estimado_usd")), 2),
         "pipeline_weighted_ev_usd": cfo["nexus_weighted_ev_usd"],
         "pipeline_por_etapa": stages,
         "pipeline_por_pais": countries,
+        "por_origen": nx.get("por_origen") or [],
+        "nexus_tasks": nx.get("nexus_tasks") or [],
         "top_vendedores": reps,
-        "top_leads": leads[:8],
+        "top_leads": leads[:10],
         "zero_close_reps": zero_close_reps,
         "cotizacion_count": _int(quote_stage.get("count")),
         "cotizacion_usd": round(_num(quote_stage.get("valor_usd")), 2),
         "no_contactado_count": _int(cold_stage.get("count")),
         "no_contactado_usd": round(_num(cold_stage.get("valor_usd")), 2),
         "deterministic_takeaway": (
-            f"{_int(nx_kpis.get('leads_activos'))} leads activos (${_format_money(_num(nx_kpis.get('pipeline_total_estimado_usd')))} USD "
-            f"brutos / ${_format_money(cfo['nexus_weighted_ev_usd'])} USD EV). Prioridad inmediata: cerrar "
-            f"{_int(quote_stage.get('count'))} leads en cotización (${_format_money(_num(quote_stage.get('valor_usd')))} USD) "
-            f"y activar {_int(cold_stage.get('count'))} no contactados (${_format_money(_num(cold_stage.get('valor_usd')))} USD)."
+            f"Nexus en vivo (Pablodd1/Task-Nexus-manager-upgraded): {_int(nx_kpis.get('leads_activos')):,} cuentas/leads activos "
+            f"({_int(nx_kpis.get('clientes_activos_comprando'))} comprando, {_int(nx_kpis.get('clientes_en_riesgo'))} en riesgo), "
+            f"ventas 90d ${int(_num(nx_kpis.get('ventas_90d_cop'))):,} COP, cartera vencida ${int(_num(nx_kpis.get('cartera_vencida_cop'))):,} COP "
+            f"y {_int(quote_stage.get('count'))} cotizaciones abiertas (${_format_money(_num(quote_stage.get('valor_usd')))} USD)."
         ),
     }
 

@@ -895,8 +895,11 @@
       const camsTotal = k.cameras_total || (camMin.fleet && camMin.fleet.channels_total) || 55;
       const uPhones = k.unitec_phones || 29;
       const bRenders = k.building_renders || 344;
-      const nxLeads = nxKpis.leads_activos ?? 8;
-      const nxPipe = Math.round(Number(nxKpis.pipeline_total_estimado_usd || 80900));
+      const nxLeads = Number(nxKpis.leads_activos || 0);
+      const nxBuyers = Number(nxKpis.clientes_activos_comprando || 0);
+      const nxSales90M = Math.round(Number(nxKpis.ventas_90d_cop || 0) / 1000000);
+      const nxOverdueM = Math.round(Number(nxKpis.cartera_vencida_cop || 0) / 1000000);
+      const nxTasks = Number(nxKpis.tareas_abiertas_nexus || 0);
       const sparkCnt = sparkBrief.counts || {};
       const pendingMails = sparkCnt.pending_vip_emails ?? sparkCnt.emails ?? 0;
       const topCaller = pendingInbound.length
@@ -910,28 +913,42 @@
         ? `${occ.currently_present ?? 0} present · ${occ.working_now_count ?? 0} working`
         : "2 IDEO Wi-Fi offline · awaiting LAN frames";
 
+      const nxTileEs = nxSales90M > 0
+        ? `${nxLeads.toLocaleString("en-US")} cuentas (${nxBuyers} activas) · $${nxSales90M.toLocaleString("en-US")}M COP 90d · $${nxOverdueM.toLocaleString("en-US")}M vencida`
+        : `${nxLeads.toLocaleString("en-US")} leads activos · ${nxTasks} tareas CRM`;
+      const nxTileEn = nxSales90M > 0
+        ? `${nxLeads.toLocaleString("en-US")} accounts (${nxBuyers} active) · $${nxSales90M.toLocaleString("en-US")}M COP 90d · $${nxOverdueM.toLocaleString("en-US")}M overdue`
+        : `${nxLeads.toLocaleString("en-US")} active leads · ${nxTasks} CRM tasks`;
+
       STATE.summaryItemsEs = [
         { label: "🏛️ UNITEC & Building AI", value: `${uPhones} tel. capturados · ${bRenders} renders IA` },
-        { label: "💼 Nexus CRM Pipeline", value: `${nxLeads} leads activos · $${nxPipe.toLocaleString("en-US")} USD` },
+        { label: "💼 Nexus CRM (Nuevo En Vivo)", value: nxTileEs },
         { label: "📹 55 Cámaras Hik-Connect", value: `${camsLive}/${camsTotal} en línea · ${camOccNoteEs}` },
         { label: "📌 Pendientes & Borradores", value: `${sparkCnt.tasks || 0} tareas · ${sparkCnt.calendar || 0} citas · ${pendingMails} correos · ${pendingInbound.length ? pendingInbound.length + " llamadas" : "llamadas al día"}` },
       ];
       STATE.summaryItemsEn = [
         { label: "🏛️ UNITEC & Building AI", value: `${uPhones} phone leads · ${bRenders} AI renders` },
-        { label: "💼 Nexus CRM Pipeline", value: `${nxLeads} active leads · $${nxPipe.toLocaleString("en-US")} USD` },
+        { label: "💼 Nexus CRM (Live Firestore)", value: nxTileEn },
         { label: "📹 55 Hik-Connect Cameras", value: `${camsLive}/${camsTotal} online · ${camOccNoteEn}` },
         { label: "📌 Pending & Drafts", value: `${sparkCnt.tasks || 0} tasks · ${sparkCnt.calendar || 0} events · ${pendingMails} emails · ${pendingInbound.length ? pendingInbound.length + " calls" : "calls clear"}` },
       ];
 
+      const nxSpokenEs = nxSales90M > 0
+        ? `el nuevo Nexus CRM conecta ${nxLeads} cuentas en vivo con ${nxBuyers} clientes comprando, ${nxSales90M} millones de pesos en ventas de 90 días y ${nxOverdueM} millones en cartera vencida`
+        : `el nuevo Nexus CRM registra ${nxLeads} cuentas activas`;
+      const nxSpokenEn = nxSales90M > 0
+        ? `the new Nexus CRM connects ${nxLeads} live accounts with ${nxBuyers} active buyers, ${nxSales90M} million COP in 90-day sales, and ${nxOverdueM} million COP in overdue receivables`
+        : `the new Nexus CRM holds ${nxLeads} active accounts`;
+
       // Fast, rich, real-number executive spoken briefing + clear invitation of what the CEO can command
       STATE.summaryScriptEs =
-        `Hola Juan, reporte real al minuto: UNITEC tiene ${uPhones} teléfonos capturados, Building AI suma ${bRenders} renders, y Nexus CRM registra ${nxLeads} leads por ${nxPipe} dólares. ` +
+        `Hola Juan, reporte real al minuto: UNITEC tiene ${uPhones} teléfonos capturados, Building AI suma ${bRenders} renders, y ${nxSpokenEs}. ` +
         `En cámaras tienes ${camsLive} de ${camsTotal} canales en línea. Hay ${sparkCnt.tasks || 0} tareas, ${sparkCnt.calendar || 0} citas y ${pendingMails} correos con borrador listo` +
         (pendingInbound.length ? `, más ${pendingInbound.length} llamadas entrantes de ${topCaller}. ` : `. `) +
         `Pulsa Hablar o dime qué ejecutamos: llamar, editar o enviar correos y mensajes con seguimiento en Bitácora, o controlar tu computadora y celular.`;
 
       STATE.summaryScriptEn =
-        `Hello Juan, live company briefing: UNITEC has ${uPhones} captured phones, Building AI has ${bRenders} renders, and Nexus CRM holds ${nxLeads} leads worth ${nxPipe} dollars. ` +
+        `Hello Juan, live company briefing: UNITEC has ${uPhones} captured phones, Building AI has ${bRenders} renders, and ${nxSpokenEn}. ` +
         `Cameras are ${camsLive} of ${camsTotal} online, with ${sparkCnt.tasks || 0} open tasks, ${sparkCnt.calendar || 0} calendar events, and ${pendingMails} email drafts ready` +
         (pendingInbound.length ? `, plus ${pendingInbound.length} inbound calls from ${topCaller}. ` : `. `) +
         `Click Speak or tell me what to execute: calls, emails, texts with automatic follow-up, tasks, or computer control.`;

@@ -94,7 +94,7 @@ DEFAULT_ONBOARDING = {
         {"id": "gcal", "name": "Google Calendar & Outlook", "category": "Calendars & Schedule", "connected": True, "account": "jgarcia@buildinginnovation.us", "sync_interval": "Real-time"},
         {"id": "gmail", "name": "Gmail / Brevo / Corporate Mail", "category": "Email & Draft Brain", "connected": True, "account": "jgarcia@buildinginnovation.us", "sync_interval": "Real-time"},
         {"id": "meetings", "name": "Google Meet & Zoom Intelligence", "category": "Meetings & Briefs", "connected": True, "account": "Workspace Auto-Notes", "sync_interval": "Post-call"},
-        {"id": "nexus", "name": "Nexus CRM Global & Pipelines", "category": "CRM & Sales Data", "connected": True, "account": "nexus-crm-global.ai.studio", "sync_interval": "Every 5m"},
+        {"id": "nexus", "name": "Nexus CRM (Task-Nexus-manager-upgraded)", "category": "CRM & Sales Data", "connected": True, "account": "github.com/Pablodd1/Task-Nexus-manager-upgraded (Firestore Live)", "sync_interval": "Every 5m"},
         {"id": "tasks", "name": "La Jefatura Tasks & Escalations", "category": "Task Managers & Assignments", "connected": True, "account": "24h Nudge / 48h Critical", "sync_interval": "Hourly"},
         {"id": "cameras", "name": "55 Cámaras CCTV Hik-Connect Cloud", "category": "Camera Monitoring", "connected": True, "account": "4 Sedes (USA Miami, Pick-In, Espacios, IDEO)", "sync_interval": "Live + Morning Newspaper"},
         {"id": "people", "name": "Staff Velocity & Assignment Monitor", "category": "People Monitoring", "connected": True, "account": "Juan, Jasmel, Equipo UNITEC & Building", "sync_interval": "Continuous"},
@@ -256,9 +256,10 @@ def _transcribe_audio_with_gemini(
 
 
 def _seed_if_empty():
-    s = nexus_ingest.summary()
-    if s["kpis"]["leads_activos"] == 0:
-        nexus_ingest.load_sample(os.path.join(SAMPLES, "nexus_crm.json"))
+    try:
+        nexus_ingest.sync_live_nexus()
+    except Exception:
+        pass
     # Production live mode: NEVER seed demo/mock emails into comms_brain
     behavior_brain.ensure_seeded()
     knowledge_store.ensure_demo_knowledge_seeded()
@@ -915,7 +916,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, {
                 "ok": True,
                 "service": "la-jefatura-suite",
-                "version": "20261217b",
+                "version": "20261217c",
                 "port": PORT,
                 "ceo_name": (jefesito.get_prefs() or {}).get("ceo_name", "Juan David"),
                 "alerts_pause": alerts_pause.get_pause_status(),
@@ -926,7 +927,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, {
                 "ok": True,
                 "service": "la-jefatura-suite",
-                "version": "20261217b",
+                "version": "20261217c",
                 "ts": time.time(),
             })
         elif path == "/api/alerts/pause":

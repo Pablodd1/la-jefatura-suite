@@ -97,14 +97,15 @@ def test_frontend_ui_ux_standardization_and_ios_safety():
 
     # Cache-busters bumped across all core widgets
     for wname in (
-        "lajefatura-widget.js?v=20261217b",
-        "ceo-splash-3d.js?v=20261217b",
-        "spark-copilot.js?v=20261217b",
-        "clean-workspace-ui.js?v=20261217b",
+        "lajefatura-widget.js?v=20261217c",
+        "ceo-splash-3d.js?v=20261217c",
+        "spark-copilot.js?v=20261217c",
+        "clean-workspace-ui.js?v=20261217c",
         "yellow-note-and-web-skill.js?v=20261216a",
     ):
         assert wname in demo_html, f"Expected bumped cache-buster {wname} in demo.html"
-    assert "CUR_VER = '20261217b'" in demo_html and "__LJ_BUILD_VER" in demo_html and "/api/version" in demo_html
+    assert "CUR_VER = '20261217c'" in demo_html and "__LJ_BUILD_VER" in demo_html and "/api/version" in demo_html
+    assert "nexus-crm-global.ai.studio" not in demo_html and "nexus-crm-global.ai.studio" not in demo_server
 
     # Light-theme contrast check on conectar.html (no orphaned dark neon #34d399/#7dd3fc text on limestone cream)
     assert "#34d399" not in conectar_html and "#7dd3fc" not in conectar_html
@@ -193,19 +194,33 @@ def test_faster_voice_nexus_v2_and_followup_monitor():
         sfe.DB = iso_db
         sfe._SCHEMA_READY = False
 
-        # 1. New Task-Nexus-manager-upgraded Firestore record normalization
+        # 1. New Task-Nexus-manager-upgraded Firestore record normalization (USD international + COP Colombia)
         r_push = nexus_ingest.push({
+            "users": [{"id": "u11", "name": "Camilo Andres Torres", "role": "sales", "country": "Colombia"}],
             "leads": [
                 {
-                    "id": "nx-v2-1",
+                    "id": "nx-v2-intl",
                     "nombre": "Carlos",
                     "apellido": "Restrepo",
-                    "empresa": "Constructora Andina",
-                    "pais": "Colombia",
+                    "empresa": "Chacore Intl",
+                    "pais": "Paraguay",
                     "estado": "cotizacion",
                     "valorEstimado": 42500,
-                    "assignedTo": "Juan Perez",
-                    "notas": [{"text": "Enviar muestra WPC hoy"}],
+                    "assignedTo": "u11",
+                    "notas": [{"content": "Enviar muestra WPC hoy"}],
+                },
+                {
+                    "id": "nx-v2-co",
+                    "nombre": "Marmolizados",
+                    "empresa": "Marmolizados SAS",
+                    "pais": "Colombia",
+                    "categoriaOrigen": "Base Clientes UNITEC Colombia",
+                    "segmentoCliente": "activo",
+                    "estado": "cerrado",
+                    "valorEstimado": 42000000,
+                    "ventaUltimos90Dias": 21000000,
+                    "carteraVencida": 4200000,
+                    "assignedTo": "u11",
                 },
                 {
                     "id": "nx-v2-del",
@@ -215,11 +230,16 @@ def test_faster_voice_nexus_v2_and_followup_monitor():
                     "deleted": True,
                 },
             ]
-        }, source="nexus-firestore-live")
-        assert r_push["ok"] is True and r_push["leads"] == 1
-        s_nx = nexus_ingest.summary()
-        assert s_nx["kpis"]["leads_activos"] == 1 and s_nx["kpis"]["pipeline_total_estimado_usd"] == 42500.0
+        }, source="task-nexus-firestore-live", replace_all=True)
+        assert r_push["ok"] is True and r_push["leads"] == 2
+        s_nx = nexus_ingest.summary(auto_sync=False)
+        assert s_nx["kpis"]["leads_activos"] == 2
+        assert s_nx["kpis"]["pipeline_internacional_usd"] == 42500.0
+        assert s_nx["kpis"]["ventas_90d_cop"] == 21000000.0
+        assert s_nx["kpis"]["cartera_vencida_cop"] == 4200000.0
+        assert s_nx["top_vendedores"][0]["nombre"] == "Camilo Andres Torres"
         assert s_nx["sync_status"]["new_repo"] == "github.com/Pablodd1/Task-Nexus-manager-upgraded"
+        assert s_nx["sync_status"]["legacy_nexus_retired"] is True
 
         # 2. Outbound send creates followup + active reminder + pending task
         import knowledge_store
