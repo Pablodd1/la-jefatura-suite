@@ -134,17 +134,20 @@ _CONN_PENDING_TTL_SEC = 45.0
 def _run_parallel_email_sync(limit: int = 10, include_sent: bool = False, timeout: int = 8) -> tuple[dict, dict]:
     """Run Gmail and extra IMAP provider syncs in parallel with tight timeouts (Vercel proxy-safe)."""
     from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        f_g = pool.submit(google_workspace.sync_gmail_and_calendar, limit, include_sent, timeout)
-        f_e = pool.submit(google_workspace.sync_extra_email_providers, limit, False, timeout)
+    pool = ThreadPoolExecutor(max_workers=2)
+    f_g = pool.submit(google_workspace.sync_gmail_and_calendar, limit, include_sent, timeout)
+    f_e = pool.submit(google_workspace.sync_extra_email_providers, limit, False, timeout)
+    try:
         try:
-            g_res = f_g.result(timeout=timeout + 8)
+            g_res = f_g.result(timeout=timeout + 4)
         except Exception as e:
-            g_res = {"ok": False, "synced_emails": 0, "errors": [f"Gmail timeout: {e}"], "status": "timeout"}
+            g_res = {"ok": False, "synced_emails": 0, "errors": [f"Gmail timeout: {e or 'exceeded deadline'}"], "status": "timeout"}
         try:
-            ex_res = f_e.result(timeout=timeout + 6)
+            ex_res = f_e.result(timeout=timeout + 2)
         except Exception as e:
-            ex_res = {"error": f"Extra IMAP timeout: {e}"}
+            ex_res = {"error": f"Extra IMAP timeout: {e or 'exceeded deadline'}"}
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
     return g_res, ex_res
 
 

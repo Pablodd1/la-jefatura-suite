@@ -277,6 +277,34 @@ def _infer_email_company(sender: str, subject: str, body: str = "") -> str:
     return "general"
 
 
+def _fetch_recent_uids(M, sel_data, limit: int) -> list[bytes]:
+    """Fetch only the newest `limit` UIDs using IMAP sequence range (avoids downloading 20k+ UIDs on Gmail)."""
+    total = 0
+    if sel_data and sel_data[0]:
+        try:
+            total = int(sel_data[0])
+        except Exception:
+            total = 0
+    if total > 0 and limit > 0:
+        start = max(1, total - limit + 1)
+        try:
+            typ, fdata = M.fetch(f"{start}:{total}", "(UID)")
+            if typ == "OK" and fdata:
+                found = []
+                for row in fdata:
+                    raw = row[0] if isinstance(row, tuple) else row
+                    if isinstance(raw, (bytes, bytearray)):
+                        m_u = re.search(rb"\bUID\s+(\d+)", raw)
+                        if m_u:
+                            found.append(m_u.group(1))
+                if found:
+                    return found[-limit:]
+        except Exception:
+            pass
+    _, data = M.uid("search", None, "ALL")
+    return (data[0].split() if data and data[0] else [])[-limit:]
+
+
 def sync_gmail_and_calendar(limit: int = 25, include_sent: bool = True, timeout: int = 10) -> dict:
     """
     Connects to Gmail (via IMAP SSL 993 using stable UIDs) and Google Calendar (via iCal):
@@ -302,9 +330,8 @@ def sync_gmail_and_calendar(limit: int = 25, include_sent: bool = True, timeout:
             M = imaplib.IMAP4_SSL("imap.gmail.com", 993, timeout=timeout)
             M.login(addr, app_pw)
             # CRITICAL: readonly=True (IMAP EXAMINE) + BODY.PEEK[] so reading in El Jefecito NEVER marks Gmail emails as Read (\Seen)
-            M.select("INBOX", readonly=True)
-            typ, data = M.uid("search", None, "ALL")
-            uids = (data[0].split() if data and data[0] else [])[-limit:]
+            _, sel_data = M.select("INBOX", readonly=True)
+            uids = _fetch_recent_uids(M, sel_data, limit)
             known_in = comms_brain.existing_msg_ids([f"gmail-uid-{u.decode()}" for u in uids]) if hasattr(comms_brain, "existing_msg_ids") else set()
             for uid in reversed(uids):
                 tid = f"gmail-uid-{uid.decode()}"
@@ -344,10 +371,9 @@ def sync_gmail_and_calendar(limit: int = 25, include_sent: bool = True, timeout:
             if include_sent:
                 for sent_box in ('"[Gmail]/Sent Mail"', '"[Gmail]/Enviados"', "Sent"):
                     try:
-                        st_sel, _ = M.select(sent_box, readonly=True)
+                        st_sel, s_sel_data = M.select(sent_box, readonly=True)
                         if st_sel == "OK":
-                            _, sdata = M.uid("search", None, "ALL")
-                            suids = (sdata[0].split() if sdata and sdata[0] else [])[-25:]
+                            suids = _fetch_recent_uids(M, s_sel_data, 25)
                             known_sent = comms_brain.existing_msg_ids([f"gmail-sent-uid-{u.decode()}" for u in suids]) if hasattr(comms_brain, "existing_msg_ids") else set()
                             for suid in reversed(suids):
                                 stid = f"gmail-sent-uid-{suid.decode()}"
@@ -560,9 +586,8 @@ def _sync_imap_mailbox(provider: str, addr: str, pw: str, imap_host: str, imap_p
         M = imaplib.IMAP4_SSL(imap_host, int(imap_port or 993), timeout=timeout)
         M.login(addr, pw)
         # CRITICAL: readonly=True (IMAP EXAMINE) + BODY.PEEK[] so external mail inbox unread status is NEVER altered
-        M.select("INBOX", readonly=True)
-        typ, data = M.uid("search", None, "ALL")
-        uids = (data[0].split() if data and data[0] else [])[-limit:]
+        _, sel_data = M.select("INBOX", readonly=True)
+        uids = _fetch_recent_uids(M, sel_data, limit)
         prefix = "gmail-juan-uid" if provider == "gmail" else f"{provider}-uid"
         known = comms_brain.existing_msg_ids([f"{prefix}-{u.decode()}" for u in uids]) if hasattr(comms_brain, "existing_msg_ids") else set()
         for uid in reversed(uids):
