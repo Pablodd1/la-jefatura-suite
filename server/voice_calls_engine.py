@@ -565,7 +565,7 @@ def _xml_esc(val: str) -> str:
     )
 
 
-def _try_twilio_outbound_call(to_phone: str, objective: str, contact_name: str, executive_label: str = "Juan David García en La Jefatura") -> Dict[str, Any]:
+def _try_twilio_outbound_call(to_phone: str, objective: str, contact_name: str, executive_label: str = "Juan David García en La Jefatura", script_prompt: str = "") -> Dict[str, Any]:
     """
     Places a real outbound phone call with dual-channel stereo recording + spoken recipient feedback webhook via:
       1a. Telnyx Voice AI Assistants API v2 (if TELNYX_AI_ASSISTANT_ID is set — full 2-way natural AI conversation + recording + post-call transcript webhook)
@@ -618,6 +618,8 @@ def _try_twilio_outbound_call(to_phone: str, objective: str, contact_name: str, 
                 "AIAssistantDynamicVariables": {
                     "contact_name": contact_name,
                     "objective": objective,
+                    "script_prompt": (script_prompt or objective)[:1200],
+                    "screening_reason": (objective.split(".")[0] or objective)[:140].strip(),
                     "executive_name": executive_label,
                 },
                 "Record": "true",
@@ -1096,7 +1098,7 @@ def initiate_ai_phone_call(
     twilio_res = (
         grok_res
         if grok_res.get("live_dispatched")
-        else (_try_twilio_outbound_call(c_phone, obj, c_name, executive_label=exec_lbl) if auto_execute else {"live_dispatched": False})
+        else (_try_twilio_outbound_call(c_phone, obj, c_name, executive_label=exec_lbl, script_prompt=script) if auto_execute else {"live_dispatched": False})
     )
     live_dispatched = bool(twilio_res.get("live_dispatched"))
     now = _now_iso()

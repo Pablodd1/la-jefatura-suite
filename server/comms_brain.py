@@ -163,9 +163,9 @@ def ingest(channel, direction, contact, text, msg_id=None, thread_id=None,
               (mid, channel, direction, contact, text, time.time(),
                thread_id or mid, needs_reply, 1 if direction == "out_owner" else 0))
     c.commit()
+    c.close()
     if direction == "out_owner":
         learn()
-    c.close()
     audit("connector", "ingest", "message", mid,
           {"channel": channel, "direction": direction, "duplicate": False})
     return {"id": mid, "needs_reply": needs_reply}
