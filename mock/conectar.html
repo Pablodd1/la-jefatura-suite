@@ -122,7 +122,7 @@
   <div class="topbar">
     <div>
       <h1>⚙️ Conectar La Jefatura &amp; El Jefesito (Paso a Paso en Español)</h1>
-      <p>Portal exclusivo para <b>Juan David García (CEO)</b> · Sigue solo los 4 pasos pendientes abajo.</p>
+      <p>Portal exclusivo para <b>Juan David García (CEO)</b> · Sigue los 6 pasos pendientes abajo.</p>
     </div>
     <div class="row" style="margin-top:0">
       <a class="btn" href="/demo.html">📊 Ir al Panel Ejecutivo</a>
@@ -548,8 +548,9 @@ async function loadDeviceSummary() {
     const d = await r.json();
     const el = document.getElementById('badgeDevices');
     if (el && d && d.counts) {
-      el.textContent = `🟢 ${d.counts.machines_online || 0} ONLINE / ${d.counts.machines_total || 0} TOTAL`;
-      el.className = 'pill ' + ((d.counts.machines_online || 0) > 0 ? 'ok' : 'warn');
+      const onlineCnt = Number(d.counts.machines_online || 0);
+      el.textContent = `${onlineCnt > 0 ? '🟢' : '🟡'} ${onlineCnt} ONLINE / ${d.counts.machines_total || 0} TOTAL`;
+      el.className = 'pill ' + (onlineCnt > 0 ? 'ok' : 'warn');
     }
   } catch (e) {}
 }

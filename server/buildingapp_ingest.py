@@ -468,12 +468,33 @@ def push(payload: dict, token: str = "") -> dict:
     return {"ok": True, "source": base["source"], "stored_ts": time.time()}
 
 
+_BAPP_BG_LOCK = __import__("threading").Lock()
+_BAPP_BG_LAST_TRY = 0.0
+MAX_SNAPSHOT_AGE_SEC = 600.0
+
+
 def summary(force_live: bool = False) -> dict:
+    global _BAPP_BG_LAST_TRY
     c = _db()
     row = c.execute("SELECT payload_json, ts FROM buildingapp_snapshots ORDER BY id DESC LIMIT 1").fetchone()
     c.close()
     if not row or force_live:
         return sync_from_live()
+    snap_ts = float(row[1] or 0)
+    if (time.time() - snap_ts) > MAX_SNAPSHOT_AGE_SEC and (time.time() - _BAPP_BG_LAST_TRY) > 120.0:
+        if _BAPP_BG_LOCK.acquire(blocking=False):
+            _BAPP_BG_LAST_TRY = time.time()
+            def _bg():
+                try:
+                    sync_from_live()
+                except Exception:
+                    pass
+                finally:
+                    try:
+                        _BAPP_BG_LOCK.release()
+                    except Exception:
+                        pass
+            __import__("threading").Thread(target=_bg, daemon=True, name="buildingapp-ttl-refresh").start()
     return json.loads(row[0])
 
 

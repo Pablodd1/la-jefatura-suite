@@ -146,8 +146,10 @@
 
   // 6. Client-side JS errors & unhandled promise rejections
   window.addEventListener("error", function (ev) {
+    const msg = String(ev.message || "").slice(0, 200);
+    if (/ResizeObserver loop/i.test(msg)) return;
     send("js_error", {
-      message: String(ev.message || "").slice(0, 200),
+      message: msg,
       filename: String(ev.filename || "").slice(-80),
       lineno: ev.lineno || 0,
       colno: ev.colno || 0,

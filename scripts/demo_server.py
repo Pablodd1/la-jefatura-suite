@@ -126,9 +126,12 @@ def _save_onboarding(payload: dict):
 
 _EMAIL_SYNC_LOCK = threading.Lock()
 _LAST_EMAIL_AUTO_SYNC_TS = 0.0
+_CONN_PENDING_LOCK = threading.Lock()
+_CONN_PENDING_CACHE: dict = {"ts": 0.0, "payload": None}
+_CONN_PENDING_TTL_SEC = 45.0
 
 
-def _maybe_auto_refresh_emails(force: bool = False, min_interval_sec: float = 120.0) -> None:
+def _maybe_auto_refresh_emails(force: bool = False, min_interval_sec: float = 60.0) -> None:
     """Keep Email & Unified Comms fresh automatically (strictly unread-safe IMAP readonly + BODY.PEEK[])."""
     global _LAST_EMAIL_AUTO_SYNC_TS
     now = time.time()
@@ -141,8 +144,8 @@ def _maybe_auto_refresh_emails(force: bool = False, min_interval_sec: float = 12
         global _LAST_EMAIL_AUTO_SYNC_TS
         try:
             _LAST_EMAIL_AUTO_SYNC_TS = time.time()
-            google_workspace.sync_gmail_and_calendar(limit=12)
-            google_workspace.sync_extra_email_providers(limit=8)
+            google_workspace.sync_gmail_and_calendar(limit=25)
+            google_workspace.sync_extra_email_providers(limit=15)
         except Exception:
             pass
         finally:
@@ -468,10 +471,13 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                 else:
                     prov = "gmail"
                 item["provider"] = prov
+                cleaned_sum = google_workspace.clean_email_preview(str(item.get("summary") or ""), max_len=360)
+                item["summary"] = cleaned_sum or str(item.get("subject") or "")
+                item["snippet"] = item["summary"]
                 item["triage"] = google_workspace.classify_email_gatekeeper(
                     str(item.get("sender") or ""),
                     str(item.get("subject") or ""),
-                    str(item.get("summary") or ""),
+                    cleaned_sum,
                 )
                 enriched.append(item)
             self._send(200, {"emails": enriched})
@@ -487,6 +493,14 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, audit_ledger.list_events(category=cat, query=q_str, limit=lim))
             return
         if path == "/api/connections/pending":
+            force_conn = (qs.get("refresh") or ["0"])[0] == "1"
+            now_c = time.time()
+            with _CONN_PENDING_LOCK:
+                cached_p = _CONN_PENDING_CACHE.get("payload")
+                cached_ts = float(_CONN_PENDING_CACHE.get("ts") or 0.0)
+            if not force_conn and cached_p is not None and (now_c - cached_ts) < _CONN_PENDING_TTL_SEC:
+                self._send(200, cached_p)
+                return
             import computer_control_bridge
             ep = google_workspace.list_email_providers_status() or {}
             provs = ep.get("providers") or {}
@@ -685,7 +699,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             c_ok = sum(1 for c in conns if c["status"] == "connected")
             c_pend = sum(1 for c in conns if c["status"] == "pending")
             c_act = sum(1 for c in conns if c["status"] == "action_required")
-            self._send(200, {
+            conn_payload = {
                 "ok": True,
                 "counts": {
                     "total": c_tot,
@@ -695,7 +709,11 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                     "pending_total": c_pend + c_act,
                 },
                 "connections": conns,
-            })
+            }
+            with _CONN_PENDING_LOCK:
+                _CONN_PENDING_CACHE["ts"] = time.time()
+                _CONN_PENDING_CACHE["payload"] = conn_payload
+            self._send(200, conn_payload)
             return
         if path == "/api/dev_escalations":
             self._send(200, {"escalations": knowledge_store.list_dev_escalations()})
@@ -977,7 +995,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, {
                 "ok": True,
                 "service": "la-jefatura-suite",
-                "version": "20261218c",
+                "version": "20261218d",
                 "port": PORT,
                 "ceo_name": (jefesito.get_prefs() or {}).get("ceo_name", "Juan David"),
                 "alerts_pause": alerts_pause.get_pause_status(),
@@ -988,7 +1006,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, {
                 "ok": True,
                 "service": "la-jefatura-suite",
-                "version": "20261218c",
+                "version": "20261218d",
                 "ts": time.time(),
             })
         elif path == "/api/alerts/pause":
@@ -1483,9 +1501,10 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, res)
         elif path == "/api/google/sync":
             g_res = google_workspace.sync_gmail_and_calendar(
-                limit=int(body.get("max_emails") or body.get("limit") or 12))
-            extra_res = google_workspace.sync_extra_email_providers(limit=8)
+                limit=int(body.get("max_emails") or body.get("limit") or 25))
+            extra_res = google_workspace.sync_extra_email_providers(limit=15)
             g_res["extra_providers"] = extra_res
+            g_res["providers"] = google_workspace.list_email_providers_status()
             self._send(200, g_res)
         elif path == "/api/crm/twenty/sync":
             res = twenty_crm_sync.sync_from_twenty(
@@ -2357,7 +2376,20 @@ if __name__ == "__main__":
             camera_report.start_scheduler()
             daily_brief_pusher.start_scheduler()
             daily_company_reports.start_daily_company_scheduler()
-            google_workspace.start_realtime_sync_loop(180)
+            google_workspace.start_realtime_sync_loop(60)
+            def _saas_live_loop():
+                time.sleep(15)
+                while True:
+                    try:
+                        unitec_ingest.sync_from_live()
+                    except Exception:
+                        pass
+                    try:
+                        buildingapp_ingest.sync_from_live()
+                    except Exception:
+                        pass
+                    time.sleep(600)
+            threading.Thread(target=_saas_live_loop, daemon=True, name="saas-live-ttl-sync").start()
             import spark_followup_engine
             spark_followup_engine.start_sweeper(60)
             import telegram_inbound

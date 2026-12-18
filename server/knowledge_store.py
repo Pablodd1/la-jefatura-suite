@@ -115,14 +115,15 @@ def add_meeting_summary(summary: str, title: str = "", attendees: str = "", acti
 
 
 def add_email_summary(summary: str, sender: str = "", subject: str = "", source: str = "ingest",
-                      company: str = "all") -> dict:
+                      company: str = "all", ts: float | None = None) -> dict:
     summary = _clean(summary, 8000)
     if not summary:
         return {"ok": False, "error": "empty summary"}
     eid = "E-" + uuid.uuid4().hex[:8]
+    stamp = float(ts) if ts else time.time()
     c = _db()
     c.execute("INSERT INTO email_summaries VALUES(?,?,?,?,?,?,?)",
-              (eid, time.time(), _clean(sender, 300), _clean(subject, 500), summary, source, company))
+              (eid, stamp, _clean(sender, 300), _clean(subject, 500), summary, source, company))
     c.commit(); c.close()
     return {"ok": True, "id": eid, "subject": subject}
 

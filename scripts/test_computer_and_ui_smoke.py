@@ -97,14 +97,14 @@ def test_frontend_ui_ux_standardization_and_ios_safety():
 
     # Cache-busters bumped across all core widgets
     for wname in (
-        "lajefatura-widget.js?v=20261218c",
-        "ceo-splash-3d.js?v=20261218c",
-        "spark-copilot.js?v=20261218c",
-        "clean-workspace-ui.js?v=20261218c",
+        "lajefatura-widget.js?v=20261218d",
+        "ceo-splash-3d.js?v=20261218d",
+        "spark-copilot.js?v=20261218d",
+        "clean-workspace-ui.js?v=20261218d",
         "yellow-note-and-web-skill.js?v=20261216a",
     ):
         assert wname in demo_html, f"Expected bumped cache-buster {wname} in demo.html"
-    assert "CUR_VER = '20261218c'" in demo_html and "__LJ_BUILD_VER" in demo_html and "/api/version" in demo_html
+    assert "CUR_VER = '20261218d'" in demo_html and "__LJ_BUILD_VER" in demo_html and "/api/version" in demo_html
     assert "nexus-crm-global.ai.studio" not in demo_html and "nexus-crm-global.ai.studio" not in demo_server
 
     # Light-theme contrast check on conectar.html (no orphaned dark neon #34d399/#7dd3fc text on limestone cream)
@@ -348,6 +348,32 @@ def test_faster_voice_nexus_v2_and_followup_monitor():
         assert probe_aq["live_probe"]["reply_preview"] == "OK_AQ"
         assert any("aiplatform.googleapis.com" in u for u, _ in call_urls)
         assert any("generativelanguage.googleapis.com" in u for u, _ in call_urls)
+
+    # 6. Email HTML sanitizer, Date header parser, honest Hotmail status & TTL refresh
+    import time as _t
+    import google_workspace, unitec_ingest, buildingapp_ingest
+    from email.message import EmailMessage
+
+    dirty = "[NEWSLETTER_DIGEST] <!DOCTYPE html><html><head><style>ul {margin: 0 !important;}</style></head><body><p>Hola Juan,&zwnj; cierre &amp; ventas</p></body></html>"
+    cleaned = google_workspace.clean_email_preview(dirty)
+    assert "<" not in cleaned and "margin" not in cleaned and "NEWSLETTER_DIGEST" not in cleaned
+    assert "Hola Juan" in cleaned and "cierre & ventas" in cleaned
+
+    em_msg = EmailMessage()
+    em_msg["Date"] = "Fri, 18 Dec 2026 15:00:00 -0500"
+    parsed_ts = google_workspace._parse_email_date_ts(em_msg)
+    assert parsed_ts > 1797000000 and parsed_ts <= _t.time() + 1
+
+    with mock.patch("google_workspace._load_extra_accounts", return_value={
+        "hotmail": {"email_address": "j@hotmail.com", "password": "pw", "connected": True, "forwarding_to_gmail": False, "last_sync_status": "error: Hotmail IMAP: b'Basic authentication is disabled.'"},
+        "hostinger": {"email_address": "ceo@example.com", "password": "pw", "connected": True, "last_sync_status": "ok"},
+    }):
+        ps = google_workspace.list_email_providers_status()["providers"]
+        assert ps["hotmail"]["connected"] is False and ps["hotmail"]["auth_blocked"] is True
+        assert ps["hostinger"]["connected"] is True and ps["hostinger"]["auth_blocked"] is False
+
+    assert unitec_ingest.MAX_SNAPSHOT_AGE_SEC == 600.0
+    assert buildingapp_ingest.MAX_SNAPSHOT_AGE_SEC == 600.0
 
     print("PASS: test_faster_voice_nexus_v2_and_followup_monitor")
 

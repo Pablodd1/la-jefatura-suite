@@ -1857,7 +1857,7 @@
           <span class="tag ok" style="font-size:10px">PASO 3 · ACCIÓN Y RESPUESTA A TODA COMUNICACIÓN</span>
           <h3 style="margin:4px 0 0;font-size:15.5px;font-weight:900;color:var(--txt)">📬 Comunicación al CEO · Responder por Texto, Correo o Llamada + Seguimiento</h3>
         </div>
-        <button type="button" class="lj-mini-btn" onclick="window.loadCeoUnifiedComms && window.loadCeoUnifiedComms()">🔄 Actualizar Bandeja</button>
+        <button type="button" class="lj-mini-btn" onclick="window.loadCeoUnifiedComms && window.loadCeoUnifiedComms(true); window.loadCsuiteCockpit && window.loadCsuiteCockpit(true);">🔄 Actualizar Bandeja</button>
       </div>
 
       <!-- Barra de envío directo multicanal -->
@@ -2783,7 +2783,7 @@
   <a href="/website" target="_blank" rel="noopener" class="btn ghost sm" id="footerWebsiteBtn" style="text-decoration:none" title="Abrir Sitio Web Oficial de La Jefatura">🌐 Sitio Web</a>
 </div>
 
-<script src="/widgets/lajefatura-widget.js?v=20261218c"></script>
+<script src="/widgets/lajefatura-widget.js?v=20261218d"></script>
 <script>
 /* ── 100% Real Audited Multi-Company Dataset (Zero Mock Data — We Are Live) ── */
 const COMPANIES = [
@@ -8860,7 +8860,7 @@ setTimeout(() => {
   }
 })();
 </script>
-<script src="/widgets/ceo-splash-3d.js?v=20261218c"></script>
+<script src="/widgets/ceo-splash-3d.js?v=20261218d"></script>
 <script src="/widgets/live-review-beacon.js?v=1"></script>
 <style id="lj5themes">
 html[data-theme="swiss"]:root,html[data-theme="swiss"] body,html[data-theme="swiss"] body.ardena-light-glass{--bg:#f5f6f8 !important;--panel:#ffffff !important;--panel2:#f8f9fb !important;--panel3:#eef1f5 !important;--inset:#eef1f5 !important;--hair:rgba(15,23,42,.12) !important;--txt:#0f172a !important;--txt2:#334155 !important;--dim:#475569 !important;--acc:#0284c7 !important;--ok:#059669 !important;--warn:#d97706 !important;--crit:#dc2626 !important;--onacc:#ffffff !important;--hdr:rgba(255,255,255,.96) !important;--acc2:#0284c7 !important;--nav:rgba(255,255,255,.96) !important;--vio:#eef1f5 !important;}
@@ -9109,14 +9109,14 @@ code,pre,.lj-kbd{font-family:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,
     }).join('');
   };
 
-  window.loadCeoUnifiedComms = function(){
+  window.loadCeoUnifiedComms = function(force){
     var grid = document.getElementById('ceoCommsCardsGrid');
     if (!grid) return;
     Promise.all([
       fetch('/api/calls').then(function(r){ return r.json(); }).catch(function(){ return {}; }),
       fetch('/api/whatsapp/bridge_status').then(function(r){ return r.json(); }).catch(function(){ return {}; }),
       fetch('/api/meetings').then(function(r){ return r.json(); }).catch(function(){ return {}; }),
-      fetch('/api/emails').then(function(r){ return r.json(); }).catch(function(){ return {}; })
+      fetch('/api/emails' + (force ? '?refresh=1' : '')).then(function(r){ return r.json(); }).catch(function(){ return {}; })
     ]).then(function(res){
       var calls = (res[0] && res[0].calls) || [];
       var wa = res[1] || {};
@@ -9184,7 +9184,7 @@ code,pre,.lj-kbd{font-family:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,
           badge: '✉️ CORREO RECIBIDO',
           tone: 'crit',
           title: (em.subject || 'Correo al CEO') + ' · ' + (em.sender || em.from || ''),
-          body: String(em.snippet || em.body || '').slice(0, 170),
+          body: String(em.snippet || em.summary || em.body || '').replace(/^\s*\[[A-Z_]+\]\s*/i, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 170),
           target: em.sender || em.from || 'Contacto Email',
           draft: 'Gracias por escribir. He revisado los datos y aprobado el siguiente paso; mi asistente dará seguimiento puntual.',
           extraLink: ''
@@ -9385,12 +9385,12 @@ code,pre,.lj-kbd{font-family:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,
   else window.loadCameraCvDeepPanel();
 })();
 </script>
-<script src="/widgets/spark-copilot.js?v=20261218c"></script>
-<script src="/widgets/clean-workspace-ui.js?v=20261218c"></script>
+<script src="/widgets/spark-copilot.js?v=20261218d"></script>
+<script src="/widgets/clean-workspace-ui.js?v=20261218d"></script>
 <script src="/widgets/yellow-note-and-web-skill.js?v=20261216a"></script>
 <script>
 (function(){
-  var CUR_VER = '20261218c';
+  var CUR_VER = '20261218d';
   window.__LJ_BUILD_VER = CUR_VER;
   function _checkPortalBuild(){
     try {
@@ -9412,6 +9412,11 @@ code,pre,.lj-kbd{font-family:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,
   }
   document.addEventListener('visibilitychange', function(){ if (!document.hidden) _checkPortalBuild(); });
   setInterval(_checkPortalBuild, 180000);
+  setInterval(function(){
+    if (document.visibilityState === 'visible' && typeof window.loadCsuiteCockpit === 'function') {
+      window.loadCsuiteCockpit(false);
+    }
+  }, 60000);
 })();
 </script>
 </body>

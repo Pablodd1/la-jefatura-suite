@@ -265,8 +265,8 @@
     }
     .lj-wtab-badge:empty { display: none; }
     .lj-wtab.active .lj-wtab-badge {
-      background: rgba(255, 255, 255, 0.24);
-      color: var(--onacc);
+      background: rgba(0, 0, 0, 0.24);
+      color: #ffffff;
     }
 
     /* Compact "Más ▾" Dropdown for Secondary Admin Views */
@@ -1098,6 +1098,8 @@
   }
 
   function refreshLivePaneBadges() {
+    if (UI_STATE._badgePollInFlight) return;
+    UI_STATE._badgePollInFlight = true;
     Promise.all([
       fetch("/api/assistant/queue").then((r) => r.json()).catch(() => ({})),
       fetch("/api/emails").then((r) => r.json()).catch(() => ({ emails: [] })),
@@ -1168,8 +1170,21 @@
 
       if (UI_STATE.activeView === "home") {
         renderHomeExtremities(q, em, tx, wa, cl, cam, intel);
+      } else if (UI_STATE.activeView === "tab:comms") {
+        const ae = document.activeElement;
+        const paneEl = document.getElementById("pane-comms");
+        const isTyping = ae && paneEl && paneEl.contains(ae) && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName);
+        if (!isTyping && em && Array.isArray(em.emails)) {
+          const prevHead = (UI_STATE.emailsCache[0] && UI_STATE.emailsCache[0].id) || "";
+          const nextHead = (em.emails[0] && em.emails[0].id) || "";
+          if (em.emails.length !== UI_STATE.emailsCache.length || prevHead !== nextHead) {
+            renderCleanEmailHub(false);
+          }
+        }
       }
-    }).catch(() => {});
+    }).catch(() => {}).finally(() => {
+      UI_STATE._badgePollInFlight = false;
+    });
   }
 
   // ───────────────────────────────────────────────────────────────────────────
@@ -1299,7 +1314,7 @@
       {
         title: "✉️ Correos (Gmail/Hotmail/Hostinger)",
         metric: `${(em && em.emails || []).length} Correos`,
-        status: gSt && gSt.gmail_connected ? `Gmail en vivo · Sync: ${esc(gSt.last_sync_human || gSt.last_sync_status || "ok")}` : "Gmail pendiente de conexión",
+        status: gSt && gSt.gmail_connected ? `Gmail en vivo · Sync: ${esc(fmtDateTs(gSt.last_sync_ts) || gSt.last_sync_human || gSt.last_sync_status || "ok")}` : "Gmail pendiente de conexión",
         cls: gSt && gSt.gmail_connected ? "ok" : "warn",
         badge: gSt && gSt.gmail_connected ? "SYNC REAL" : "PENDIENTE",
         view: "tab:comms",
@@ -4052,37 +4067,62 @@
   // ───────────────────────────────────────────────────────────────────────────
   // 5. Clean EMAIL Hub (`#pane-comms`: Gmail + Hotmail + Hostinger + Realtime Sync)
   // ───────────────────────────────────────────────────────────────────────────
+  function cleanEmailPreviewClient(raw) {
+    return String(raw || "")
+      .replace(/^\s*\[(?:VIP_HUMAN|NEWSLETTER_DIGEST|AUTOMATED_RECEIPT)\]\s*/i, "")
+      .replace(/<style[\s\S]*?<\/style>/gi, " ")
+      .replace(/<script[\s\S]*?<\/script>/gi, " ")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/&zwnj;|&nbsp;|&zwj;/gi, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
   function renderCleanEmailHub(forceRefresh = false) {
     const pane = document.getElementById("pane-comms");
     if (!pane) return;
 
     Promise.all([
-      fetch("/api/emails" + (forceRefresh ? "?refresh=1" : "")).then((r) => r.json()).catch(() => ({ emails: [] })),
-      fetch("/api/emails/providers").then((r) => r.json()).catch(() => null),
-      fetch("/api/assistant/queue").then((r) => r.json()).catch(() => ({ sparks: [] })),
+      fetch("/api/emails" + (forceRefresh ? "?refresh=1" : "")).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      fetch("/api/emails/providers").then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      fetch("/api/assistant/queue").then((r) => (r.ok ? r.json() : { sparks: [] })).catch(() => ({ sparks: [] })),
     ]).then(([eData, pData, qData]) => {
-      UI_STATE.emailProviders = pData;
-      const liveEmails = (eData.emails || []).map((em) => ({
-        id: em.id,
-        sender: em.sender || "Remitente",
-        subject: em.subject || "(Sin asunto)",
-        body: em.summary || "",
-        company: em.company || "all",
-        provider: (em.provider || "gmail").toLowerCase(),
-        triage: em.triage || "vip_human",
-        source: em.source || "gmail",
-        ts: em.ts,
-        status: "pending",
-        draft: `Gracias por escribir sobre «${em.subject || "tu mensaje"}». Lo revisé y confirmamos seguimiento puntual.\n\nCordialmente,\nJuan David García`,
-      }));
+      if (pData) UI_STATE.emailProviders = pData;
+      if (!eData || !Array.isArray(eData.emails)) {
+        UI_STATE.emailSyncNote = "⚠️ Error temporal cargando /api/emails — mostrando últimos correos guardados.";
+        paintEmailSplit(pane);
+        return;
+      }
+      const liveEmails = eData.emails.map((em) => {
+        const tri = em.triage || "vip_human";
+        const isNoise = tri === "newsletter_digest" || tri === "automated_receipt";
+        return {
+          id: em.id,
+          sender: em.sender || "Remitente",
+          subject: em.subject || "(Sin asunto)",
+          body: cleanEmailPreviewClient(em.snippet || em.summary || ""),
+          company: em.company || "all",
+          provider: (em.provider || "gmail").toLowerCase(),
+          triage: tri,
+          source: em.source || "gmail",
+          ts: em.ts,
+          status: "pending",
+          draft: isNoise
+            ? ""
+            : `Gracias por escribir sobre «${em.subject || "tu mensaje"}». Lo revisé y confirmamos seguimiento puntual.\n\nCordialmente,\nJuan David García`,
+        };
+      });
       const sparkMap = new Map((qData.sparks || []).filter((s) => s.kind === "email_followup").map((s) => [s.fingerprint, s]));
       liveEmails.forEach((em) => {
         const sp = sparkMap.get("email:" + em.id);
-        if (sp && sp.draft_text) em.draft = sp.draft_text;
+        if (sp && sp.draft_text && em.triage === "vip_human") em.draft = sp.draft_text;
       });
       UI_STATE.emailsCache = liveEmails;
       const bEl = document.getElementById("wtBadgeEmail");
-      if (bEl) bEl.textContent = String(liveEmails.length);
+      if (bEl) {
+        const vCnt = liveEmails.filter((x) => (x.triage || "vip_human") === "vip_human").length;
+        bEl.textContent = vCnt ? `${vCnt} VIP` : String(liveEmails.length);
+      }
       paintEmailSplit(pane);
     });
   }
@@ -4120,6 +4160,30 @@
     const hP = pInfo.hotmail || {};
     const hoP = pInfo.hostinger || {};
     const calOk = !!(UI_STATE.emailProviders && UI_STATE.emailProviders.calendar_connected);
+    const hmBlocked = !!(hP.auth_blocked || (String(hP.last_sync_status || "").toLowerCase().includes("disabled") && !hP.forwarding_to_gmail));
+    const hmOk = !!(hP.connected && !hmBlocked);
+    const hoOk = !!(hoP.connected && !hoP.auth_blocked);
+    const gmSyncLbl = gP.last_sync_ts ? fmtDateTs(gP.last_sync_ts) : (gP.last_sync_human || "Nunca");
+    const hoSyncLbl = hoP.last_sync_ts ? fmtDateTs(hoP.last_sync_ts) : (hoP.last_sync_human || "Nunca");
+
+    const buildRowsHtml = (rows) => rows.length ? rows.map((em, i) => {
+      const trTag = em.triage === "newsletter_digest" ? "NEWS" : (em.triage === "automated_receipt" ? "RECIBO" : "VIP");
+      const trCls = em.triage === "vip_human" ? "ok" : "warn";
+      return `
+      <button type="button" class="lj-item-row ${i === UI_STATE.selectedEmailIdx ? "selected" : ""}" data-eidx="${i}">
+        <div class="lj-item-top">
+          <span class="lj-item-sender">${esc(em.sender.replace(/<[^>]+>/g, "").trim())}</span>
+          <span style="display:inline-flex;gap:4px"><span class="lj-sem ${trCls}" style="font-size:8.5px;padding:1px 5px">${trTag}</span><span class="lj-sem ${em.status === "sent" ? "ok" : "warn"}" style="font-size:9px;padding:1px 6px">${esc(em.provider.toUpperCase())}</span></span>
+        </div>
+        <div class="lj-item-subj">${esc(em.subject)}</div>
+        <div class="lj-item-prev">${esc(em.body.slice(0, 95))}</div>
+      </button>`;
+    }).join("") : `
+      <div class="muted" style="padding:14px;font-size:12px;line-height:1.5">
+        ${UI_STATE.emailProviderFilter === "hotmail" && hmBlocked
+          ? `<b>🔴 Microsoft bloqueó IMAP básico en Hotmail.</b><br>Activa <b>Reenvío Automático</b> hacia <code>juangerenciagarcia@gmail.com</code> en <a href="https://outlook.live.com/mail/0/options/mail/forwarding" target="_blank" rel="noopener">Outlook Web → Reenvío</a> y confírmalo en <a href="/conectar" target="_blank" rel="noopener">/conectar</a>.`
+          : `No hay correos en <b>${esc(UI_STATE.emailProviderFilter.toUpperCase())}</b>.${UI_STATE.emailProviderFilter !== "all" ? "<br>Si esa cuenta aún no está conectada, conéctala en el panel derecho." : ""}`}
+      </div>`;
 
     pane.innerHTML = `
       <div style="max-width:1440px;margin:12px auto 30px;padding:0 16px">
@@ -4127,30 +4191,37 @@
           <div class="lj-sync-pills">
             <span class="lj-sync-chip">
               <span class="lj-sem ${gP.connected ? "ok" : "warn"}" style="font-size:9px">GMAIL</span>
-              <span>${esc(gP.email_address || "juangerenciagarcia@gmail.com")} · Sync: <b>${esc(gP.last_sync_human || "Nunca")}</b></span>
+              <span>${esc(gP.email_address || "juangerenciagarcia@gmail.com")} · Sync: <b>${esc(gmSyncLbl)}</b></span>
             </span>
             <span class="lj-sync-chip">
               <span class="lj-sem ${calOk ? "ok" : "warn"}" style="font-size:9px">${calOk ? "GCAL OK" : "GCAL PENDIENTE iCal"}</span>
               ${calOk ? "<span>Calendario Google sincronizado</span>" : `<input id="ljInlineIcalIn" class="lj-search-in" style="width:230px;padding:3px 8px;font-size:11px" placeholder="Pegar URL secreta iCal de Google…"><button type="button" class="lj-mini-btn pri" id="ljInlineIcalBtn">Guardar iCal</button>`}
             </span>
-            <span class="lj-sync-chip"><span class="lj-sem ${hP.connected ? "ok" : "warn"}" style="font-size:9px">HOTMAIL</span> ${hP.connected ? esc(hP.email_address) : "No conectado"}</span>
-            <span class="lj-sync-chip"><span class="lj-sem ${hoP.connected ? "ok" : "warn"}" style="font-size:9px">HOSTINGER</span> ${hoP.connected ? esc(hoP.email_address) : "No conectado"}</span>
+            <span class="lj-sync-chip" title="${esc(hP.last_sync_status || "")}">
+              <span class="lj-sem ${hmOk ? "ok" : "crit"}" style="font-size:9px">${hmOk ? (hP.forwarding_to_gmail ? "HOTMAIL→GMAIL" : "HOTMAIL") : (hmBlocked ? "HOTMAIL BLOQUEADO" : "HOTMAIL PENDIENTE")}</span>
+              <span>${hmOk ? esc(hP.email_address) : (hmBlocked ? `<a href="https://outlook.live.com/mail/0/options/mail/forwarding" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline">Activar reenvío → Gmail</a>` : "No conectado")}</span>
+            </span>
+            <span class="lj-sync-chip" title="${esc(hoP.last_sync_status || "")}">
+              <span class="lj-sem ${hoOk ? "ok" : "warn"}" style="font-size:9px">HOSTINGER</span>
+              <span>${hoOk ? `${esc(hoP.email_address)} · ${esc(hoSyncLbl)}` : "Revisar conexión"}</span>
+            </span>
           </div>
           <button type="button" class="lj-mini-btn pri" id="ljSyncEmailsNowBtn">🔄 Sincronizar Correos &amp; Agenda Ahora</button>
         </div>
+        ${UI_STATE.emailSyncNote ? `<div id="ljEmailSyncBanner" style="margin:-4px 0 10px;padding:7px 12px;border-radius:10px;background:var(--panel2);border:1px solid var(--hair);font-size:12px;color:var(--txt);display:flex;justify-content:space-between;align-items:center;gap:8px"><span>${esc(UI_STATE.emailSyncNote)}</span><button type="button" class="lj-del-x" id="ljDismissEmailSyncNote">✕</button></div>` : ""}
 
         <div class="lj-split-hub">
           <div class="lj-list-pane">
             <div class="lj-list-top">
               <div style="display:flex;justify-content:space-between;align-items:center">
-                <strong style="font-size:13.5px;color:var(--txt)">✉️ Correos (${filtered.length})</strong>
+                <strong id="ljEmailCountLbl" style="font-size:13.5px;color:var(--txt)">✉️ Correos (${filtered.length})</strong>
                 <button type="button" class="lj-mini-btn" onclick="ljRefreshCleanEmail()">🔄</button>
               </div>
               <input class="lj-search-in" id="ljEmailSearchIn" placeholder="Buscar remitente o asunto…" value="${esc(UI_STATE.emailSearch)}">
               <div class="lj-filter-row" title="Filtrar por Proveedor de Correo">
                 <button type="button" class="lj-fpill ${UI_STATE.emailProviderFilter === "all" ? "active" : ""}" data-eprov="all">Todos (${cntProv.all})</button>
                 <button type="button" class="lj-fpill ${UI_STATE.emailProviderFilter === "gmail" ? "active" : ""}" data-eprov="gmail">Gmail (${cntProv.gmail})</button>
-                <button type="button" class="lj-fpill ${UI_STATE.emailProviderFilter === "hotmail" ? "active" : ""}" data-eprov="hotmail">Hotmail (${cntProv.hotmail})</button>
+                <button type="button" class="lj-fpill ${UI_STATE.emailProviderFilter === "hotmail" ? "active" : ""}" data-eprov="hotmail">Hotmail (${cntProv.hotmail})${hmBlocked ? " ⚠️" : ""}</button>
                 <button type="button" class="lj-fpill ${UI_STATE.emailProviderFilter === "hostinger" ? "active" : ""}" data-eprov="hostinger">Hostinger (${cntProv.hostinger})</button>
               </div>
               <div class="lj-filter-row" title="Spark / Cora Email Gatekeeper">
@@ -4166,23 +4237,7 @@
               </div>
             </div>
             <div class="lj-list-scroll" id="ljEmailRows">
-              ${filtered.length ? filtered.map((em, i) => {
-                const trTag = em.triage === "newsletter_digest" ? "NEWS" : (em.triage === "automated_receipt" ? "RECIBO" : "VIP");
-                const trCls = em.triage === "vip_human" ? "ok" : "warn";
-                return `
-                <button type="button" class="lj-item-row ${i === UI_STATE.selectedEmailIdx ? "selected" : ""}" data-eidx="${i}">
-                  <div class="lj-item-top">
-                    <span class="lj-item-sender">${esc(em.sender.replace(/<[^>]+>/g, "").trim())}</span>
-                    <span style="display:inline-flex;gap:4px"><span class="lj-sem ${trCls}" style="font-size:8.5px;padding:1px 5px">${trTag}</span><span class="lj-sem ${em.status === "sent" ? "ok" : "warn"}" style="font-size:9px;padding:1px 6px">${esc(em.provider.toUpperCase())}</span></span>
-                  </div>
-                  <div class="lj-item-subj">${esc(em.subject)}</div>
-                  <div class="lj-item-prev">${esc(em.body.slice(0, 90))}</div>
-                </button>`;
-              }).join("") : `
-                <div class="muted" style="padding:14px;font-size:12px">
-                  No hay correos en <b>${esc(UI_STATE.emailProviderFilter.toUpperCase())}</b>.
-                  ${UI_STATE.emailProviderFilter !== "all" ? "<br>Si esa cuenta aún no está conectada, conéctala en el panel derecho." : ""}
-                </div>`}
+              ${buildRowsHtml(filtered)}
             </div>
           </div>
 
@@ -4193,7 +4248,7 @@
                   <div style="font-size:16.5px;font-weight:900;color:var(--txt);line-height:1.3">${esc(sel.subject)}</div>
                   <div class="muted" style="font-size:12px;margin-top:4px"><b>De:</b> ${esc(sel.sender)} · Proveedor: <b>${esc(sel.provider.toUpperCase())}</b> ${sel.ts ? "· " + fmtDateTs(sel.ts) : ""}</div>
                 </div>
-                <span class="lj-sem ${sel.status === "sent" ? "ok" : "warn"}">${sel.status === "sent" ? "✓ RESPONDIDO" : "PENDIENTE"}</span>
+                <span class="lj-sem ${sel.status === "sent" ? "ok" : "warn"}">${sel.status === "sent" ? "✓ RESPONDIDO" : (sel.triage === "newsletter_digest" ? "NEWSLETTER" : (sel.triage === "automated_receipt" ? "RECIBO" : "PENDIENTE"))}</span>
               </div>
 
               <div>
@@ -4203,7 +4258,7 @@
 
               <div>
                 <div class="muted" style="font-size:10.5px;font-weight:800;text-transform:uppercase;margin-bottom:6px">✍️ Borrador de Respuesta en tu Voz (Editable)</div>
-                <textarea id="ljCleanEmailReplyBox" class="lj-reply-box">${esc(sel.draft)}</textarea>
+                <textarea id="ljCleanEmailReplyBox" class="lj-reply-box" placeholder="${sel.triage === "vip_human" ? "Escribe o edita tu respuesta…" : "Correo informativo / newsletter (no requiere respuesta). Escribe aquí solo si deseas responder."} ">${esc(sel.draft)}</textarea>
               </div>
 
               <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
@@ -4247,14 +4302,35 @@
     `;
 
     // Bind sync strip & filters
+    const dismissNote = document.getElementById("ljDismissEmailSyncNote");
+    if (dismissNote) {
+      dismissNote.onclick = () => { UI_STATE.emailSyncNote = ""; paintEmailSplit(pane); };
+    }
     const syncNowBtn = document.getElementById("ljSyncEmailsNowBtn");
     if (syncNowBtn) {
       syncNowBtn.onclick = () => {
         syncNowBtn.disabled = true;
-        syncNowBtn.textContent = "Sincronizando en vivo…";
+        syncNowBtn.textContent = "⏳ Sincronizando en vivo…";
         fetch("/api/google/sync", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
-          .then(() => { renderCleanEmailHub(); refreshLivePaneBadges(); })
-          .finally(() => { syncNowBtn.disabled = false; });
+          .then((r) => r.json())
+          .then((res) => {
+            const gNew = Number((res && res.synced_emails) || 0);
+            const ex = (res && res.extra_providers) || {};
+            const hNew = Number((ex.hostinger && ex.hostinger.synced_emails) || 0);
+            const hmBlockedNow = ex.hotmail && (ex.hotmail.auth_blocked || String(ex.hotmail.status || "").toLowerCase().includes("disabled"));
+            UI_STATE.emailSyncNote = `✅ Sincronizado: Gmail (${gNew} nuevos) · Hostinger (${hNew} nuevos)` + (hmBlockedNow ? " · ⚠️ Hotmail bloqueado por Microsoft (activa Reenvío → Gmail)." : "");
+            if (res && res.providers) UI_STATE.emailProviders = res.providers;
+            renderCleanEmailHub(false);
+            refreshLivePaneBadges();
+          })
+          .catch(() => {
+            UI_STATE.emailSyncNote = "⚠️ Error de red sincronizando correos.";
+            paintEmailSplit(pane);
+          })
+          .finally(() => {
+            syncNowBtn.disabled = false;
+            syncNowBtn.textContent = "🔄 Sincronizar Correos & Agenda Ahora";
+          });
       };
     }
     const icalBtn = document.getElementById("ljInlineIcalBtn");
@@ -4293,8 +4369,43 @@
       };
     }
 
+    const bindRowClicks = (rowList) => {
+      pane.querySelectorAll("[data-eidx]").forEach((b) => {
+        b.onclick = () => {
+          UI_STATE.selectedEmailIdx = Number(b.dataset.eidx);
+          const em = rowList[UI_STATE.selectedEmailIdx];
+          if (em) {
+            fetch("/api/audit/log_read", {
+              method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "read_email", title: `Leído email: ${em.subject || ""}`, detail: `De: ${em.sender || ""} (${em.provider || "email"})`, entity_type: "email", entity_id: String(em.id || ""), channel: "email" }),
+            }).catch(() => {});
+          }
+          paintEmailSplit(pane);
+        };
+      });
+    };
+
     const sIn = document.getElementById("ljEmailSearchIn");
-    if (sIn) sIn.oninput = (e) => { UI_STATE.emailSearch = e.target.value; paintEmailSplit(pane); };
+    if (sIn) sIn.oninput = (e) => {
+      UI_STATE.emailSearch = e.target.value;
+      const qLow = UI_STATE.emailSearch.toLowerCase();
+      const nextFiltered = allEm.filter((em) => {
+        if (UI_STATE.emailProviderFilter !== "all" && em.provider !== UI_STATE.emailProviderFilter) return false;
+        if (UI_STATE.emailTriageFilter !== "all" && (em.triage || "vip_human") !== UI_STATE.emailTriageFilter) return false;
+        if (UI_STATE.emailFilter === "pending" && em.status === "sent") return false;
+        if (UI_STATE.emailFilter === "sent" && em.status !== "sent") return false;
+        if (qLow && !(em.sender + " " + em.subject + " " + em.body).toLowerCase().includes(qLow)) return false;
+        return true;
+      });
+      UI_STATE.selectedEmailIdx = 0;
+      const rowsBox = document.getElementById("ljEmailRows");
+      const cntLbl = document.getElementById("ljEmailCountLbl");
+      if (cntLbl) cntLbl.textContent = `✉️ Correos (${nextFiltered.length})`;
+      if (rowsBox) {
+        rowsBox.innerHTML = buildRowsHtml(nextFiltered);
+        bindRowClicks(nextFiltered);
+      }
+    };
     pane.querySelectorAll("[data-eprov]").forEach((b) => {
       b.onclick = () => { UI_STATE.emailProviderFilter = b.dataset.eprov; UI_STATE.selectedEmailIdx = 0; paintEmailSplit(pane); };
     });
@@ -4304,19 +4415,7 @@
     pane.querySelectorAll("[data-ef]").forEach((b) => {
       b.onclick = () => { UI_STATE.emailFilter = b.dataset.ef; UI_STATE.selectedEmailIdx = 0; paintEmailSplit(pane); };
     });
-    pane.querySelectorAll("[data-eidx]").forEach((b) => {
-      b.onclick = () => {
-        UI_STATE.selectedEmailIdx = Number(b.dataset.eidx);
-        const em = filtered[UI_STATE.selectedEmailIdx];
-        if (em) {
-          fetch("/api/audit/log_read", {
-            method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ action: "read_email", title: `Leído email: ${em.subject || ""}`, detail: `De: ${em.sender || ""} (${em.provider || "email"})`, entity_type: "email", entity_id: String(em.id || ""), channel: "email" }),
-          }).catch(() => {});
-        }
-        paintEmailSplit(pane);
-      };
-    });
+    bindRowClicks(filtered);
 
     if (sel) {
       const sendBtn = document.getElementById("ljSendCleanEmailBtn");

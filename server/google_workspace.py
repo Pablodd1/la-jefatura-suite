@@ -16,6 +16,8 @@ All credentials are stored strictly in git-ignored `data/google_juan.secret.json
 import email
 from email.header import decode_header
 from email.mime.text import MIMEText
+from email.utils import parsedate_to_datetime
+import html as _html
 import imaplib
 import json
 import os
@@ -155,6 +157,77 @@ def _decode_mime_words(s: str) -> str:
     return "".join(out)
 
 
+def clean_email_preview(raw_text: str, max_len: int = 280) -> str:
+    """Convert raw HTML/CSS/entity email bodies or tagged snippets into clean readable plain text."""
+    txt = str(raw_text or "")
+    if not txt:
+        return ""
+    # Strip internal Gatekeeper tag prefixes saved at ingestion time
+    txt = re.sub(r"^\s*\[(?:VIP_HUMAN|NEWSLETTER_DIGEST|AUTOMATED_RECEIPT)\]\s*", "", txt, flags=re.I)
+    # Remove HTML comments, <style>, <script>, <head>, and any HTML tags
+    txt = re.sub(r"<!--[\s\S]*?-->", " ", txt)
+    txt = re.sub(r"<(style|script|head)[^>]*>[\s\S]*?</\1>", " ", txt, flags=re.I)
+    txt = re.sub(r"<br\s*/?>", " ", txt, flags=re.I)
+    txt = re.sub(r"</?(p|div|li|tr|td|h[1-6])[^>]*>", " ", txt, flags=re.I)
+    txt = re.sub(r"<[^>]+>", " ", txt)
+    txt = _html.unescape(txt)
+    # Strip bare CSS rule fragments leaked from broken marketing emails
+    txt = re.sub(r"(?:@media[^{]+\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\})", " ", txt, flags=re.I)
+    txt = re.sub(r"\b(?:ul|ol|li|body|table|td|tr|img|div|p|a|span)\s*\{[^}]*\}", " ", txt, flags=re.I)
+    txt = re.sub(r"[\u200b-\u200f\u2028-\u202f\u2060\ufeff\u034f\u00ad]+", " ", txt)
+    txt = re.sub(r"\s+", " ", txt).strip()
+    if max_len and len(txt) > max_len:
+        txt = txt[:max_len].rstrip()
+    return txt
+
+
+def _extract_email_body_text(msg) -> str:
+    """Extract clean readable text from MIME message (prefer text/plain, fallback stripped text/html)."""
+    plain_txt = ""
+    html_txt = ""
+    if msg.is_multipart():
+        for part in msg.walk():
+            disp = str(part.get("Content-Disposition") or "")
+            if "attachment" in disp.lower():
+                continue
+            ctype = (part.get_content_type() or "").lower()
+            if ctype == "text/plain" and not plain_txt:
+                payload = part.get_payload(decode=True)
+                if payload:
+                    plain_txt = payload.decode(part.get_content_charset() or "utf-8", errors="replace")
+            elif ctype == "text/html" and not html_txt:
+                payload = part.get_payload(decode=True)
+                if payload:
+                    html_txt = payload.decode(part.get_content_charset() or "utf-8", errors="replace")
+    else:
+        ctype = (msg.get_content_type() or "").lower()
+        payload = msg.get_payload(decode=True)
+        if payload:
+            decoded = payload.decode(msg.get_content_charset() or "utf-8", errors="replace")
+            if ctype == "text/html":
+                html_txt = decoded
+            else:
+                plain_txt = decoded
+    candidate = plain_txt if (plain_txt and not re.search(r"^\s*<!doctype|<html|<style|<table", plain_txt, re.I)) else (html_txt or plain_txt)
+    return clean_email_preview(candidate, max_len=1200)
+
+
+def _parse_email_date_ts(msg) -> float:
+    """Parse real email Date header into Unix timestamp clamped <= now."""
+    now = time.time()
+    raw_date = msg.get("Date")
+    if raw_date:
+        try:
+            dt = parsedate_to_datetime(raw_date)
+            if dt is not None:
+                val = dt.timestamp()
+                if 1500000000 < val <= now + 300:
+                    return min(val, now)
+        except Exception:
+            pass
+    return now
+
+
 def classify_email_gatekeeper(sender: str, subject: str, body: str = "") -> str:
     """Spark/Cora-style Gatekeeper classifier: separates VIP/human emails from automated noise."""
     s_low = (sender or "").lower()
@@ -195,7 +268,7 @@ def _infer_email_company(sender: str, subject: str, body: str = "") -> str:
     return "general"
 
 
-def sync_gmail_and_calendar(limit: int = 12) -> dict:
+def sync_gmail_and_calendar(limit: int = 25) -> dict:
     """
     Connects to Gmail (via IMAP SSL 993 using stable UIDs) and Google Calendar (via iCal):
       - Classifies incoming mail via Spark/Cora Gatekeeper (auto-drafts human mail, quarantines newsletters).
@@ -229,19 +302,9 @@ def sync_gmail_and_calendar(limit: int = 12) -> dict:
                 msg = email.message_from_bytes(msg_data[0][1])
                 subj = _decode_mime_words(msg.get("Subject", "(Sin asunto)"))
                 sender = _decode_mime_words(msg.get("From", ""))
-                body_txt = ""
-                if msg.is_multipart():
-                    for part in msg.walk():
-                        if part.get_content_type() == "text/plain" and "attachment" not in str(part.get("Content-Disposition")):
-                            payload = part.get_payload(decode=True)
-                            if payload:
-                                body_txt = payload.decode(part.get_content_charset() or "utf-8", errors="replace")
-                                break
-                else:
-                    payload = msg.get_payload(decode=True)
-                    if payload:
-                        body_txt = payload.decode(msg.get_content_charset() or "utf-8", errors="replace")
-                snippet = re.sub(r"\s+", " ", (body_txt or subj)).strip()[:280]
+                body_txt = _extract_email_body_text(msg)
+                email_ts = _parse_email_date_ts(msg)
+                snippet = clean_email_preview(body_txt or subj, max_len=280) or subj[:200]
                 triage = classify_email_gatekeeper(sender, subj, body_txt)
                 co_tag = _infer_email_company(sender, subj, snippet)
                 tid = f"gmail-uid-{uid.decode()}"
@@ -256,11 +319,12 @@ def sync_gmail_and_calendar(limit: int = 12) -> dict:
                     else:
                         quarantined_noise += 1
                     knowledge_store.add_email_summary(
-                        f"[{triage.upper()}] {snippet[:180]}",
+                        snippet[:260],
                         sender=sender[:80],
                         subject=subj[:120],
                         source="juan_gmail_live",
                         company=co_tag,
+                        ts=email_ts,
                     )
 
             # Ingest up to 25 recent Sent messages to train CEO's real voice profile automatically
@@ -469,7 +533,7 @@ def _norm_provider(p: str) -> str:
     return "gmail"
 
 
-def _sync_imap_mailbox(provider: str, addr: str, pw: str, imap_host: str, imap_port: int = 993, limit: int = 8) -> dict:
+def _sync_imap_mailbox(provider: str, addr: str, pw: str, imap_host: str, imap_port: int = 993, limit: int = 15) -> dict:
     synced_emails = 0
     synced_drafts = 0
     quarantined_noise = 0
@@ -488,19 +552,9 @@ def _sync_imap_mailbox(provider: str, addr: str, pw: str, imap_host: str, imap_p
             msg = email.message_from_bytes(msg_data[0][1])
             subj = _decode_mime_words(msg.get("Subject", "(Sin asunto)"))
             sender = _decode_mime_words(msg.get("From", ""))
-            body_txt = ""
-            if msg.is_multipart():
-                for part in msg.walk():
-                    if part.get_content_type() == "text/plain" and "attachment" not in str(part.get("Content-Disposition")):
-                        payload = part.get_payload(decode=True)
-                        if payload:
-                            body_txt = payload.decode(part.get_content_charset() or "utf-8", errors="replace")
-                            break
-            else:
-                payload = msg.get_payload(decode=True)
-                if payload:
-                    body_txt = payload.decode(msg.get_content_charset() or "utf-8", errors="replace")
-            snippet = re.sub(r"\s+", " ", (body_txt or subj)).strip()[:280]
+            body_txt = _extract_email_body_text(msg)
+            email_ts = _parse_email_date_ts(msg)
+            snippet = clean_email_preview(body_txt or subj, max_len=280) or subj[:200]
             triage = classify_email_gatekeeper(sender, subj, body_txt)
             co_tag = _infer_email_company(sender, subj, snippet)
             prefix = "gmail-juan-uid" if provider == "gmail" else f"{provider}-uid"
@@ -516,14 +570,14 @@ def _sync_imap_mailbox(provider: str, addr: str, pw: str, imap_host: str, imap_p
                 else:
                     quarantined_noise += 1
                 src_tag = "juan_gmail_live" if provider == "gmail" else f"{provider}_live"
-                knowledge_store.add_email_summary(f"[{triage.upper()}] {snippet[:180]}", sender=sender[:80], subject=subj[:120], source=src_tag, company=co_tag)
+                knowledge_store.add_email_summary(snippet[:260], sender=sender[:80], subject=subj[:120], source=src_tag, company=co_tag, ts=email_ts)
         M.logout()
     except Exception as e:
         errors.append(f"{provider.title()} IMAP ({imap_host}): {e}")
     return {"synced_emails": synced_emails, "synced_drafts": synced_drafts, "quarantined_noise": quarantined_noise, "errors": errors}
 
 
-def sync_extra_email_providers(limit: int = 8) -> dict:
+def sync_extra_email_providers(limit: int = 15, force_auth_retry: bool = False) -> dict:
     accounts = _load_extra_accounts()
     out = {}
     changed = False
@@ -544,6 +598,21 @@ def sync_extra_email_providers(limit: int = 8) -> dict:
         pw = (cfg.get("password") or "").strip()
         if not (addr and pw):
             out[prov] = {"connected": False, "status": "not_configured"}
+            continue
+        # Avoid hammering Microsoft IMAP every 60s once Basic Auth is known to be disabled
+        last_stat_low = str(cfg.get("last_sync_status") or "").lower()
+        last_ts = float(cfg.get("last_sync_ts") or 0)
+        if not force_auth_retry and prov == "hotmail" and "basic authentication is disabled" in last_stat_low and (time.time() - last_ts) < 3600:
+            out[prov] = {
+                "connected": False,
+                "auth_blocked": True,
+                "email_address": addr,
+                "synced_emails": 0,
+                "errors": [str(cfg.get("last_sync_status") or "")],
+                "status": str(cfg.get("last_sync_status") or ""),
+                "last_sync_ts": last_ts,
+                "last_sync_human": _fmt_ts(last_ts),
+            }
             continue
         defaults = PROVIDER_DEFAULTS.get(prov, PROVIDER_DEFAULTS["hostinger"])
         res = _sync_imap_mailbox(
@@ -617,7 +686,7 @@ def save_provider_account(
     _save_extra_accounts(accounts)
     if cur.get("forwarding_to_gmail"):
         return {"ok": True, "provider": prov, "forwarding_to_gmail": True, "providers": list_email_providers_status()}
-    sync_all = sync_extra_email_providers(limit=10)
+    sync_all = sync_extra_email_providers(limit=15, force_auth_retry=True)
     res_p = sync_all.get(prov, {})
     return {"ok": bool(res_p.get("connected")), "provider": prov, "sync": res_p, "providers": list_email_providers_status()}
 
@@ -630,6 +699,10 @@ def list_email_providers_status() -> dict:
     extra = _load_extra_accounts()
     hm = extra.get("hotmail", {})
     hs = extra.get("hostinger", {})
+    hm_stat = "ok (forwarding_to_gmail)" if hm.get("forwarding_to_gmail") else (hm.get("last_sync_status") or "not_configured")
+    hm_err = (not hm.get("forwarding_to_gmail")) and any(w in hm_stat.lower() for w in ("error", "disabled", "auth"))
+    hs_stat = hs.get("last_sync_status") or "not_configured"
+    hs_err = any(w in hs_stat.lower() for w in ("error", "failed"))
     return {
         "ok": True,
         "realtime_loop_active": _SYNC_LOOP_STARTED,
@@ -649,29 +722,31 @@ def list_email_providers_status() -> dict:
                 "last_sync_status": g_cfg.get("last_sync_status") or "waiting_credentials",
             },
             "hotmail": {
-                "connected": bool(hm.get("forwarding_to_gmail") or hm.get("connected") or (hm.get("email_address") and hm.get("password"))),
+                "connected": bool(hm.get("forwarding_to_gmail") or (hm.get("connected") and not hm_err)),
+                "auth_blocked": bool(hm_err),
                 "forwarding_to_gmail": bool(hm.get("forwarding_to_gmail")),
                 "email_address": hm.get("email_address") or "",
                 "imap_host": hm.get("imap_host") or "outlook.office365.com",
                 "has_password": bool(hm.get("password")),
                 "last_sync_ts": hm.get("last_sync_ts") or 0,
                 "last_sync_human": _fmt_ts(hm.get("last_sync_ts") or 0),
-                "last_sync_status": "ok (forwarding_to_gmail)" if hm.get("forwarding_to_gmail") else (hm.get("last_sync_status") or "not_configured"),
+                "last_sync_status": hm_stat,
             },
             "hostinger": {
-                "connected": bool(hs.get("connected") or (hs.get("email_address") and hs.get("password"))),
+                "connected": bool((hs.get("connected") or (hs.get("email_address") and hs.get("password"))) and not hs_err),
+                "auth_blocked": bool(hs_err),
                 "email_address": hs.get("email_address") or "",
                 "imap_host": hs.get("imap_host") or "imap.hostinger.com",
                 "has_password": bool(hs.get("password")),
                 "last_sync_ts": hs.get("last_sync_ts") or 0,
                 "last_sync_human": _fmt_ts(hs.get("last_sync_ts") or 0),
-                "last_sync_status": hs.get("last_sync_status") or "not_configured",
+                "last_sync_status": hs_stat,
             },
         },
     }
 
 
-def start_realtime_sync_loop(interval_sec: int = 180):
+def start_realtime_sync_loop(interval_sec: int = 60):
     global _SYNC_LOOP_STARTED
     with _SYNC_LOOP_LOCK:
         if _SYNC_LOOP_STARTED:
@@ -684,8 +759,8 @@ def start_realtime_sync_loop(interval_sec: int = 180):
             try:
                 cfg = load_config()
                 if (cfg.get("gmail_address") and cfg.get("app_password")) or cfg.get("calendar_ical_url"):
-                    sync_gmail_and_calendar(limit=12)
-                sync_extra_email_providers(limit=8)
+                    sync_gmail_and_calendar(limit=25)
+                sync_extra_email_providers(limit=15)
             except Exception as e:
                 print(f"[google-realtime-sync] warning: {e}", flush=True)
             time.sleep(interval_sec)
