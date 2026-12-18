@@ -642,13 +642,13 @@
         const es = (langCode || "es") !== "en";
         if (code === "not-allowed" || code === "service-not-allowed" || code === "NotAllowedError" || code === "PermissionDeniedError") {
           return es
-            ? "Permiso de micrófono denegado o bloqueado por el navegador. Habilítalo en el ícono de candado/micrófono de la barra de dirección o escribe tu orden aquí."
-            : "Microphone permission denied or blocked. Enable it in the browser address bar or type your command here.";
+            ? "Permiso de micrófono bloqueado en esta ventana. Actívalo en el candado arriba (o abre la app en Chrome/Safari externo si estás en el panel del editor), o escribe tu orden abajo."
+            : "Microphone permission blocked in this window. Enable it in the address-bar lock (or open in external Chrome/Safari if inside the editor pane), or type below.";
         }
         if (code === "audio-capture" || code === "NotFoundError" || code === "DevicesNotFoundError") {
           return es
-            ? "No se detectó micrófono disponible o está en uso por otra aplicación. Escribe tu orden en la caja de texto."
-            : "No microphone detected or it is busy. Type your command in the box.";
+            ? "No se detectó micrófono disponible o está en uso por otra aplicación. Conecta un micrófono o escribe tu orden abajo."
+            : "No microphone detected or it is busy. Connect a mic or type your command below.";
         }
         if (code === "network") {
           return es
@@ -666,7 +666,17 @@
           : `Could not start microphone (${code}). Type your command here.`;
       },
       preferAudioRecorder() {
-        try { return sessionStorage.getItem("ljPreferAudioRecorder") === "1"; } catch (_) { return false; }
+        try {
+          const ov = sessionStorage.getItem("ljPreferAudioRecorder");
+          if (ov === "0") return false;
+          if (ov === "1") return true;
+        } catch (_) {}
+        return Boolean(
+          typeof navigator !== "undefined" &&
+          navigator.mediaDevices &&
+          typeof navigator.mediaDevices.getUserMedia === "function" &&
+          typeof window.MediaRecorder !== "undefined"
+        );
       },
       markAudioRecorderPreferred() {
         try { sessionStorage.setItem("ljPreferAudioRecorder", "1"); } catch (_) {}
@@ -687,7 +697,7 @@
           maxDurationMs: 20000,
           silenceMs: 1650,
           minSpeechDurationMs: 900,
-          speechThresholdRms: 0.020,
+          speechThresholdRms: 0.008,
         }, opts || {});
 
         let stopped = false;
@@ -728,6 +738,11 @@
           if (rafPoll) { clearInterval(rafPoll); rafPoll = null; }
           if (maxTimer) { clearTimeout(maxTimer); maxTimer = null; }
           if (mediaRec && mediaRec.state !== "inactive") {
+            try {
+              if (typeof mediaRec.requestData === "function" && mediaRec.state === "recording") {
+                mediaRec.requestData();
+              }
+            } catch (_) {}
             try { mediaRec.stop(); } catch (_) { cleanupMedia(); }
           } else {
             cleanupMedia();
@@ -842,7 +857,9 @@
                   lastSpeechAt = now;
                 }
               }
-              if (typeof cfg.onLevel === "function") cfg.onLevel(rms, elapsed, speechFrames > 0);
+              if (typeof cfg.onLevel === "function") {
+                cfg.onLevel(rms, elapsed, speechFrames > 0, elapsed >= 2800 && peakRms < 0.0012);
+              }
               if (elapsed >= cfg.minSpeechDurationMs && speechFrames >= 2 && (now - lastSpeechAt) >= cfg.silenceMs) {
                 stopAndSend();
               } else if (!speechFrames && elapsed >= 10000) {

@@ -1299,7 +1299,7 @@
           undefined
         );
       },
-      onLevel(rms, elapsedMs, heard) {
+      onLevel(rms, elapsedMs, heard, noSignalWarning) {
         if (!STATE.open || STATE.mode !== "listening" || myEpoch !== STATE.listenEpoch) return;
         STATE.micRms = rms || 0;
         const sec = Math.max(0, Math.floor(elapsedMs / 1000));
@@ -1308,6 +1308,14 @@
           talkBtn.textContent = isEn
             ? `⏹️ Recording ${sec}s${heard ? " 🎙️" : ""} · Tap to Send`
             : `⏹️ Grabando ${sec}s${heard ? " 🎙️" : ""} · Toca para Enviar`;
+        }
+        if (noSignalWarning && !heard) {
+          const stEl = document.getElementById("ceoSplashStateLabel");
+          if (stEl) {
+            stEl.textContent = isEn
+              ? "🔇 NO AUDIO SIGNAL YET · CHECK MUTE OR TYPE BELOW"
+              : "🔇 MIC SIN SEÑAL AÚN · REVISA MUTE O ESCRIBE ABAJO";
+          }
         }
       },
       onTranscribing() {
@@ -1351,9 +1359,20 @@
         if (!STATE.open || myEpoch !== STATE.listenEpoch) return;
         setSplashUI(
           "idle",
-          isEn ? "MICROPHONE NOTICE · SEE BELOW" : "AVISO DE MICRÓFONO · REVISA O ESCRIBE ABAJO",
+          isEn ? "MICROPHONE BLOCKED OR UNAVAILABLE · SEE BELOW" : "MICRÓFONO BLOQUEADO O NO DISPONIBLE · REVISA ABAJO",
           window.LJVoice.formatSpeechError(code, STATE.lang)
         );
+        if (talkBtn) {
+          talkBtn.textContent = isEn ? "⚠️ Mic Blocked · Retry" : "⚠️ Mic Bloqueado · Reintentar";
+          setTimeout(() => {
+            if (STATE.open && STATE.mode === "idle") syncTalkButtonUI();
+          }, 2800);
+        }
+        const qBar = document.getElementById("ceoSplashQuickBar");
+        if (qBar) {
+          qBar.style.boxShadow = "0 0 0 3px rgba(239, 68, 68, 0.35)";
+          setTimeout(() => { qBar.style.boxShadow = ""; }, 2600);
+        }
         if (qIn) { try { qIn.focus(); } catch (_) {} }
       },
     });
@@ -1778,13 +1797,8 @@
           }
           return;
         }
-        const hadBarge = Boolean(STATE.bargeRecog);
         stopSplashAudio();
-        if (hadBarge) {
-          setTimeout(() => { if (STATE.open) startListening(false); }, 95);
-        } else {
-          startListening(false);
-        }
+        startListening(false);
       });
     }
     const qIn = document.getElementById("ceoSplashQuickInput");

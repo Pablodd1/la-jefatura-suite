@@ -977,7 +977,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, {
                 "ok": True,
                 "service": "la-jefatura-suite",
-                "version": "20261218b",
+                "version": "20261218c",
                 "port": PORT,
                 "ceo_name": (jefesito.get_prefs() or {}).get("ceo_name", "Juan David"),
                 "alerts_pause": alerts_pause.get_pause_status(),
@@ -988,7 +988,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, {
                 "ok": True,
                 "service": "la-jefatura-suite",
-                "version": "20261218b",
+                "version": "20261218c",
                 "ts": time.time(),
             })
         elif path == "/api/alerts/pause":
@@ -2053,6 +2053,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, {
                 "ok": bool(tr.get("ok")),
                 "transcript": tr.get("transcript", ""),
+                "empty_audio": bool(tr.get("empty_audio")),
                 "lang": lng,
                 "provider": tr.get("provider", "none"),
                 "model": tr.get("model", "none"),
