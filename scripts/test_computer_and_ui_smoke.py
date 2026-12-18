@@ -97,14 +97,14 @@ def test_frontend_ui_ux_standardization_and_ios_safety():
 
     # Cache-busters bumped across all core widgets
     for wname in (
-        "lajefatura-widget.js?v=20261217e",
-        "ceo-splash-3d.js?v=20261217e",
-        "spark-copilot.js?v=20261217e",
-        "clean-workspace-ui.js?v=20261217e",
+        "lajefatura-widget.js?v=20261218a",
+        "ceo-splash-3d.js?v=20261218a",
+        "spark-copilot.js?v=20261218a",
+        "clean-workspace-ui.js?v=20261218a",
         "yellow-note-and-web-skill.js?v=20261216a",
     ):
         assert wname in demo_html, f"Expected bumped cache-buster {wname} in demo.html"
-    assert "CUR_VER = '20261217e'" in demo_html and "__LJ_BUILD_VER" in demo_html and "/api/version" in demo_html
+    assert "CUR_VER = '20261218a'" in demo_html and "__LJ_BUILD_VER" in demo_html and "/api/version" in demo_html
     assert "nexus-crm-global.ai.studio" not in demo_html and "nexus-crm-global.ai.studio" not in demo_server
 
     # Light-theme contrast check on conectar.html (no orphaned dark neon #34d399/#7dd3fc text on limestone cream)
@@ -265,6 +265,51 @@ def test_faster_voice_nexus_v2_and_followup_monitor():
         lt = sfe.handle_live_turn("qué puedes hacer", channel="chat", lang="es")
         assert lt["ok"] is True and lt["action"] == "executive_help"
         assert len(lt.get("spoken_summary") or "") > 40
+
+    # 4. Dual-engine MediaRecorder + /api/voice/transcribe silence hallucination guard
+    from unittest import mock
+    import base64
+    import io
+    import wave
+    import demo_server
+
+    w_splash = Path(ROOT, "widgets", "ceo-splash-3d.js").read_text(encoding="utf-8")
+    w_widget = Path(ROOT, "widgets", "lajefatura-widget.js").read_text(encoding="utf-8")
+    w_copilot = Path(ROOT, "widgets", "spark-copilot.js").read_text(encoding="utf-8")
+    assert "startMediaRecorder" in w_widget and "preferAudioRecorder" in w_widget
+    assert "startSplashMediaRecorder" in w_splash and "STATE.mediaSession" in w_splash
+    assert "startCopilotMediaRecorder" in w_copilot and "STATE.mediaSession" in w_copilot
+
+    too_short = demo_server._transcribe_audio_with_gemini(base64.b64encode(b"tiny").decode("ascii"), mime_type="audio/webm;codecs=opus", lang="es")
+    assert too_short["ok"] is False and too_short["error"] == "audio_too_short"
+
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(16000)
+        wf.writeframes(b"\x00\x00" * 4000)
+    b64_wav = base64.b64encode(buf.getvalue()).decode("ascii")
+
+    class _FakeResp:
+        def __init__(self, body_bytes):
+            self._b = body_bytes
+        def read(self):
+            return self._b
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+
+    with mock.patch("demo_server.llm_router._load_env_var", return_value="fake-key"), mock.patch(
+        "urllib.request.urlopen",
+        return_value=_FakeResp(b'{"candidates":[{"content":{"parts":[{"text":"[SILENCE]"}]}}]}'),
+    ) as m_open:
+        sil_res = demo_server._transcribe_audio_with_gemini(b64_wav, mime_type="audio/webm;codecs=opus", lang="es")
+        assert sil_res["ok"] is True and sil_res["transcript"] == "" and sil_res.get("empty_audio") is True
+        sent_req = m_open.call_args[0][0]
+        assert b'"mimeType": "audio/webm"' in sent_req.data, "Expected codec suffix stripped from mimeType"
+
     print("PASS: test_faster_voice_nexus_v2_and_followup_monitor")
 
 

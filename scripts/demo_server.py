@@ -175,10 +175,13 @@ def _transcribe_audio_with_gemini(
     if not clean_b64:
         return {"ok": False, "transcript": "", "provider": "none", "model": "none", "latency_ms": 0, "error": "empty_audio"}
     try:
-        base64.b64decode(clean_b64, validate=True)
+        decoded_audio = base64.b64decode(clean_b64, validate=True)
     except Exception:
         return {"ok": False, "transcript": "", "provider": "none", "model": "none", "latency_ms": 0, "error": "invalid_base64"}
+    if len(decoded_audio) < 400:
+        return {"ok": False, "transcript": "", "provider": "none", "model": "none", "latency_ms": 0, "error": "audio_too_short"}
 
+    clean_mime = (mime_type or "audio/webm").split(";", 1)[0].strip().lower() or "audio/webm"
     api_key = ""
     try:
         api_key = llm_router._load_env_var("GEMINI_API_KEY", "")
@@ -189,8 +192,10 @@ def _transcribe_audio_with_gemini(
 
     lang_lbl = "English" if str(lang).lower().startswith("en") else "Spanish"
     prompt = (
-        f"Transcribe this executive voice audio accurately in {lang_lbl}. "
-        "Return ONLY the clean verbatim transcript text with proper punctuation, no extra commentary."
+        f"Transcribe ONLY clearly intelligible human speech in {lang_lbl}. "
+        "Return ONLY the exact spoken words with punctuation. "
+        "If the audio contains only silence, background noise, breathing, clicks, music, or no clear spoken words, "
+        "return ONLY the exact token [SILENCE] and nothing else. Never invent or guess sentences."
     )
     models = []
     try:
@@ -206,7 +211,7 @@ def _transcribe_audio_with_gemini(
                 "role": "user",
                 "parts": [
                     {"text": prompt},
-                    {"inlineData": {"mimeType": mime_type or "audio/webm", "data": clean_b64}},
+                    {"inlineData": {"mimeType": clean_mime, "data": clean_b64}},
                 ],
             }],
             "generationConfig": {"temperature": 0.0, "maxOutputTokens": 512},
@@ -226,6 +231,17 @@ def _transcribe_audio_with_gemini(
             if not txt and parts:
                 txt = "".join(p.get("text", "") for p in parts if isinstance(p, dict) and p.get("text")).strip()
             if txt:
+                norm_silence = txt.strip(" .[]()\"'").upper()
+                if norm_silence in ("SILENCE", "NO SPEECH", "SIN VOZ", "SILENCIO", "NONE", "N/A", "INAUDIBLE"):
+                    return {
+                        "ok": True,
+                        "transcript": "",
+                        "empty_audio": True,
+                        "provider": "gemini",
+                        "model": model,
+                        "latency_ms": int((time.monotonic() - t0) * 1000),
+                        "error": None,
+                    }
                 return {
                     "ok": True,
                     "transcript": txt,
@@ -971,7 +987,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, {
                 "ok": True,
                 "service": "la-jefatura-suite",
-                "version": "20261217e",
+                "version": "20261218a",
                 "port": PORT,
                 "ceo_name": (jefesito.get_prefs() or {}).get("ceo_name", "Juan David"),
                 "alerts_pause": alerts_pause.get_pause_status(),
@@ -982,7 +998,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, {
                 "ok": True,
                 "service": "la-jefatura-suite",
-                "version": "20261217e",
+                "version": "20261218a",
                 "ts": time.time(),
             })
         elif path == "/api/alerts/pause":

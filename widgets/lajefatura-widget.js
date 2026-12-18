@@ -640,20 +640,20 @@
       },
       formatSpeechError(code, langCode) {
         const es = (langCode || "es") !== "en";
-        if (code === "not-allowed" || code === "service-not-allowed") {
+        if (code === "not-allowed" || code === "service-not-allowed" || code === "NotAllowedError" || code === "PermissionDeniedError") {
           return es
-            ? "Permiso de micrófono denegado o bloqueado por el navegador. Habilítalo en el ícono de la barra de dirección o escribe tu orden aquí."
+            ? "Permiso de micrófono denegado o bloqueado por el navegador. Habilítalo en el ícono de candado/micrófono de la barra de dirección o escribe tu orden aquí."
             : "Microphone permission denied or blocked. Enable it in the browser address bar or type your command here.";
         }
-        if (code === "audio-capture") {
+        if (code === "audio-capture" || code === "NotFoundError" || code === "DevicesNotFoundError") {
           return es
             ? "No se detectó micrófono disponible o está en uso por otra aplicación. Escribe tu orden en la caja de texto."
             : "No microphone detected or it is busy. Type your command in the box.";
         }
         if (code === "network") {
           return es
-            ? "El servicio de reconocimiento de voz del navegador no está disponible (error de red). Escribe tu orden directamente."
-            : "Browser speech recognition service unavailable (network error). Type your command directly.";
+            ? "El dictado nativo del navegador falló por red; usando grabadora de micrófono IA directa…"
+            : "Browser native speech hit a network error; switching to AI audio recorder…";
         }
         if (code === "no-speech") {
           return es
@@ -664,10 +664,207 @@
         return es
           ? `No se pudo iniciar el micrófono (${code}). Escribe tu orden aquí.`
           : `Could not start microphone (${code}). Type your command here.`;
+      },
+      preferAudioRecorder() {
+        try { return sessionStorage.getItem("ljPreferAudioRecorder") === "1"; } catch (_) { return false; }
+      },
+      markAudioRecorderPreferred() {
+        try { sessionStorage.setItem("ljPreferAudioRecorder", "1"); } catch (_) {}
+      },
+      async checkMicPermissionState() {
+        try {
+          if (navigator.permissions && navigator.permissions.query) {
+            const p = await navigator.permissions.query({ name: "microphone" });
+            return p && p.state ? p.state : "prompt";
+          }
+        } catch (_) {}
+        return "unknown";
+      },
+      startMediaRecorder(opts) {
+        const cfg = Object.assign({
+          lang: "es",
+          apiBase: "",
+          maxDurationMs: 20000,
+          silenceMs: 1650,
+          minSpeechDurationMs: 900,
+          speechThresholdRms: 0.020,
+        }, opts || {});
+
+        let stopped = false;
+        let canceled = false;
+        let stream = null;
+        let mediaRec = null;
+        let audioCtx = null;
+        let micSource = null;
+        let analyser = null;
+        let rafPoll = null;
+        let maxTimer = null;
+        const chunks = [];
+        let chosenMime = "";
+        let startedAt = 0;
+        let speechFrames = 0;
+        let lastSpeechAt = 0;
+        let peakRms = 0;
+
+        function cleanupMedia() {
+          if (rafPoll) { clearInterval(rafPoll); rafPoll = null; }
+          if (maxTimer) { clearTimeout(maxTimer); maxTimer = null; }
+          try { if (micSource) micSource.disconnect(); } catch (_) {}
+          micSource = null;
+          if (stream) {
+            try { stream.getTracks().forEach((tr) => { try { tr.stop(); } catch (_) {} }); } catch (_) {}
+            stream = null;
+          }
+          if (audioCtx && audioCtx.state !== "closed") {
+            try { audioCtx.close(); } catch (_) {}
+          }
+          audioCtx = null;
+          analyser = null;
+        }
+
+        function stopAndSend() {
+          if (stopped) return;
+          stopped = true;
+          if (rafPoll) { clearInterval(rafPoll); rafPoll = null; }
+          if (maxTimer) { clearTimeout(maxTimer); maxTimer = null; }
+          if (mediaRec && mediaRec.state !== "inactive") {
+            try { mediaRec.stop(); } catch (_) { cleanupMedia(); }
+          } else {
+            cleanupMedia();
+          }
+        }
+
+        function cancel() {
+          canceled = true;
+          stopped = true;
+          mediaRec = null;
+          cleanupMedia();
+        }
+
+        (async () => {
+          try {
+            if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function" || typeof window.MediaRecorder === "undefined") {
+              if (typeof cfg.onError === "function") cfg.onError("media_recorder_unsupported");
+              return;
+            }
+            stream = await navigator.mediaDevices.getUserMedia({
+              audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+            });
+            if (canceled) { cleanupMedia(); return; }
+
+            const mimeCandidates = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"];
+            for (let i = 0; i < mimeCandidates.length; i++) {
+              try {
+                if (window.MediaRecorder.isTypeSupported && window.MediaRecorder.isTypeSupported(mimeCandidates[i])) {
+                  chosenMime = mimeCandidates[i];
+                  break;
+                }
+              } catch (_) {}
+            }
+
+            mediaRec = chosenMime ? new window.MediaRecorder(stream, { mimeType: chosenMime }) : new window.MediaRecorder(stream);
+            const cleanMime = (chosenMime || mediaRec.mimeType || "audio/webm").split(";")[0].trim() || "audio/webm";
+            mediaRec.ondataavailable = (ev) => {
+              if (ev && ev.data && ev.data.size > 0) chunks.push(ev.data);
+            };
+            mediaRec.onstop = () => {
+              const durationMs = startedAt ? (Date.now() - startedAt) : 0;
+              cleanupMedia();
+              if (canceled) return;
+              const blob = new Blob(chunks, { type: cleanMime });
+              if (!blob || blob.size < 450 || durationMs < 250) {
+                if (typeof cfg.onEmpty === "function") cfg.onEmpty();
+                return;
+              }
+              if (typeof cfg.onTranscribing === "function") cfg.onTranscribing(durationMs);
+              const reader = new FileReader();
+              reader.onloadend = () => {
+                if (canceled) return;
+                const b64Url = String(reader.result || "");
+                fetch((cfg.apiBase || "") + "/api/voice/transcribe", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ audio_base64: b64Url, mime_type: cleanMime, lang: cfg.lang }),
+                })
+                  .then((r) => r.json())
+                  .then((d) => {
+                    if (canceled) return;
+                    const txt = (d && d.transcript ? String(d.transcript) : "").trim();
+                    if (d && d.ok && txt) {
+                      if (typeof cfg.onTranscript === "function") cfg.onTranscript(txt, d);
+                    } else if (d && (d.empty_audio || d.error === "audio_too_short" || !txt)) {
+                      if (typeof cfg.onEmpty === "function") cfg.onEmpty(d);
+                    } else {
+                      if (typeof cfg.onError === "function") cfg.onError((d && d.error) || "transcribe_failed");
+                    }
+                  })
+                  .catch((err) => {
+                    if (!canceled && typeof cfg.onError === "function") cfg.onError((err && err.message) || "network");
+                  });
+              };
+              reader.readAsDataURL(blob);
+            };
+
+            // WebAudio live analyser for 3D sculpture reactivity + silence VAD
+            try {
+              const AC = window.AudioContext || window.webkitAudioContext;
+              if (AC) {
+                audioCtx = new AC();
+                analyser = audioCtx.createAnalyser();
+                analyser.fftSize = 256;
+                micSource = audioCtx.createMediaStreamSource(stream);
+                micSource.connect(analyser);
+              }
+            } catch (_) {}
+
+            startedAt = Date.now();
+            lastSpeechAt = startedAt;
+            mediaRec.start(250);
+            if (typeof cfg.onStart === "function") cfg.onStart({ analyser, stream, audioCtx });
+
+            const tdBuf = analyser ? new Uint8Array(analyser.fftSize) : null;
+            rafPoll = setInterval(() => {
+              if (stopped || canceled) return;
+              const now = Date.now();
+              const elapsed = now - startedAt;
+              let rms = 0;
+              if (analyser && tdBuf) {
+                analyser.getByteTimeDomainData(tdBuf);
+                let sum = 0;
+                for (let i = 0; i < tdBuf.length; i++) {
+                  const v = (tdBuf[i] - 128) / 128;
+                  sum += v * v;
+                }
+                rms = Math.sqrt(sum / tdBuf.length);
+                if (rms > peakRms) peakRms = rms;
+                if (rms >= cfg.speechThresholdRms) {
+                  speechFrames += 1;
+                  lastSpeechAt = now;
+                }
+              }
+              if (typeof cfg.onLevel === "function") cfg.onLevel(rms, elapsed, speechFrames > 0);
+              if (elapsed >= cfg.minSpeechDurationMs && speechFrames >= 2 && (now - lastSpeechAt) >= cfg.silenceMs) {
+                stopAndSend();
+              } else if (!speechFrames && elapsed >= 10000) {
+                // Avoid hanging open indefinitely when user clicks Hablar then stays completely silent
+                stopAndSend();
+              }
+            }, 100);
+
+            maxTimer = setTimeout(() => { stopAndSend(); }, cfg.maxDurationMs);
+          } catch (err) {
+            cleanupMedia();
+            const code = (err && (err.name || err.message)) ? String(err.name || err.message) : "not-allowed";
+            if (!canceled && typeof cfg.onError === "function") cfg.onError(code, err);
+          }
+        })();
+
+        return { stopAndSend, cancel };
       }
     };
 
     let rec = null;
+    let mediaSession = null;
     let lastTranscript = "";
     let silenceTimer = null;
     let intentionalStop = false;
@@ -711,6 +908,13 @@
       intentionalStop = Boolean(silentAbort);
       state.starting = false;
       if (silenceTimer) { clearTimeout(silenceTimer); silenceTimer = null; }
+      if (mediaSession) {
+        try {
+          if (silentAbort) mediaSession.cancel();
+          else mediaSession.stopAndSend();
+        } catch (_) {}
+        if (silentAbort) mediaSession = null;
+      }
       if (rec) {
         const r = rec;
         rec = null;
@@ -730,10 +934,73 @@
     }
     window.LJVoice.register("master", stopMasterMic);
 
+    function startMasterMediaRecorder(targetInputEl = null) {
+      const curLang = getLang();
+      const T = getT();
+      state.starting = false;
+      state.listening = true;
+      fab.classList.add("on");
+      if (micFab) { micFab.classList.add("on"); micFab.textContent = "⏹️ ENVIAR"; }
+      $("#ljw-mic").textContent = T.stopBtn;
+      input.placeholder = T.listening;
+      const mcBtn = document.getElementById("mcVoiceMicBtn");
+      if (mcBtn) {
+        mcBtn.classList.add("is-listening");
+        mcBtn.textContent = curLang === "en" ? "⏹️ SEND VOICE" : "⏹️ GRABANDO… ENVIAR";
+      }
+      mediaSession = window.LJVoice.startMediaRecorder({
+        lang: curLang,
+        apiBase: CFG.api || "",
+        onLevel(rms, elapsedMs, heard) {
+          const sec = Math.max(0, Math.floor(elapsedMs / 1000));
+          if (mcBtn && state.listening) {
+            mcBtn.textContent = curLang === "en"
+              ? `⏹️ REC ${sec}s${heard ? " 🎙️" : ""} · SEND`
+              : `⏹️ GRABANDO ${sec}s${heard ? " 🎙️" : ""} · ENVIAR`;
+          }
+        },
+        onTranscribing() {
+          if (mcBtn) mcBtn.textContent = curLang === "en" ? "⏳ TRANSCRIBING…" : "⏳ TRANSCRIBIENDO…";
+        },
+        onTranscript(txt) {
+          mediaSession = null;
+          resetMicUI();
+          window.LJVoice.release("master");
+          input.value = "";
+          if (targetInputEl) targetInputEl.value = "";
+          const mcInp = document.getElementById("masterControlChatInput");
+          if (mcInp) mcInp.value = "";
+          state.channel = "voice";
+          execute(txt, "voice");
+          state.channel = "text";
+        },
+        onEmpty() {
+          mediaSession = null;
+          resetMicUI();
+          window.LJVoice.release("master");
+          const msg = curLang === "es"
+            ? "No escuché voz clara en el micrófono. Pulsa 🎙️ y habla cerca del micrófono."
+            : "No clear speech detected on microphone. Press 🎙️ and speak clearly.";
+          surfaceMicNotice(msg, false, targetInputEl);
+        },
+        onError(code) {
+          mediaSession = null;
+          resetMicUI();
+          window.LJVoice.release("master");
+          surfaceMicNotice(window.LJVoice.formatSpeechError(code, curLang), true, targetInputEl);
+        },
+      });
+    }
+
     function startMic(targetInputEl = null) {
       const curLang = getLang();
       const T = getT();
       const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+      if (mediaSession) {
+        mediaSession.stopAndSend();
+        return;
+      }
 
       if (state.listening || state.starting || rec) {
         const toSend = lastTranscript.trim();
@@ -763,16 +1030,18 @@
         if (mcInp) try { mcInp.focus(); } catch (_) {}
       }
 
-      if (!SR) {
-        state.starting = false;
-        const msgNoSr = curLang === "es"
-          ? "Tu navegador no soporta reconocimiento de voz en vivo. Escribe tu orden en la caja de texto (reconozco palabras cercanas, notas, citas y recordatorios)."
-          : "Your browser does not support live speech recognition. Type your command in the box.";
-        surfaceMicNotice(msgNoSr, false, targetInputEl);
-        window.LJVoice.release("master");
+      if (!SR || window.LJVoice.preferAudioRecorder()) {
+        startMasterMediaRecorder(targetInputEl);
         return;
       }
 
+      if (mediaSession) {
+        try {
+          if (silentAbort) mediaSession.cancel();
+          else mediaSession.stopAndSend();
+        } catch (_) {}
+        if (silentAbort) mediaSession = null;
+      }
       if (rec) {
         stopMasterMic(true);
         state.starting = true;
@@ -856,7 +1125,15 @@
           flushAndStop();
           return;
         }
-        if (rec === activeRec) rec = null;
+        if (rec === activeRec) {
+          try { activeRec.onend = null; activeRec.stop(); } catch (_) {}
+          rec = null;
+        }
+        if (code === "network" || code === "service-not-allowed" || code === "language-not-supported") {
+          window.LJVoice.markAudioRecorderPreferred();
+          startMasterMediaRecorder(targetInputEl);
+          return;
+        }
         resetMicUI();
         window.LJVoice.release("master");
         if (code !== "aborted" && !intentionalStop) {

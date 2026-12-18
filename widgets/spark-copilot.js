@@ -27,6 +27,7 @@
     editingCardKey: "",
     listening: false,
     starting: false,
+    mediaSession: null,
     recog: null,
     silenceTimer: null,
     bufferedTranscript: "",
@@ -1344,6 +1345,13 @@
     STATE.intentionalStop = Boolean(silentAbort);
     STATE.starting = false;
     if (STATE.silenceTimer) { clearTimeout(STATE.silenceTimer); STATE.silenceTimer = null; }
+    if (STATE.mediaSession) {
+      try {
+        if (silentAbort) STATE.mediaSession.cancel();
+        else STATE.mediaSession.stopAndSend();
+      } catch (_) {}
+      if (silentAbort) STATE.mediaSession = null;
+    }
     if (STATE.recog) {
       const r = STATE.recog;
       STATE.recog = null;
@@ -1395,6 +1403,11 @@
     const micBtn = document.getElementById("ljcMicBtn");
     const inp = document.getElementById("ljcInput");
 
+    if (STATE.mediaSession) {
+      STATE.mediaSession.stopAndSend();
+      return;
+    }
+
     if (STATE.listening || STATE.starting || STATE.recog) {
       const toSend = (STATE.bufferedTranscript || "").trim();
       STATE.bufferedTranscript = "";
@@ -1414,17 +1427,75 @@
       if (window.CEOSplash3D && typeof window.CEOSplash3D.stopAll === "function") try { window.CEOSplash3D.stopAll(); } catch (_) {}
     }
 
-    if (!SR) {
+    function startCopilotMediaRecorder() {
+      if (!window.LJVoice || typeof window.LJVoice.startMediaRecorder !== "function") {
+        STATE.starting = false;
+        showMicNotice(
+          curLang === "en"
+            ? "Live microphone unavailable in this browser. Type your command below."
+            : "Micrófono no disponible en este navegador. Escribe tu orden abajo.",
+          false
+        );
+        if (inp) try { inp.focus(); } catch (_) {}
+        if (window.LJVoice && typeof window.LJVoice.release === "function") window.LJVoice.release("copilot");
+        return;
+      }
       STATE.starting = false;
-      const msg = curLang === "en"
-        ? "Live microphone unavailable in this browser. Type your command below."
-        : "Reconocimiento de voz en vivo no disponible en este navegador. Escribe tu orden abajo.";
-      showMicNotice(msg, false);
-      if (inp) try { inp.focus(); } catch (_) {}
-      if (window.LJVoice && typeof window.LJVoice.release === "function") window.LJVoice.release("copilot");
+      STATE.listening = true;
+      if (micBtn) { micBtn.classList.add("on", "is-listening"); micBtn.textContent = "⏹️"; }
+      const sub = document.getElementById("ljcSubLine");
+      if (sub) sub.textContent = curLang === "en" ? "🎙️ Recording… tap ⏹️ to send" : "🎙️ Grabando… toca ⏹️ para enviar";
+
+      STATE.mediaSession = window.LJVoice.startMediaRecorder({
+        lang: curLang,
+        apiBase: "",
+        onLevel(rms, elapsedMs) {
+          const s = Math.max(0, Math.floor(elapsedMs / 1000));
+          if (sub && STATE.listening) sub.textContent = curLang === "en" ? `🎙️ Recording ${s}s…` : `🎙️ Grabando ${s}s…`;
+        },
+        onTranscribing() {
+          if (sub) sub.textContent = curLang === "en" ? "⏳ Transcribing…" : "⏳ Transcribiendo…";
+        },
+        onTranscript(txt) {
+          STATE.mediaSession = null;
+          resetCopilotMicUI();
+          if (window.LJVoice && typeof window.LJVoice.release === "function") window.LJVoice.release("copilot");
+          if (inp) inp.value = "";
+          if (isStopVoiceCmd(txt)) { hardStopCopilotVoice(true); return; }
+          sendLiveTurn(txt, "voice", true);
+        },
+        onEmpty() {
+          STATE.mediaSession = null;
+          resetCopilotMicUI();
+          if (window.LJVoice && typeof window.LJVoice.release === "function") window.LJVoice.release("copilot");
+          showMicNotice(
+            curLang === "es" ? "No escuché voz clara. Pulsa 🎙️ de nuevo o escribe abajo." : "No clear speech detected. Try again or type below.",
+            false
+          );
+        },
+        onError(code) {
+          STATE.mediaSession = null;
+          resetCopilotMicUI();
+          if (window.LJVoice && typeof window.LJVoice.release === "function") window.LJVoice.release("copilot");
+          showMicNotice(formatLocalMicError(code, curLang), true);
+          if (inp) try { inp.focus(); } catch (_) {}
+        },
+      });
+    }
+
+    const preferRec = window.LJVoice && typeof window.LJVoice.preferAudioRecorder === "function" && window.LJVoice.preferAudioRecorder();
+    if (!SR || preferRec) {
+      startCopilotMediaRecorder();
       return;
     }
 
+    if (STATE.mediaSession) {
+      try {
+        if (silentAbort) STATE.mediaSession.cancel();
+        else STATE.mediaSession.stopAndSend();
+      } catch (_) {}
+      if (silentAbort) STATE.mediaSession = null;
+    }
     if (STATE.recog) {
       stopCopilotMic(true);
       STATE.starting = true;
@@ -1487,7 +1558,17 @@
         flushCopilotVoice();
         return;
       }
-      if (STATE.recog === r) STATE.recog = null;
+      if (STATE.recog === r) {
+        try { r.onend = null; r.stop(); } catch (_) {}
+        STATE.recog = null;
+      }
+      if (code === "network" || code === "service-not-allowed" || code === "language-not-supported") {
+        if (window.LJVoice && typeof window.LJVoice.markAudioRecorderPreferred === "function") {
+          window.LJVoice.markAudioRecorderPreferred();
+        }
+        startCopilotMediaRecorder();
+        return;
+      }
       resetCopilotMicUI();
       if (window.LJVoice && typeof window.LJVoice.release === "function") window.LJVoice.release("copilot");
       if (code !== "aborted" && !STATE.intentionalStop) {

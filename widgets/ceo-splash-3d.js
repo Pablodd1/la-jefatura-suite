@@ -31,6 +31,8 @@
     currentAudio: null,
     micStream: null,
     micSource: null,
+    micGranted: false,
+    mediaSession: null,
     recog: null,
     bargeRecog: null,
     speechEpoch: 0,
@@ -700,9 +702,11 @@
       targetEnergy = 0.55;
     } else if (STATE.mode === "listening") {
       const t = now * 0.003;
-      targetBass = 0.12 + 0.08 * Math.sin(t);
-      targetMid = 0.08 + 0.05 * Math.cos(t * 1.4);
-      targetEnergy = 0.22;
+      const micLv = Math.min(1, Math.max(0, Number(STATE.micRms || 0) * 5.0));
+      targetBass = 0.12 + 0.08 * Math.sin(t) + micLv * 0.45;
+      targetMid = 0.08 + 0.05 * Math.cos(t * 1.4) + micLv * 0.35;
+      targetTreble = micLv * 0.25;
+      targetEnergy = Math.min(1, 0.22 + micLv * 0.65);
     }
 
     const lerp = 0.18;
@@ -1006,6 +1010,7 @@
   function startBargeInMonitor(myEpoch) {
     stopBargeInMonitor();
     if (!STATE.open || myEpoch !== STATE.speechEpoch) return;
+    if (window.LJVoice && typeof window.LJVoice.preferAudioRecorder === "function" && window.LJVoice.preferAudioRecorder()) return;
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) return;
     try {
@@ -1105,7 +1110,7 @@
           if (myEpoch !== STATE.speechEpoch) return;
           stopBargeInMonitor();
           STATE.hasSpokenInitial = true;
-          if (STATE.open && autoListenAfter) startListening();
+          if (STATE.open && autoListenAfter) startListening(false, { fromAuto: true });
           else if (STATE.open) setSplashUI("idle", isEn ? "CLICK SPEAK OR TAP SCULPTURE" : "PULSA HABLAR O TOCA LA ESFERA", undefined);
         };
         u.onerror = function () {
@@ -1174,7 +1179,7 @@
         STATE.currentAudio = null;
         STATE.hasSpokenInitial = true;
         if (STATE.open && autoListenAfter) {
-          startListening();
+          startListening(false, { fromAuto: true });
         } else if (STATE.open) {
           setSplashUI("idle", isEn ? "CLICK SPEAK OR TAP SCULPTURE" : "PULSA HABLAR O TOCA LA ESFERA", undefined);
         }
@@ -1234,17 +1239,127 @@
       : `⚠️ No se pudo abrir el micrófono (${code}). Escribe tu orden abajo.`;
   }
 
-  function startListening(isRetry = false) {
+  async function startSplashMediaRecorder(fromAuto = false) {
     if (!STATE.open) return;
+    const isEn = STATE.lang === "en";
+    const qIn = document.getElementById("ceoSplashQuickInput");
+    const talkBtn = document.getElementById("ceoSplashTalkBtn");
+
+    if (!window.LJVoice || typeof window.LJVoice.startMediaRecorder !== "function") {
+      setSplashUI(
+        "idle",
+        isEn ? "TYPE COMMAND BELOW" : "ESCRIBE TU ORDEN ABAJO",
+        isEn ? "🎙️ Type your command below and press Ejecutar." : "🎙️ Escribe tu orden abajo y pulsa Ejecutar."
+      );
+      if (qIn) { try { qIn.focus(); } catch (_) {} }
+      return;
+    }
+
+    if (fromAuto && !STATE.micGranted) {
+      const perm = await window.LJVoice.checkMicPermissionState();
+      if (perm !== "granted") {
+        setSplashUI(
+          "idle",
+          isEn ? "READY · CLICK 🎙️ SPEAK WHEN READY" : "LISTO · PULSA 🎙️ HABLAR CUANDO QUIERAS",
+          undefined
+        );
+        return;
+      }
+    }
+
+    stopListening();
+    STATE.listeningWanted = true;
+    STATE.micRms = 0;
+
+    setSplashUI(
+      "listening",
+      isEn ? "🎙️ OPENING MICROPHONE… SPEAK NOW" : "🎙️ ABRIENDO MICRÓFONO… HABLA AHORA",
+      isEn
+        ? 'Listening… speak clearly, then pause 1.6s or click "Send" when done.'
+        : '🎙️ Grabando tu voz en vivo… habla claro y haz una pausa (o toca el botón para enviar).'
+    );
+
+    STATE.mediaSession = window.LJVoice.startMediaRecorder({
+      lang: STATE.lang,
+      apiBase: "",
+      onStart() {
+        STATE.micGranted = true;
+        if (!STATE.open) return;
+        setSplashUI(
+          "listening",
+          isEn ? "🎙️ RECORDING VOICE · SPEAK NOW" : "🎙️ GRABANDO VOZ EN VIVO · HABLA AHORA…",
+          undefined
+        );
+      },
+      onLevel(rms, elapsedMs, heard) {
+        STATE.micRms = rms || 0;
+        if (!STATE.open || STATE.mode !== "listening") return;
+        const sec = Math.max(0, Math.floor(elapsedMs / 1000));
+        if (talkBtn) {
+          talkBtn.classList.add("is-listening");
+          talkBtn.textContent = isEn
+            ? `⏹️ Recording ${sec}s${heard ? " 🎙️" : ""} · Tap to Send`
+            : `⏹️ Grabando ${sec}s${heard ? " 🎙️" : ""} · Toca para Enviar`;
+        }
+      },
+      onTranscribing() {
+        STATE.micRms = 0;
+        if (!STATE.open) return;
+        setSplashUI(
+          "thinking",
+          isEn ? "⏳ TRANSCRIBING VOICE WITH AI…" : "⏳ TRANSCRIBIENDO TU VOZ CON IA…",
+          isEn ? "Analyzing audio command…" : "Procesando tu audio…"
+        );
+      },
+      onTranscript(txt) {
+        STATE.mediaSession = null;
+        STATE.listeningWanted = false;
+        STATE.micRms = 0;
+        if (!STATE.open) return;
+        if (qIn) qIn.value = txt;
+        if (isStopCommand(txt)) {
+          hardInterruptToSilence();
+          return;
+        }
+        handleSpokenCommand(txt);
+      },
+      onEmpty() {
+        STATE.mediaSession = null;
+        STATE.listeningWanted = false;
+        STATE.micRms = 0;
+        if (!STATE.open) return;
+        setSplashUI(
+          "idle",
+          isEn ? "🎙️ NO VOICE HEARD · TAP SPEAK" : "🎙️ NO ESCUCHÉ VOZ CLARA · PULSA HABLAR",
+          isEn
+            ? "🎙️ No clear speech captured. Tap 🎙️ Speak near your microphone or type below."
+            : "🎙️ No capté voz clara en el micrófono. Toca 🎙️ Hablar cerca del micrófono o escribe abajo."
+        );
+      },
+      onError(code) {
+        STATE.mediaSession = null;
+        STATE.listeningWanted = false;
+        STATE.micRms = 0;
+        if (!STATE.open) return;
+        setSplashUI(
+          "idle",
+          isEn ? "MICROPHONE NOTICE · SEE BELOW" : "AVISO DE MICRÓFONO · REVISA O ESCRIBE ABAJO",
+          window.LJVoice.formatSpeechError(code, STATE.lang)
+        );
+        if (qIn) { try { qIn.focus(); } catch (_) {} }
+      },
+    });
+  }
+
+  function startListening(isRetry = false, opts = {}) {
+    if (!STATE.open) return;
+    const fromAuto = Boolean(opts && opts.fromAuto);
     const isEn = STATE.lang === "en";
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     const qIn = document.getElementById("ceoSplashQuickInput");
-    if (!SR) {
-      const msg = isEn
-        ? "🎙️ Live dictation is not supported in this browser (use Chrome/Edge/Safari, or type your command right below)."
-        : "🎙️ Este navegador no soporta dictado por voz directo (usa Chrome/Safari o escribe tu orden aquí abajo y te respondo con voz).";
-      setSplashUI("idle", isEn ? "TYPE COMMAND BELOW" : "ESCRIBE TU ORDEN ABAJO", msg);
-      if (qIn) { try { qIn.focus(); } catch (_) {} }
+    const preferRec = window.LJVoice && typeof window.LJVoice.preferAudioRecorder === "function" && window.LJVoice.preferAudioRecorder();
+    if (!SR || preferRec) {
+      startSplashMediaRecorder(fromAuto);
       return;
     }
 
@@ -1333,10 +1448,21 @@
         flushBufferedTranscript();
         return;
       }
+      if (code === "network" || code === "service-not-allowed" || code === "language-not-supported") {
+        if (STATE.recog === recog) {
+          try { recog.onend = null; recog.stop(); } catch (_) {}
+          STATE.recog = null;
+        }
+        if (window.LJVoice && typeof window.LJVoice.markAudioRecorderPreferred === "function") {
+          window.LJVoice.markAudioRecorderPreferred();
+        }
+        startSplashMediaRecorder(fromAuto);
+        return;
+      }
       if (code === "aborted" && !startedOk && !isRetry && STATE.open) {
         STATE.recog = null;
         setTimeout(function () {
-          if (STATE.open) startListening(true);
+          if (STATE.open) startListening(true, opts);
         }, 130);
         return;
       }
@@ -1391,25 +1517,27 @@
       if (!isRetry) {
         STATE.recog = null;
         setTimeout(function () {
-          if (STATE.open) startListening(true);
+          if (STATE.open) startListening(true, opts);
         }, 130);
         return;
       }
-      STATE.listeningWanted = false;
-      setSplashUI(
-        "idle",
-        isEn ? "TYPE COMMAND BELOW" : "ESCRIBE TU ORDEN ABAJO",
-        formatSplashMicError((startErr && startErr.name) || "unavailable")
-      );
-      if (qIn) { try { qIn.focus(); } catch (_) {} }
+      if (window.LJVoice && typeof window.LJVoice.markAudioRecorderPreferred === "function") {
+        window.LJVoice.markAudioRecorderPreferred();
+      }
+      startSplashMediaRecorder(fromAuto);
     }
   }
 
   function stopListening() {
     STATE.listeningWanted = false;
+    STATE.micRms = 0;
     if (STATE.silenceTimer) {
       clearTimeout(STATE.silenceTimer);
       STATE.silenceTimer = null;
+    }
+    if (STATE.mediaSession) {
+      try { STATE.mediaSession.cancel(); } catch (_) {}
+      STATE.mediaSession = null;
     }
     if (STATE.recog) {
       try {
@@ -1612,6 +1740,10 @@
         ev.stopPropagation();
         ensureAudioContext();
         if (STATE.mode === "listening") {
+          if (STATE.mediaSession) {
+            STATE.mediaSession.stopAndSend();
+            return;
+          }
           const pendingSpoken = (STATE.transcriptBuffer || "").trim();
           STATE.transcriptBuffer = "";
           stopListening();
@@ -1689,6 +1821,10 @@
           stopSplashAudio();
           startListening();
         } else if (STATE.mode === "listening") {
+          if (STATE.mediaSession) {
+            STATE.mediaSession.stopAndSend();
+            return;
+          }
           const pendingSpoken = (STATE.transcriptBuffer || "").trim();
           STATE.transcriptBuffer = "";
           stopListening();
