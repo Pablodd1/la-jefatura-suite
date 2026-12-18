@@ -36,6 +36,7 @@
     recog: null,
     bargeRecog: null,
     speechEpoch: 0,
+    listenEpoch: 0,
     listeningWanted: false,
     transcriptBuffer: "",
     silenceTimer: null,
@@ -137,14 +138,18 @@
       display: flex;
       flex-direction: column;
       align-items: center;
-      justify-content: center;
-      gap: 16px;
-      padding: 20px;
-      max-width: 580px;
+      justify-content: flex-start;
+      gap: 14px;
+      padding: 28px 20px 24px;
+      max-width: 600px;
       width: 100%;
-      max-height: calc(100dvh - 20px);
+      max-height: calc(100dvh - 16px);
       overflow-y: auto;
       text-align: center;
+      margin: auto 0;
+    }
+    #ceoSplashStage > * {
+      flex-shrink: 0;
     }
     #ceoSplashCanvasWrap {
       width: 260px;
@@ -1239,8 +1244,9 @@
       : `⚠️ No se pudo abrir el micrófono (${code}). Escribe tu orden abajo.`;
   }
 
-  async function startSplashMediaRecorder(fromAuto = false) {
+  async function startSplashMediaRecorder(fromAuto = false, expectedEpoch = null) {
     if (!STATE.open) return;
+    if (expectedEpoch !== null && expectedEpoch !== STATE.listenEpoch) return;
     const isEn = STATE.lang === "en";
     const qIn = document.getElementById("ceoSplashQuickInput");
     const talkBtn = document.getElementById("ceoSplashTalkBtn");
@@ -1257,6 +1263,7 @@
 
     if (fromAuto && !STATE.micGranted) {
       const perm = await window.LJVoice.checkMicPermissionState();
+      if (expectedEpoch !== null && expectedEpoch !== STATE.listenEpoch) return;
       if (perm !== "granted") {
         setSplashUI(
           "idle",
@@ -1268,6 +1275,7 @@
     }
 
     stopListening();
+    const myEpoch = STATE.listenEpoch;
     STATE.listeningWanted = true;
     STATE.micRms = 0;
 
@@ -1283,8 +1291,8 @@
       lang: STATE.lang,
       apiBase: "",
       onStart() {
+        if (!STATE.open || myEpoch !== STATE.listenEpoch) return;
         STATE.micGranted = true;
-        if (!STATE.open) return;
         setSplashUI(
           "listening",
           isEn ? "🎙️ RECORDING VOICE · SPEAK NOW" : "🎙️ GRABANDO VOZ EN VIVO · HABLA AHORA…",
@@ -1292,8 +1300,8 @@
         );
       },
       onLevel(rms, elapsedMs, heard) {
+        if (!STATE.open || STATE.mode !== "listening" || myEpoch !== STATE.listenEpoch) return;
         STATE.micRms = rms || 0;
-        if (!STATE.open || STATE.mode !== "listening") return;
         const sec = Math.max(0, Math.floor(elapsedMs / 1000));
         if (talkBtn) {
           talkBtn.classList.add("is-listening");
@@ -1304,7 +1312,7 @@
       },
       onTranscribing() {
         STATE.micRms = 0;
-        if (!STATE.open) return;
+        if (!STATE.open || myEpoch !== STATE.listenEpoch) return;
         setSplashUI(
           "thinking",
           isEn ? "⏳ TRANSCRIBING VOICE WITH AI…" : "⏳ TRANSCRIBIENDO TU VOZ CON IA…",
@@ -1315,7 +1323,7 @@
         STATE.mediaSession = null;
         STATE.listeningWanted = false;
         STATE.micRms = 0;
-        if (!STATE.open) return;
+        if (!STATE.open || myEpoch !== STATE.listenEpoch) return;
         if (qIn) qIn.value = txt;
         if (isStopCommand(txt)) {
           hardInterruptToSilence();
@@ -1327,7 +1335,7 @@
         STATE.mediaSession = null;
         STATE.listeningWanted = false;
         STATE.micRms = 0;
-        if (!STATE.open) return;
+        if (!STATE.open || myEpoch !== STATE.listenEpoch) return;
         setSplashUI(
           "idle",
           isEn ? "🎙️ NO VOICE HEARD · TAP SPEAK" : "🎙️ NO ESCUCHÉ VOZ CLARA · PULSA HABLAR",
@@ -1340,7 +1348,7 @@
         STATE.mediaSession = null;
         STATE.listeningWanted = false;
         STATE.micRms = 0;
-        if (!STATE.open) return;
+        if (!STATE.open || myEpoch !== STATE.listenEpoch) return;
         setSplashUI(
           "idle",
           isEn ? "MICROPHONE NOTICE · SEE BELOW" : "AVISO DE MICRÓFONO · REVISA O ESCRIBE ABAJO",
@@ -1368,6 +1376,7 @@
       try { window.LJVoice.stopAllMics("splash"); } catch (_) {}
     }
     stopListening();
+    const myListenEpoch = STATE.listenEpoch;
     STATE.transcriptBuffer = "";
     const recog = new SR();
     STATE.recog = recog;
@@ -1401,7 +1410,7 @@
 
     recog.onstart = function () {
       startedOk = true;
-      if (!STATE.open) return;
+      if (!STATE.open || myListenEpoch !== STATE.listenEpoch) return;
       setSplashUI(
         "listening",
         isEn ? "🎙️ LISTENING LIVE · SPEAK YOUR COMMAND" : "🎙️ ESCUCHANDO EN VIVO · DI TU ORDEN (O PULSA PARA ENVIAR)",
@@ -1412,6 +1421,7 @@
     };
 
     recog.onresult = function (ev) {
+      if (myListenEpoch !== STATE.listenEpoch) return;
       let fullTranscript = "";
       for (let i = 0; i < ev.results.length; i++) {
         const seg = (ev.results[i][0] && ev.results[i][0].transcript) || "";
@@ -1443,6 +1453,7 @@
     };
 
     recog.onerror = function (errEv) {
+      if (myListenEpoch !== STATE.listenEpoch) return;
       const code = errEv && errEv.error ? String(errEv.error) : "unknown";
       if (code === "no-speech" && STATE.transcriptBuffer.trim()) {
         flushBufferedTranscript();
@@ -1450,19 +1461,19 @@
       }
       if (code === "network" || code === "service-not-allowed" || code === "language-not-supported") {
         if (STATE.recog === recog) {
-          try { recog.onend = null; recog.stop(); } catch (_) {}
+          try { recog.onstart = null; recog.onresult = null; recog.onerror = null; recog.onend = null; recog.stop(); } catch (_) {}
           STATE.recog = null;
         }
         if (window.LJVoice && typeof window.LJVoice.markAudioRecorderPreferred === "function") {
           window.LJVoice.markAudioRecorderPreferred();
         }
-        startSplashMediaRecorder(fromAuto);
+        startSplashMediaRecorder(fromAuto, myListenEpoch);
         return;
       }
       if (code === "aborted" && !startedOk && !isRetry && STATE.open) {
         STATE.recog = null;
         setTimeout(function () {
-          if (STATE.open) startListening(true, opts);
+          if (STATE.open && myListenEpoch === STATE.listenEpoch) startListening(true, opts);
         }, 130);
         return;
       }
@@ -1492,6 +1503,7 @@
     };
 
     recog.onend = function () {
+      if (myListenEpoch !== STATE.listenEpoch) return;
       if (STATE.transcriptBuffer && STATE.transcriptBuffer.trim()) {
         flushBufferedTranscript();
         return;
@@ -1517,18 +1529,19 @@
       if (!isRetry) {
         STATE.recog = null;
         setTimeout(function () {
-          if (STATE.open) startListening(true, opts);
+          if (STATE.open && myListenEpoch === STATE.listenEpoch) startListening(true, opts);
         }, 130);
         return;
       }
       if (window.LJVoice && typeof window.LJVoice.markAudioRecorderPreferred === "function") {
         window.LJVoice.markAudioRecorderPreferred();
       }
-      startSplashMediaRecorder(fromAuto);
+      startSplashMediaRecorder(fromAuto, myListenEpoch);
     }
   }
 
   function stopListening() {
+    STATE.listenEpoch = (STATE.listenEpoch || 0) + 1;
     STATE.listeningWanted = false;
     STATE.micRms = 0;
     if (STATE.silenceTimer) {
@@ -1540,11 +1553,16 @@
       STATE.mediaSession = null;
     }
     if (STATE.recog) {
-      try {
-        STATE.recog.onend = null;
-        STATE.recog.stop();
-      } catch (_) {}
+      const r = STATE.recog;
       STATE.recog = null;
+      try {
+        r.onstart = null;
+        r.onresult = null;
+        r.onerror = null;
+        r.onend = null;
+        if (typeof r.abort === "function") r.abort();
+        else r.stop();
+      } catch (_) {}
     }
   }
 
