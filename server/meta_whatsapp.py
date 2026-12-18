@@ -437,7 +437,6 @@ def transcribe_audio_bytes(
     clean_mime = (mime_type or "audio/ogg").split(";", 1)[0].strip() or "audio/ogg"
     errors = []
     for model in models:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
         payload = {
             "contents": [{
                 "role": "user",
@@ -448,27 +447,45 @@ def transcribe_audio_bytes(
             }],
             "generationConfig": {"temperature": 0.0, "maxOutputTokens": 512},
         }
-        req = urllib.request.Request(
-            url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                data = json.loads(resp.read().decode("utf-8", errors="replace"))
-            cands = data.get("candidates") or []
-            parts = (cands[0].get("content", {}).get("parts") or []) if cands else []
-            txt = "".join(
-                p.get("text", "") for p in parts if isinstance(p, dict) and not p.get("thought") and p.get("text")
-            ).strip()
-            if not txt and parts:
-                txt = "".join(p.get("text", "") for p in parts if isinstance(p, dict) and p.get("text")).strip()
-            if txt:
-                return {"ok": True, "transcript": txt, "model": model, "error": None}
-            errors.append(f"{model}: empty")
-        except Exception as exc:
-            errors.append(f"{model}: {type(exc).__name__}: {exc}")
+            try:
+                from server import llm_router as _lr
+            except ImportError:
+                import llm_router as _lr
+            data, _ep, err = _lr.post_gemini_generate_content(
+                model=model,
+                payload=payload,
+                api_key=api_key,
+                timeout=timeout,
+            )
+            if err or not data:
+                errors.append(err or f"{model}: empty")
+                continue
+        except Exception:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            except Exception as exc:
+                errors.append(f"{model}: {type(exc).__name__}: {exc}")
+                continue
+
+        cands = data.get("candidates") or []
+        parts = (cands[0].get("content", {}).get("parts") or []) if cands else []
+        txt = "".join(
+            p.get("text", "") for p in parts if isinstance(p, dict) and not p.get("thought") and p.get("text")
+        ).strip()
+        if not txt and parts:
+            txt = "".join(p.get("text", "") for p in parts if isinstance(p, dict) and p.get("text")).strip()
+        if txt:
+            return {"ok": True, "transcript": txt, "model": model, "error": None}
+        errors.append(f"{model}: empty")
     return {"ok": False, "transcript": "", "error": " | ".join(errors[-2:]) if errors else "transcription_failed"}
 
 

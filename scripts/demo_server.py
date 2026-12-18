@@ -205,7 +205,6 @@ def _transcribe_audio_with_gemini(
 
     errors = []
     for model in models:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
         payload = {
             "contents": [{
                 "role": "user",
@@ -216,50 +215,41 @@ def _transcribe_audio_with_gemini(
             }],
             "generationConfig": {"temperature": 0.0, "maxOutputTokens": 512},
         }
-        req = urllib.request.Request(
-            url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="POST",
+        data, endpoint_kind, err = llm_router.post_gemini_generate_content(
+            model=model,
+            payload=payload,
+            api_key=api_key,
+            timeout=timeout,
         )
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                data = json.loads(resp.read().decode("utf-8", errors="replace"))
-            cands = data.get("candidates") or []
-            parts = (cands[0].get("content", {}).get("parts") or []) if cands else []
-            txt = "".join(p.get("text", "") for p in parts if isinstance(p, dict) and not p.get("thought") and p.get("text")).strip()
-            if not txt and parts:
-                txt = "".join(p.get("text", "") for p in parts if isinstance(p, dict) and p.get("text")).strip()
-            if txt:
-                norm_silence = txt.strip(" .[]()\"'").upper()
-                if norm_silence in ("SILENCE", "NO SPEECH", "SIN VOZ", "SILENCIO", "NONE", "N/A", "INAUDIBLE"):
-                    return {
-                        "ok": True,
-                        "transcript": "",
-                        "empty_audio": True,
-                        "provider": "gemini",
-                        "model": model,
-                        "latency_ms": int((time.monotonic() - t0) * 1000),
-                        "error": None,
-                    }
+        if err or not data:
+            errors.append(err or f"{model}: transcription_failed")
+            continue
+        cands = data.get("candidates") or []
+        parts = (cands[0].get("content", {}).get("parts") or []) if cands else []
+        txt = "".join(p.get("text", "") for p in parts if isinstance(p, dict) and not p.get("thought") and p.get("text")).strip()
+        if not txt and parts:
+            txt = "".join(p.get("text", "") for p in parts if isinstance(p, dict) and p.get("text")).strip()
+        if txt:
+            norm_silence = txt.strip(" .[]()\"'").upper()
+            if norm_silence in ("SILENCE", "NO SPEECH", "SIN VOZ", "SILENCIO", "NONE", "N/A", "INAUDIBLE"):
                 return {
                     "ok": True,
-                    "transcript": txt,
-                    "provider": "gemini",
+                    "transcript": "",
+                    "empty_audio": True,
+                    "provider": endpoint_kind or "gemini",
                     "model": model,
                     "latency_ms": int((time.monotonic() - t0) * 1000),
                     "error": None,
                 }
-            errors.append(f"{model}: empty transcript")
-        except urllib.error.HTTPError as exc:
-            snippet = ""
-            try:
-                snippet = exc.read().decode("utf-8", errors="ignore")[:160].replace("\n", " ")
-            except Exception:
-                pass
-            errors.append(f"{model}: HTTP {exc.code} {snippet}".strip())
-        except Exception as exc:
-            errors.append(f"{model}: {type(exc).__name__}: {exc}")
+            return {
+                "ok": True,
+                "transcript": txt,
+                "provider": endpoint_kind or "gemini",
+                "model": model,
+                "latency_ms": int((time.monotonic() - t0) * 1000),
+                "error": None,
+            }
+        errors.append(f"{model}: empty transcript")
 
     return {
         "ok": False,

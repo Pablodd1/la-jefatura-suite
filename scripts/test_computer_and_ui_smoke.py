@@ -310,6 +310,44 @@ def test_faster_voice_nexus_v2_and_followup_monitor():
         sent_req = m_open.call_args[0][0]
         assert b'"mimeType": "audio/webm"' in sent_req.data, "Expected codec suffix stripped from mimeType"
 
+    # 5. New AQ. (Vertex AI Express Mode / Auth key) & fallback endpoint routing
+    import io as _io
+    import urllib.error as _uerr
+    import llm_router
+
+    assert llm_router.classify_gemini_key_format("AQ.Ab8RN6MockTestKey12345") == "vertex_express_aq"
+    assert llm_router.classify_gemini_key_format("AIzaSyMockLegacyKey12345") == "legacy_aiza"
+    assert llm_router.classify_gemini_key_format(r"C:\Users\jasme\some_path") == "invalid_path_or_text"
+
+    ep_aq = llm_router.build_gemini_endpoints("gemini-2.5-flash", "AQ.Ab8MockUnitTestKey")
+    assert ep_aq[0][0] == "vertex_express"
+    assert ep_aq[0][1].startswith("https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent")
+    assert ep_aq[0][2].get("x-goog-api-key") == "AQ.Ab8MockUnitTestKey"
+    assert ep_aq[1][0] == "generativelanguage"
+
+    ep_aiza = llm_router.build_gemini_endpoints("gemini-3.1-flash-lite", "AIzaMockUnitTestKey")
+    assert ep_aiza[0][0] == "generativelanguage"
+
+    call_urls = []
+    def _mock_urlopen_aq(req, timeout=10.0):
+        call_urls.append((req.full_url, dict(req.header_items())))
+        if "aiplatform.googleapis.com" in req.full_url and len(call_urls) == 1:
+            raise _uerr.HTTPError(req.full_url, 404, "Not Found", hdrs=None, fp=_io.BytesIO(b"not found"))
+        return _FakeResp(b'{"candidates":[{"content":{"parts":[{"text":"OK_AQ"}]}}]}')
+
+    llm_router._ENDPOINT_HINT_CACHE.clear()
+    with mock.patch("llm_router._load_env_var", side_effect=lambda k, d="": "AQ.Ab8FallbackProbeKey99" if k == "GEMINI_API_KEY" else d), mock.patch(
+        "urllib.request.urlopen", side_effect=_mock_urlopen_aq
+    ):
+        probe_aq = llm_router.health_probe(live_call=True)
+        assert probe_aq["gemini_configured"] is True
+        assert probe_aq["key_format"] == "vertex_express_aq"
+        assert probe_aq["supports_aq_vertex_express"] is True
+        assert probe_aq["live_probe"]["ok"] is True
+        assert probe_aq["live_probe"]["reply_preview"] == "OK_AQ"
+        assert any("aiplatform.googleapis.com" in u for u, _ in call_urls)
+        assert any("generativelanguage.googleapis.com" in u for u, _ in call_urls)
+
     print("PASS: test_faster_voice_nexus_v2_and_followup_monitor")
 
 

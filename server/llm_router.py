@@ -6,6 +6,7 @@ zero-cost local Ollama (`gemma3:4b`) failover, plus non-secret health probing.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import threading
@@ -27,10 +28,13 @@ FLASH_CHAIN: tuple[str, ...] = (
     "gemini-3.1-flash-lite",
     "gemini-3-flash-preview",
     "gemini-flash-latest",
+    "gemini-2.5-flash",
 )
 PRO_MODEL = "gemini-3.1-pro-preview"
 DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
 DEFAULT_OLLAMA_MODEL = "gemma3:4b"
+
+_ENDPOINT_HINT_CACHE: dict[str, str] = {}
 
 _STATE_LOCK = threading.Lock()
 _ROUTER_STATS: dict[str, Any] = {
@@ -80,6 +84,106 @@ def _gemini_models(prefer_pro: bool) -> list[str]:
     return models
 
 
+def classify_gemini_key_format(api_key: str) -> str:
+    """Classify non-secret Gemini API key format without exposing credentials."""
+    cleaned = (api_key or "").strip()
+    if not cleaned:
+        return "missing"
+    if cleaned.startswith("AQ."):
+        return "vertex_express_aq"
+    if cleaned.startswith("AIza"):
+        return "legacy_aiza"
+    if (
+        (len(cleaned) >= 3 and cleaned[1:3] in (":\\", ":/"))
+        or cleaned.startswith(("/", "\\"))
+        or " " in cleaned
+    ):
+        return "invalid_path_or_text"
+    return "custom"
+
+
+def is_vertex_express_key(api_key: str) -> bool:
+    """Return True when the API key uses Google's `AQ.` Vertex Express / Auth format."""
+    return (api_key or "").strip().startswith("AQ.")
+
+
+def build_gemini_endpoints(
+    model: str,
+    api_key: str,
+    method: str = "generateContent",
+) -> list[tuple[str, str, dict[str, str]]]:
+    """Return ordered `(endpoint_kind, url, headers)` targets for AI Studio & Vertex Express."""
+    clean_key = (api_key or "").strip()
+    gl_entry = (
+        "generativelanguage",
+        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:{method}?key={clean_key}",
+        {"Content-Type": "application/json", "x-goog-api-key": clean_key},
+    )
+    vx_entry = (
+        "vertex_express",
+        f"https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:{method}",
+        {"Content-Type": "application/json", "x-goog-api-key": clean_key},
+    )
+    key_fp = hashlib.sha256(clean_key.encode("utf-8", errors="ignore")).hexdigest()[:12]
+    hint = _ENDPOINT_HINT_CACHE.get(key_fp)
+    if hint == "vertex_express":
+        return [vx_entry, gl_entry]
+    if hint == "generativelanguage":
+        return [gl_entry, vx_entry]
+    if is_vertex_express_key(clean_key):
+        return [vx_entry, gl_entry]
+    return [gl_entry, vx_entry]
+
+
+def post_gemini_generate_content(
+    model: str,
+    payload: dict[str, Any],
+    api_key: str,
+    timeout: float = 20.0,
+) -> tuple[dict[str, Any] | None, str | None, str | None]:
+    """Call Gemini `generateContent` across AI Studio and Vertex Express Mode.
+
+    Returns `(response_json, endpoint_kind, error_message)`.
+    """
+    clean_key = (api_key or "").strip()
+    if not clean_key:
+        return None, None, f"{model}: missing_api_key"
+    endpoints = build_gemini_endpoints(model=model, api_key=clean_key)
+    key_fp = hashlib.sha256(clean_key.encode("utf-8", errors="ignore")).hexdigest()[:12]
+    raw_body = json.dumps(payload).encode("utf-8")
+    last_err: str | None = None
+
+    for endpoint_kind, url, headers in endpoints:
+        req = urllib.request.Request(
+            url,
+            data=raw_body,
+            headers=headers,
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                raw = resp.read().decode("utf-8", errors="replace")
+            data = json.loads(raw)
+            _ENDPOINT_HINT_CACHE[key_fp] = endpoint_kind
+            return data, endpoint_kind, None
+        except urllib.error.HTTPError as exc:
+            body_snippet = ""
+            try:
+                body_snippet = exc.read().decode("utf-8", errors="ignore")[:180].replace("\n", " ")
+            except Exception:
+                pass
+            last_err = f"{model}[{endpoint_kind}]: HTTP {exc.code} {body_snippet}".strip()
+            # Try secondary endpoint on auth/key-format/model-routing 4xx responses
+            if exc.code in (400, 401, 403, 404):
+                continue
+            return None, endpoint_kind, last_err
+        except Exception as exc:
+            last_err = f"{model}[{endpoint_kind}]: {type(exc).__name__}: {exc}"
+            return None, endpoint_kind, last_err
+
+    return None, None, last_err or f"{model}: request_failed"
+
+
 def _call_gemini_model(
     model: str,
     prompt: str,
@@ -91,10 +195,6 @@ def _call_gemini_model(
     timeout: float,
 ) -> tuple[str | None, str | None]:
     """Invoke a single Gemini `generateContent` endpoint. Returns `(text, error)`."""
-    url = (
-        f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{model}:generateContent?key={api_key}"
-    )
     gen_cfg: dict[str, Any] = {
         "temperature": float(temperature),
         "maxOutputTokens": int(max_tokens),
@@ -109,36 +209,25 @@ def _call_gemini_model(
     if system and system.strip():
         payload["systemInstruction"] = {"parts": [{"text": system.strip()}]}
 
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST",
+    data, endpoint_kind, err = post_gemini_generate_content(
+        model=model,
+        payload=payload,
+        api_key=api_key,
+        timeout=timeout,
     )
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read().decode("utf-8", errors="replace")
-        data = json.loads(raw)
-        candidates = data.get("candidates") or []
-        if not candidates:
-            return None, f"{model}: empty candidates"
-        parts = candidates[0].get("content", {}).get("parts") or []
-        non_thought = [p.get("text", "") for p in parts if isinstance(p, dict) and not p.get("thought") and p.get("text")]
-        if not non_thought:
-            non_thought = [p.get("text", "") for p in parts if isinstance(p, dict) and p.get("text")]
-        text = "".join(non_thought).strip()
-        if not text:
-            return None, f"{model}: blank text"
-        return text, None
-    except urllib.error.HTTPError as exc:
-        body_snippet = ""
-        try:
-            body_snippet = exc.read().decode("utf-8", errors="ignore")[:180].replace("\n", " ")
-        except Exception:
-            pass
-        return None, f"{model}: HTTP {exc.code} {body_snippet}".strip()
-    except Exception as exc:
-        return None, f"{model}: {type(exc).__name__}: {exc}"
+    if err or not data:
+        return None, err or f"{model}: empty_response"
+    candidates = data.get("candidates") or []
+    if not candidates:
+        return None, f"{model}[{endpoint_kind or 'gemini'}]: empty candidates"
+    parts = candidates[0].get("content", {}).get("parts") or []
+    non_thought = [p.get("text", "") for p in parts if isinstance(p, dict) and not p.get("thought") and p.get("text")]
+    if not non_thought:
+        non_thought = [p.get("text", "") for p in parts if isinstance(p, dict) and p.get("text")]
+    text = "".join(non_thought).strip()
+    if not text:
+        return None, f"{model}[{endpoint_kind or 'gemini'}]: blank text"
+    return text, None
 
 
 def _call_ollama(
@@ -399,8 +488,11 @@ def health_probe(live_call: bool = False) -> dict[str, Any]:
     with _STATE_LOCK:
         stats_copy = dict(_ROUTER_STATS)
 
+    key_fmt = classify_gemini_key_format(api_key)
     report: dict[str, Any] = {
-        "gemini_configured": bool(api_key),
+        "gemini_configured": bool(api_key) and key_fmt != "invalid_path_or_text",
+        "key_format": key_fmt,
+        "supports_aq_vertex_express": True,
         "primary_chain": list(_gemini_models(prefer_pro=False)),
         "pro_model": PRO_MODEL,
         "ollama": {

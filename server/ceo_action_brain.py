@@ -489,20 +489,29 @@ Format in clean markdown with bullet points. No corporate fluff. Speak directly 
 
     content = ""
     if key:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key={key}"
-        payload = {"contents": [{"parts": [{"text": prompt}]}]}
         try:
-            req = urllib.request.Request(
-                url,
-                data=json.dumps(payload).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
-                method="POST",
-            )
-            with urllib.request.urlopen(req, timeout=12) as resp:
-                data = json.loads(resp.read().decode())
-                content = data["candidates"][0]["content"]["parts"][0]["text"]
+            try:
+                from server import llm_router as _lr
+            except ImportError:
+                import llm_router as _lr
+            content = _lr.generate_text(prompt, max_tokens=900, temperature=0.3) or ""
         except Exception:
-            pass
+            content = ""
+        if not content:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key={key}"
+            payload = {"contents": [{"parts": [{"text": prompt}]}]}
+            try:
+                req = urllib.request.Request(
+                    url,
+                    data=json.dumps(payload).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "x-goog-api-key": key},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=12) as resp:
+                    data = json.loads(resp.read().decode())
+                    content = data["candidates"][0]["content"]["parts"][0]["text"]
+            except Exception:
+                pass
 
     if not content:
         # High-leverage executive fallback framework

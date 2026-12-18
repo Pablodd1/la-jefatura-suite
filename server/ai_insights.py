@@ -61,22 +61,30 @@ def gemini(prompt: str, max_tokens: int = 1024) -> str | None:
     key = _load_key()
     if not key:
         return None
-    url = (
-        f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{_MODEL}:generateContent?key={key}"
-    )
     body = json.dumps({
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {"temperature": 0, "maxOutputTokens": max_tokens},
     }).encode()
-    req = urllib.request.Request(url, data=body,
-                                 headers={"Content-Type": "application/json"})
-    try:
-        with urllib.request.urlopen(req, timeout=30) as r:
-            data = json.loads(r.read().decode())
-        return data["candidates"][0]["content"]["parts"][0]["text"].strip()
-    except Exception:
-        return None
+    endpoints = (
+        (
+            f"https://aiplatform.googleapis.com/v1/publishers/google/models/{_MODEL}:generateContent",
+            {"Content-Type": "application/json", "x-goog-api-key": key},
+        ),
+        (
+            f"https://generativelanguage.googleapis.com/v1beta/models/{_MODEL}:generateContent?key={key}",
+            {"Content-Type": "application/json", "x-goog-api-key": key},
+        ),
+    )
+    ordered = endpoints if key.startswith("AQ.") else reversed(endpoints)
+    for url, headers in ordered:
+        req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                data = json.loads(r.read().decode())
+            return data["candidates"][0]["content"]["parts"][0]["text"].strip()
+        except Exception:
+            continue
+    return None
 
 
 # ─────────────────────────────────────────────────────────────────────────────

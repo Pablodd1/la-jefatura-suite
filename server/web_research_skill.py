@@ -187,30 +187,48 @@ def _search_ddgs(query: str, max_results: int = 6) -> list[dict[str, str]]:
 
 
 def _search_google_grounded(query: str, lang: str = "es") -> tuple[str, list[dict[str, str]]]:
-    """Use Gemini 3 live Google Search Grounding (`google_search` tool) when GEMINI_API_KEY is available."""
+    """Use Gemini 3 / Vertex Express live Google Search Grounding (`google_search` tool)."""
     api_key = _load_gemini_key()
     if not api_key:
         return "", []
-    models = ("gemini-3-flash-preview", "gemini-3.1-flash-lite")
+    models = ("gemini-3-flash-preview", "gemini-3.1-flash-lite", "gemini-2.5-flash")
     prompt = (
         f"Investiga en Google y responde con hechos verificados, cifras y enlaces oficiales ({'español' if lang != 'en' else 'English'}): {query}"
     )
     for model in models:
-        endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
         payload = {
             "contents": [{"role": "user", "parts": [{"text": prompt}]}],
             "tools": [{"google_search": {}}],
             "generationConfig": {"temperature": 0.15, "maxOutputTokens": 1800},
         }
-        req = urllib.request.Request(
-            endpoint,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
+        data = None
         try:
-            with urllib.request.urlopen(req, timeout=16.0) as resp:
-                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            try:
+                from server import llm_router as _lr
+            except ImportError:
+                import llm_router as _lr
+            data, _ep, _err = _lr.post_gemini_generate_content(
+                model=model,
+                payload=payload,
+                api_key=api_key,
+                timeout=16.0,
+            )
+        except Exception:
+            endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+            req = urllib.request.Request(
+                endpoint,
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=16.0) as resp:
+                    data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            except Exception:
+                data = None
+        if not data:
+            continue
+        try:
             cands = data.get("candidates") or []
             if not cands:
                 continue
