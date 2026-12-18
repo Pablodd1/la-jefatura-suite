@@ -97,14 +97,14 @@ def test_frontend_ui_ux_standardization_and_ios_safety():
 
     # Cache-busters bumped across all core widgets
     for wname in (
-        "lajefatura-widget.js?v=20261218d",
-        "ceo-splash-3d.js?v=20261218d",
-        "spark-copilot.js?v=20261218d",
-        "clean-workspace-ui.js?v=20261218d",
+        "lajefatura-widget.js?v=20261218e",
+        "ceo-splash-3d.js?v=20261218e",
+        "spark-copilot.js?v=20261218e",
+        "clean-workspace-ui.js?v=20261218e",
         "yellow-note-and-web-skill.js?v=20261216a",
     ):
         assert wname in demo_html, f"Expected bumped cache-buster {wname} in demo.html"
-    assert "CUR_VER = '20261218d'" in demo_html and "__LJ_BUILD_VER" in demo_html and "/api/version" in demo_html
+    assert "CUR_VER = '20261218e'" in demo_html and "__LJ_BUILD_VER" in demo_html and "/api/version" in demo_html
     assert "nexus-crm-global.ai.studio" not in demo_html and "nexus-crm-global.ai.studio" not in demo_server
 
     # Light-theme contrast check on conectar.html (no orphaned dark neon #34d399/#7dd3fc text on limestone cream)
@@ -358,6 +358,16 @@ def test_faster_voice_nexus_v2_and_followup_monitor():
     cleaned = google_workspace.clean_email_preview(dirty)
     assert "<" not in cleaned and "margin" not in cleaned and "NEWSLETTER_DIGEST" not in cleaned
     assert "Hola Juan" in cleaned and "cierre & ventas" in cleaned
+
+    # Regression checks for real leaked fragments caught in live QA (`v=20261218d`)
+    assert google_workspace.clean_email_preview("li.firstListItem {margin-top: 0px !important;} li.lastListItem {margin-bottom: 0px !i") == ""
+    assert google_workspace.clean_email_preview("Resumen semanal &zwnj") == "Resumen semanal"
+    assert google_workspace.clean_email_preview('&lt;bod') == ""
+    assert google_workspace.clean_email_preview('&lt;html xmlns="http://www.w3.org/1999/xhtml" xmlns:mso="urn:') == ""
+    assert google_workspace.clean_email_preview("&amp;lt;div&amp;gt;Factura lista&amp;lt;/div&amp;gt;") == "Factura lista"
+    assert google_workspace.clean_email_preview("Adjunto soporte [cid:4d8d9b4e-7954-4296-b4") == "Adjunto soporte"
+    assert "AT&T" in google_workspace.clean_email_preview("Confirmación AT&T {1234}")
+    assert "precio < 50" in google_workspace.clean_email_preview("Oferta precio < 50")
 
     em_msg = EmailMessage()
     em_msg["Date"] = "Fri, 18 Dec 2026 15:00:00 -0500"

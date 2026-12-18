@@ -133,6 +133,24 @@ def get_mode(tenant="default"):
 
 
 # ── ingest (v1, unchanged behavior + audit) ──────────────────────────────────
+def existing_msg_ids(ids):
+    """Return subset of msg_ids already present in comms_log (avoids re-downloading full IMAP MIME)."""
+    clean = [str(i) for i in (ids or []) if i]
+    if not clean:
+        return set()
+    found = set()
+    c = _db()
+    try:
+        for idx in range(0, len(clean), 200):
+            chunk = clean[idx:idx + 200]
+            qmarks = ",".join("?" * len(chunk))
+            for row in c.execute(f"SELECT id FROM comms_log WHERE id IN ({qmarks})", chunk):
+                found.add(row[0])
+    finally:
+        c.close()
+    return found
+
+
 def ingest(channel, direction, contact, text, msg_id=None, thread_id=None,
            auto_flag=True, tenant="default"):
     c = _db()

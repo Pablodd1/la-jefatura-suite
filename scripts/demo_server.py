@@ -131,6 +131,23 @@ _CONN_PENDING_CACHE: dict = {"ts": 0.0, "payload": None}
 _CONN_PENDING_TTL_SEC = 45.0
 
 
+def _run_parallel_email_sync(limit: int = 10, include_sent: bool = False, timeout: int = 8) -> tuple[dict, dict]:
+    """Run Gmail and extra IMAP provider syncs in parallel with tight timeouts (Vercel proxy-safe)."""
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_g = pool.submit(google_workspace.sync_gmail_and_calendar, limit, include_sent, timeout)
+        f_e = pool.submit(google_workspace.sync_extra_email_providers, limit, False, timeout)
+        try:
+            g_res = f_g.result(timeout=timeout + 8)
+        except Exception as e:
+            g_res = {"ok": False, "synced_emails": 0, "errors": [f"Gmail timeout: {e}"], "status": "timeout"}
+        try:
+            ex_res = f_e.result(timeout=timeout + 6)
+        except Exception as e:
+            ex_res = {"error": f"Extra IMAP timeout: {e}"}
+    return g_res, ex_res
+
+
 def _maybe_auto_refresh_emails(force: bool = False, min_interval_sec: float = 60.0) -> None:
     """Keep Email & Unified Comms fresh automatically (strictly unread-safe IMAP readonly + BODY.PEEK[])."""
     global _LAST_EMAIL_AUTO_SYNC_TS
@@ -144,8 +161,11 @@ def _maybe_auto_refresh_emails(force: bool = False, min_interval_sec: float = 60
         global _LAST_EMAIL_AUTO_SYNC_TS
         try:
             _LAST_EMAIL_AUTO_SYNC_TS = time.time()
-            google_workspace.sync_gmail_and_calendar(limit=25)
-            google_workspace.sync_extra_email_providers(limit=15)
+            if force:
+                _run_parallel_email_sync(limit=10, include_sent=False, timeout=8)
+            else:
+                google_workspace.sync_gmail_and_calendar(limit=25, include_sent=True, timeout=12)
+                google_workspace.sync_extra_email_providers(limit=15, timeout=10)
         except Exception:
             pass
         finally:
@@ -995,7 +1015,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, {
                 "ok": True,
                 "service": "la-jefatura-suite",
-                "version": "20261218d",
+                "version": "20261218e",
                 "port": PORT,
                 "ceo_name": (jefesito.get_prefs() or {}).get("ceo_name", "Juan David"),
                 "alerts_pause": alerts_pause.get_pause_status(),
@@ -1006,7 +1026,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, {
                 "ok": True,
                 "service": "la-jefatura-suite",
-                "version": "20261218d",
+                "version": "20261218e",
                 "ts": time.time(),
             })
         elif path == "/api/alerts/pause":
@@ -1500,9 +1520,35 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                 pass
             self._send(200, res)
         elif path == "/api/google/sync":
-            g_res = google_workspace.sync_gmail_and_calendar(
-                limit=int(body.get("max_emails") or body.get("limit") or 25))
-            extra_res = google_workspace.sync_extra_email_providers(limit=15)
+            global _LAST_EMAIL_AUTO_SYNC_TS
+            t0_sync = time.perf_counter()
+            req_lim = int(body.get("max_emails") or body.get("limit") or 10)
+            is_full = bool(body.get("full", False))
+            sync_lim = min(max(req_lim, 1), 25 if is_full else 10)
+            if not _EMAIL_SYNC_LOCK.acquire(timeout=4.0):
+                self._send(200, {
+                    "ok": True,
+                    "already_syncing": True,
+                    "synced_emails": 0,
+                    "extra_providers": {},
+                    "providers": google_workspace.list_email_providers_status(),
+                    "elapsed_ms": round((time.perf_counter() - t0_sync) * 1000, 1),
+                })
+                return
+            try:
+                _LAST_EMAIL_AUTO_SYNC_TS = time.time()
+                g_res, extra_res = _run_parallel_email_sync(
+                    limit=sync_lim,
+                    include_sent=is_full,
+                    timeout=10 if is_full else 8,
+                )
+            finally:
+                try:
+                    _EMAIL_SYNC_LOCK.release()
+                except Exception:
+                    pass
+            g_res["fast_sync"] = not is_full
+            g_res["elapsed_ms"] = round((time.perf_counter() - t0_sync) * 1000, 1)
             g_res["extra_providers"] = extra_res
             g_res["providers"] = google_workspace.list_email_providers_status()
             self._send(200, g_res)

@@ -158,22 +158,31 @@ def _decode_mime_words(s: str) -> str:
 
 
 def clean_email_preview(raw_text: str, max_len: int = 280) -> str:
-    """Convert raw HTML/CSS/entity email bodies or tagged snippets into clean readable plain text."""
+    """Convert raw/escaped HTML, CSS rules, CID markers, or entities into clean readable plain text."""
     txt = str(raw_text or "")
     if not txt:
         return ""
     # Strip internal Gatekeeper tag prefixes saved at ingestion time
     txt = re.sub(r"^\s*\[(?:VIP_HUMAN|NEWSLETTER_DIGEST|AUTOMATED_RECEIPT)\]\s*", "", txt, flags=re.I)
-    # Remove HTML comments, <style>, <script>, <head>, and any HTML tags
-    txt = re.sub(r"<!--[\s\S]*?-->", " ", txt)
-    txt = re.sub(r"<(style|script|head)[^>]*>[\s\S]*?</\1>", " ", txt, flags=re.I)
+    # Unescape HTML FIRST (twice) so double-escaped `&amp;lt;html...&amp;gt;` tags get stripped cleanly
+    txt = _html.unescape(_html.unescape(txt))
+    # Remove HTML/MSO comments, <style>/<script>/<head>/<xml>, complete tags, and unclosed truncated tags
+    txt = re.sub(r"<!--[\s\S]*?(?:-->|$)", " ", txt)
+    txt = re.sub(r"\[if[^\]]*\][\s\S]*?(?:\[endif\]|$)", " ", txt, flags=re.I)
+    txt = re.sub(r"<(style|script|head|xml|title|meta|link)[^>]*>[\s\S]*?(?:</\1>|$)", " ", txt, flags=re.I)
     txt = re.sub(r"<br\s*/?>", " ", txt, flags=re.I)
     txt = re.sub(r"</?(p|div|li|tr|td|h[1-6])[^>]*>", " ", txt, flags=re.I)
     txt = re.sub(r"<[^>]+>", " ", txt)
-    txt = _html.unescape(txt)
-    # Strip bare CSS rule fragments leaked from broken marketing emails
-    txt = re.sub(r"(?:@media[^{]+\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\})", " ", txt, flags=re.I)
-    txt = re.sub(r"\b(?:ul|ol|li|body|table|td|tr|img|div|p|a|span)\s*\{[^}]*\}", " ", txt, flags=re.I)
+    txt = re.sub(r"<[/!?a-zA-Z][^>]*$", " ", txt)
+    # Strip inline CID/image placeholders (complete or truncated)
+    txt = re.sub(r"\[(?:cid|image):[^\]]*(?:\]|$)", " ", txt, flags=re.I)
+    # Strip bare CSS blocks (including class selectors like `li.firstListItem {margin-top: 0px !important;}` and truncated tails)
+    txt = re.sub(r"@(?:media|font-face|keyframes|supports)[^{]*\{[^{}]*(?:\{[^{}]*\}[^{}]*)*(?:\}|$)", " ", txt, flags=re.I)
+    css_sel = r"(?:[.#@*a-z0-9_:\-\[\]=,\"'>+~()]*(?:\.[a-z0-9_-]+|#[a-z0-9_-]+|:[a-z0-9_-]+|\b(?:html|body|ul|ol|li|p|a|div|span|table|tbody|thead|tr|td|th|img|h[1-6]|pre|code|button|input)\b)[a-z0-9_.*#:\-\[\]=,\"'>+~()]*)"
+    css_props = r"(?:margin|padding|font-|color\s*:|background|display\s*:|border|width\s*:|height\s*:|text-align|line-height|!important|mso-|overflow|visibility|opacity)"
+    txt = re.sub(rf"(?:{css_sel}\s*){{1,4}}\{{[^{{}}]*{css_props}[^{{}}]*(?:\}}|$)", " ", txt, flags=re.I)
+    # Strip truncated/stray HTML entities (e.g. `&zwnj` missing semicolon) without harming `cierre & ventas` or `AT&T`
+    txt = re.sub(r"&(?:zwnj|zwj|nbsp|shy|lrm|rlm|lt|gt|amp|quot|apos|mdash|ndash|hellip|copy|reg|trade|#\d+|#x[0-9a-f]+)\b;?", " ", txt, flags=re.I)
     txt = re.sub(r"[\u200b-\u200f\u2028-\u202f\u2060\ufeff\u034f\u00ad]+", " ", txt)
     txt = re.sub(r"\s+", " ", txt).strip()
     if max_len and len(txt) > max_len:
@@ -268,11 +277,12 @@ def _infer_email_company(sender: str, subject: str, body: str = "") -> str:
     return "general"
 
 
-def sync_gmail_and_calendar(limit: int = 25) -> dict:
+def sync_gmail_and_calendar(limit: int = 25, include_sent: bool = True, timeout: int = 10) -> dict:
     """
     Connects to Gmail (via IMAP SSL 993 using stable UIDs) and Google Calendar (via iCal):
       - Classifies incoming mail via Spark/Cora Gatekeeper (auto-drafts human mail, quarantines newsletters).
-      - Ingests recent Sent Mail (`out_owner`) so comms_brain learns the CEO's real writing voice.
+      - Skips downloading full MIME for UIDs already stored in comms_log (fast steady-state sync).
+      - Ingests recent Sent Mail (`out_owner`) when include_sent=True so comms_brain learns the CEO's real voice.
       - Parses ALL VEVENT blocks in `.ics` within a -7d..+60d window (instead of stale first 15).
     """
     cfg = load_config()
@@ -289,13 +299,17 @@ def sync_gmail_and_calendar(limit: int = 25) -> dict:
 
     if addr and app_pw:
         try:
-            M = imaplib.IMAP4_SSL("imap.gmail.com", 993)
+            M = imaplib.IMAP4_SSL("imap.gmail.com", 993, timeout=timeout)
             M.login(addr, app_pw)
             # CRITICAL: readonly=True (IMAP EXAMINE) + BODY.PEEK[] so reading in El Jefecito NEVER marks Gmail emails as Read (\Seen)
             M.select("INBOX", readonly=True)
             typ, data = M.uid("search", None, "ALL")
             uids = (data[0].split() if data and data[0] else [])[-limit:]
+            known_in = comms_brain.existing_msg_ids([f"gmail-uid-{u.decode()}" for u in uids]) if hasattr(comms_brain, "existing_msg_ids") else set()
             for uid in reversed(uids):
+                tid = f"gmail-uid-{uid.decode()}"
+                if tid in known_in:
+                    continue
                 typ, msg_data = M.uid("fetch", uid, "(BODY.PEEK[])")
                 if not msg_data or not msg_data[0] or not isinstance(msg_data[0], tuple):
                     continue
@@ -307,7 +321,6 @@ def sync_gmail_and_calendar(limit: int = 25) -> dict:
                 snippet = clean_email_preview(body_txt or subj, max_len=280) or subj[:200]
                 triage = classify_email_gatekeeper(sender, subj, body_txt)
                 co_tag = _infer_email_company(sender, subj, snippet)
-                tid = f"gmail-uid-{uid.decode()}"
                 is_human = triage == "vip_human"
                 ing = comms_brain.ingest("gmail", "in", sender[:80], f"Asunto: {subj} | {snippet}", msg_id=tid, thread_id=tid, auto_flag=is_human)
                 if not ing.get("duplicate"):
@@ -328,40 +341,45 @@ def sync_gmail_and_calendar(limit: int = 25) -> dict:
                     )
 
             # Ingest up to 25 recent Sent messages to train CEO's real voice profile automatically
-            for sent_box in ('"[Gmail]/Sent Mail"', '"[Gmail]/Enviados"', "Sent"):
-                try:
-                    st_sel, _ = M.select(sent_box, readonly=True)
-                    if st_sel == "OK":
-                        _, sdata = M.uid("search", None, "ALL")
-                        suids = (sdata[0].split() if sdata and sdata[0] else [])[-25:]
-                        for suid in reversed(suids):
-                            _, smsg_data = M.uid("fetch", suid, "(BODY.PEEK[])")
-                            if not smsg_data or not smsg_data[0] or not isinstance(smsg_data[0], tuple):
-                                continue
-                            smsg = email.message_from_bytes(smsg_data[0][1])
-                            to_hdr = _decode_mime_words(smsg.get("To", ""))
-                            sbody = ""
-                            if smsg.is_multipart():
-                                for part in smsg.walk():
-                                    if part.get_content_type() == "text/plain":
-                                        p = part.get_payload(decode=True)
-                                        if p:
-                                            sbody = p.decode(part.get_content_charset() or "utf-8", errors="replace")
-                                            break
-                            else:
-                                p = smsg.get_payload(decode=True)
-                                if p:
-                                    sbody = p.decode(smsg.get_content_charset() or "utf-8", errors="replace")
-                            if sbody.strip():
-                                res_s = comms_brain.ingest(
-                                    "gmail", "out_owner", to_hdr[:80], sbody.strip()[:600],
-                                    msg_id=f"gmail-sent-uid-{suid.decode()}", auto_flag=False,
-                                )
-                                if not res_s.get("duplicate"):
-                                    synced_sent_voice += 1
-                        break
-                except Exception:
-                    continue
+            if include_sent:
+                for sent_box in ('"[Gmail]/Sent Mail"', '"[Gmail]/Enviados"', "Sent"):
+                    try:
+                        st_sel, _ = M.select(sent_box, readonly=True)
+                        if st_sel == "OK":
+                            _, sdata = M.uid("search", None, "ALL")
+                            suids = (sdata[0].split() if sdata and sdata[0] else [])[-25:]
+                            known_sent = comms_brain.existing_msg_ids([f"gmail-sent-uid-{u.decode()}" for u in suids]) if hasattr(comms_brain, "existing_msg_ids") else set()
+                            for suid in reversed(suids):
+                                stid = f"gmail-sent-uid-{suid.decode()}"
+                                if stid in known_sent:
+                                    continue
+                                _, smsg_data = M.uid("fetch", suid, "(BODY.PEEK[])")
+                                if not smsg_data or not smsg_data[0] or not isinstance(smsg_data[0], tuple):
+                                    continue
+                                smsg = email.message_from_bytes(smsg_data[0][1])
+                                to_hdr = _decode_mime_words(smsg.get("To", ""))
+                                sbody = ""
+                                if smsg.is_multipart():
+                                    for part in smsg.walk():
+                                        if part.get_content_type() == "text/plain":
+                                            p = part.get_payload(decode=True)
+                                            if p:
+                                                sbody = p.decode(part.get_content_charset() or "utf-8", errors="replace")
+                                                break
+                                else:
+                                    p = smsg.get_payload(decode=True)
+                                    if p:
+                                        sbody = p.decode(smsg.get_content_charset() or "utf-8", errors="replace")
+                                if sbody.strip():
+                                    res_s = comms_brain.ingest(
+                                        "gmail", "out_owner", to_hdr[:80], sbody.strip()[:600],
+                                        msg_id=stid, auto_flag=False,
+                                    )
+                                    if not res_s.get("duplicate"):
+                                        synced_sent_voice += 1
+                            break
+                    except Exception:
+                        continue
             M.logout()
             if synced_sent_voice > 0:
                 try:
@@ -533,19 +551,24 @@ def _norm_provider(p: str) -> str:
     return "gmail"
 
 
-def _sync_imap_mailbox(provider: str, addr: str, pw: str, imap_host: str, imap_port: int = 993, limit: int = 15) -> dict:
+def _sync_imap_mailbox(provider: str, addr: str, pw: str, imap_host: str, imap_port: int = 993, limit: int = 15, timeout: int = 10) -> dict:
     synced_emails = 0
     synced_drafts = 0
     quarantined_noise = 0
     errors = []
     try:
-        M = imaplib.IMAP4_SSL(imap_host, int(imap_port or 993))
+        M = imaplib.IMAP4_SSL(imap_host, int(imap_port or 993), timeout=timeout)
         M.login(addr, pw)
         # CRITICAL: readonly=True (IMAP EXAMINE) + BODY.PEEK[] so external mail inbox unread status is NEVER altered
         M.select("INBOX", readonly=True)
         typ, data = M.uid("search", None, "ALL")
         uids = (data[0].split() if data and data[0] else [])[-limit:]
+        prefix = "gmail-juan-uid" if provider == "gmail" else f"{provider}-uid"
+        known = comms_brain.existing_msg_ids([f"{prefix}-{u.decode()}" for u in uids]) if hasattr(comms_brain, "existing_msg_ids") else set()
         for uid in reversed(uids):
+            tid = f"{prefix}-{uid.decode()}"
+            if tid in known:
+                continue
             typ, msg_data = M.uid("fetch", uid, "(BODY.PEEK[])")
             if not msg_data or not msg_data[0] or not isinstance(msg_data[0], tuple):
                 continue
@@ -557,8 +580,6 @@ def _sync_imap_mailbox(provider: str, addr: str, pw: str, imap_host: str, imap_p
             snippet = clean_email_preview(body_txt or subj, max_len=280) or subj[:200]
             triage = classify_email_gatekeeper(sender, subj, body_txt)
             co_tag = _infer_email_company(sender, subj, snippet)
-            prefix = "gmail-juan-uid" if provider == "gmail" else f"{provider}-uid"
-            tid = f"{prefix}-{uid.decode()}"
             is_human = triage == "vip_human"
             ing = comms_brain.ingest(provider, "in", sender[:80], f"Asunto: {subj} | {snippet}", msg_id=tid, thread_id=tid, auto_flag=is_human)
             if not ing.get("duplicate"):
@@ -577,7 +598,7 @@ def _sync_imap_mailbox(provider: str, addr: str, pw: str, imap_host: str, imap_p
     return {"synced_emails": synced_emails, "synced_drafts": synced_drafts, "quarantined_noise": quarantined_noise, "errors": errors}
 
 
-def sync_extra_email_providers(limit: int = 15, force_auth_retry: bool = False) -> dict:
+def sync_extra_email_providers(limit: int = 15, force_auth_retry: bool = False, timeout: int = 10) -> dict:
     accounts = _load_extra_accounts()
     out = {}
     changed = False
@@ -622,6 +643,7 @@ def sync_extra_email_providers(limit: int = 15, force_auth_retry: bool = False) 
             cfg.get("imap_host") or defaults["imap_host"],
             int(cfg.get("imap_port") or defaults["imap_port"]),
             limit=limit,
+            timeout=timeout,
         )
         cfg["last_sync_ts"] = time.time()
         cfg["connected"] = len(res["errors"]) == 0

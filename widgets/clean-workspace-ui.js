@@ -4068,12 +4068,27 @@
   // 5. Clean EMAIL Hub (`#pane-comms`: Gmail + Hotmail + Hostinger + Realtime Sync)
   // ───────────────────────────────────────────────────────────────────────────
   function cleanEmailPreviewClient(raw) {
-    return String(raw || "")
-      .replace(/^\s*\[(?:VIP_HUMAN|NEWSLETTER_DIGEST|AUTOMATED_RECEIPT)\]\s*/i, "")
-      .replace(/<style[\s\S]*?<\/style>/gi, " ")
-      .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    let s = String(raw || "")
+      .replace(/^\s*\[(?:VIP_HUMAN|NEWSLETTER_DIGEST|AUTOMATED_RECEIPT)\]\s*/i, "");
+    for (let i = 0; i < 2; i++) {
+      s = s
+        .replace(/&amp;/gi, "&")
+        .replace(/&lt;/gi, "<")
+        .replace(/&gt;/gi, ">")
+        .replace(/&quot;/gi, '"')
+        .replace(/&#39;|&apos;/gi, "'");
+    }
+    return s
+      .replace(/<!--[\s\S]*?(?:-->|$)/g, " ")
+      .replace(/\[if[^\]]*\][\s\S]*?(?:\[endif\]|$)/gi, " ")
+      .replace(/<(style|script|head|xml|title|meta|link)[^>]*>[\s\S]*?(?:<\/\1>|$)/gi, " ")
       .replace(/<[^>]+>/g, " ")
-      .replace(/&zwnj;|&nbsp;|&zwj;/gi, " ")
+      .replace(/<[\/!?a-zA-Z][^>]*$/g, " ")
+      .replace(/\[(?:cid|image):[^\]]*(?:\]|$)/gi, " ")
+      .replace(/@(?:media|font-face|keyframes|supports)[^{]*\{[^{}]*(?:\{[^{}]*\}[^{}]*)*(?:\}|$)/gi, " ")
+      .replace(/(?:(?:[.#@*a-z0-9_:\-\[\]=,"'>+~()]*(?:\.[a-z0-9_-]+|#[a-z0-9_-]+|:[a-z0-9_-]+|\b(?:html|body|ul|ol|li|p|a|div|span|table|tbody|thead|tr|td|th|img|h[1-6]|pre|code|button|input)\b)[a-z0-9_.*#:\-\[\]=,"'>+~()]*)\s*){1,4}\{[^{}]*(?:margin|padding|font-|color\s*:|background|display\s*:|border|width\s*:|height\s*:|text-align|line-height|!important|mso-|overflow|visibility|opacity)[^{}]*(?:\}|$)/gi, " ")
+      .replace(/&(?:zwnj|zwj|nbsp|shy|lrm|rlm|lt|gt|amp|quot|apos|mdash|ndash|hellip|copy|reg|trade|#\d+|#x[0-9a-f]+)\b;?/gi, " ")
+      .replace(/[\u200b-\u200f\u2028-\u202f\u2060\ufeff\u034f\u00ad]+/g, " ")
       .replace(/\s+/g, " ")
       .trim();
   }
@@ -4311,23 +4326,41 @@
       syncNowBtn.onclick = () => {
         syncNowBtn.disabled = true;
         syncNowBtn.textContent = "⏳ Sincronizando en vivo…";
-        fetch("/api/google/sync", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
-          .then((r) => r.json())
+        const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+        const timer = ctrl ? setTimeout(() => ctrl.abort(), 22000) : null;
+        fetch("/api/google/sync", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+          signal: ctrl ? ctrl.signal : undefined,
+        })
+          .then((r) => {
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            return r.json();
+          })
           .then((res) => {
-            const gNew = Number((res && res.synced_emails) || 0);
-            const ex = (res && res.extra_providers) || {};
-            const hNew = Number((ex.hostinger && ex.hostinger.synced_emails) || 0);
-            const hmBlockedNow = ex.hotmail && (ex.hotmail.auth_blocked || String(ex.hotmail.status || "").toLowerCase().includes("disabled"));
-            UI_STATE.emailSyncNote = `✅ Sincronizado: Gmail (${gNew} nuevos) · Hostinger (${hNew} nuevos)` + (hmBlockedNow ? " · ⚠️ Hotmail bloqueado por Microsoft (activa Reenvío → Gmail)." : "");
+            if (res && res.already_syncing) {
+              UI_STATE.emailSyncNote = "⏳ Ya hay una sincronización en curso — recargando últimos correos…";
+            } else {
+              const gNew = Number((res && res.synced_emails) || 0);
+              const ex = (res && res.extra_providers) || {};
+              const hNew = Number((ex.hostinger && ex.hostinger.synced_emails) || 0);
+              const hmBlockedNow = ex.hotmail && (ex.hotmail.auth_blocked || String(ex.hotmail.status || "").toLowerCase().includes("disabled"));
+              UI_STATE.emailSyncNote = `✅ Sincronizado: Gmail (${gNew} nuevos) · Hostinger (${hNew} nuevos)` + (hmBlockedNow ? " · ⚠️ Hotmail bloqueado por Microsoft (activa Reenvío → Gmail)." : "");
+            }
             if (res && res.providers) UI_STATE.emailProviders = res.providers;
             renderCleanEmailHub(false);
             refreshLivePaneBadges();
           })
-          .catch(() => {
-            UI_STATE.emailSyncNote = "⚠️ Error de red sincronizando correos.";
+          .catch((err) => {
+            const isAbort = err && err.name === "AbortError";
+            UI_STATE.emailSyncNote = isAbort
+              ? "⚠️ La sincronización tardó demasiado (>22s) — intenta de nuevo en unos segundos."
+              : `⚠️ Error sincronizando correos (${(err && err.message) || "red"}).`;
             paintEmailSplit(pane);
           })
           .finally(() => {
+            if (timer) clearTimeout(timer);
             syncNowBtn.disabled = false;
             syncNowBtn.textContent = "🔄 Sincronizar Correos & Agenda Ahora";
           });
