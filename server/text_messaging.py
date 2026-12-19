@@ -281,6 +281,52 @@ def get_meta_status() -> dict[str, Any]:
     }
 
 
+_SMS_STATUS_RANK = {
+    "pending": 1,
+    "accepted": 2,
+    "sent": 2,
+    "replied": 2,
+    "delivered": 3,
+    "failed": 3,
+}
+
+
+def _record_sms_receipt(conn, provider_msg_id: str, text_id: int, status: str) -> None:
+    mid = str(provider_msg_id or "").strip()
+    if not mid:
+        return
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS sms_provider_receipts (provider_msg_id TEXT PRIMARY KEY, text_id INTEGER, status TEXT, updated_at REAL)"
+    )
+    conn.execute(
+        "INSERT OR REPLACE INTO sms_provider_receipts (provider_msg_id, text_id, status, updated_at) VALUES (?, ?, ?, ?)",
+        (mid, int(text_id), str(status), time.time()),
+    )
+
+
+def verify_telnyx_webhook_signature(raw_body: bytes, headers: Any) -> tuple[bool, str]:
+    """Verify Telnyx Ed25519 signature + timestamp freshness when TELNYX_PUBLIC_KEY is configured."""
+    env = _load_env_map()
+    pub_b64 = (env.get("TELNYX_PUBLIC_KEY") or os.environ.get("TELNYX_PUBLIC_KEY") or "").strip()
+    if not pub_b64:
+        return True, "signature_verification_not_configured"
+    sig_b64 = (headers.get("Telnyx-Signature-Ed25519") or headers.get("telnyx-signature-ed25519") or "").strip()
+    ts_str = (headers.get("Telnyx-Timestamp") or headers.get("telnyx-timestamp") or "").strip()
+    if not (sig_b64 and ts_str):
+        return False, "missing_telnyx_signature_headers"
+    try:
+        ts_val = int(ts_str)
+        if abs(int(time.time()) - ts_val) > 300:
+            return False, "stale_telnyx_webhook_timestamp"
+        import base64 as _b64
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+        pk = Ed25519PublicKey.from_public_bytes(_b64.b64decode(pub_b64))
+        pk.verify(_b64.b64decode(sig_b64), ts_str.encode("utf-8") + b"|" + (raw_body or b""))
+        return True, "verified"
+    except Exception:
+        return False, "invalid_telnyx_signature"
+
+
 def _dispatch_via_telnyx_sms(to_phone: str, message: str) -> dict[str, Any]:
     """Send a real SMS via Telnyx Messaging API v2 (`POST /v2/messages`)."""
     env = _load_env_map()
@@ -652,6 +698,7 @@ def create_outgoing_text_draft(
         c2 = _db(db_path)
         try:
             c2.execute("UPDATE text_messages SET status=? WHERE id=?", (status, msg_id))
+            _record_sms_receipt(c2, gw.get("message_id") or "", msg_id, status)
             c2.commit()
         finally:
             c2.close()
@@ -752,14 +799,7 @@ def send_text_message(
     c2 = _db(db_path)
     try:
         c2.execute("UPDATE text_messages SET status=? WHERE id=?", (final_status, new_id))
-        if gw.get("message_id"):
-            c2.execute(
-                "CREATE TABLE IF NOT EXISTS sms_provider_receipts (provider_msg_id TEXT PRIMARY KEY, text_id INTEGER, status TEXT, updated_at REAL)"
-            )
-            c2.execute(
-                "INSERT OR REPLACE INTO sms_provider_receipts (provider_msg_id, text_id, status, updated_at) VALUES (?, ?, ?, ?)",
-                (str(gw["message_id"]), new_id, final_status, time.time()),
-            )
+        _record_sms_receipt(c2, gw.get("message_id") or "", new_id, final_status)
         c2.commit()
     finally:
         c2.close()
@@ -778,9 +818,10 @@ def send_text_message(
     }
 
 
-def reconcile_telnyx_sms_status(provider_msg_id: str, event_status: str, db_path: str | None = None) -> dict[str, Any]:
-    """Reconcile Telnyx `message.finalized` terminal delivery status (`delivered` / `failed`)."""
+def reconcile_telnyx_sms_status(provider_msg_id: str, event_status: str, event_id: str = "", db_path: str | None = None) -> dict[str, Any]:
+    """Reconcile Telnyx `message.finalized` delivery status monotonically (never revert delivered/failed -> accepted)."""
     mid = str(provider_msg_id or "").strip()
+    ev_id = str(event_id or "").strip()
     raw_st = str(event_status or "").strip().lower()
     if not mid:
         return {"ok": False, "error": "missing_message_id"}
@@ -790,10 +831,27 @@ def reconcile_telnyx_sms_status(provider_msg_id: str, event_status: str, db_path
         c.execute(
             "CREATE TABLE IF NOT EXISTS sms_provider_receipts (provider_msg_id TEXT PRIMARY KEY, text_id INTEGER, status TEXT, updated_at REAL)"
         )
-        row = c.execute("SELECT text_id FROM sms_provider_receipts WHERE provider_msg_id=?", (mid,)).fetchone()
+        c.execute(
+            "CREATE TABLE IF NOT EXISTS sms_webhook_events (event_id TEXT PRIMARY KEY, provider_msg_id TEXT, status TEXT, created_at REAL)"
+        )
+        if ev_id:
+            cur_ev = c.execute(
+                "INSERT OR IGNORE INTO sms_webhook_events (event_id, provider_msg_id, status, created_at) VALUES (?, ?, ?, ?)",
+                (ev_id, mid, term_status, time.time()),
+            )
+            if cur_ev.rowcount == 0:
+                c.commit()
+                return {"ok": True, "duplicate": True, "message_id": mid, "status": term_status}
+        row = c.execute("SELECT text_id, status FROM sms_provider_receipts WHERE provider_msg_id=?", (mid,)).fetchone()
         if not row:
+            c.commit()
             return {"ok": False, "error": "receipt_not_found", "message_id": mid}
         tid = int(row[0])
+        cur_st = str(row[1] or "pending").strip().lower()
+        if _SMS_STATUS_RANK.get(term_status, 0) < _SMS_STATUS_RANK.get(cur_st, 0) or cur_st in ("delivered", "failed"):
+            # Protect terminal outcomes from out-of-order late webhooks
+            c.commit()
+            return {"ok": True, "ignored_stale": True, "text_id": tid, "message_id": mid, "status": cur_st}
         c.execute("UPDATE sms_provider_receipts SET status=?, updated_at=? WHERE provider_msg_id=?", (term_status, time.time(), mid))
         c.execute("UPDATE text_messages SET status=? WHERE id=?", (term_status, tid))
         c.commit()
@@ -815,7 +873,7 @@ def approve_text_draft(message_id, edited_text: str | None = None, db_path: str 
 
     m = dict(row)
     cur_status = str(m.get("status") or "").strip().lower()
-    if cur_status in ("sent", "replied", "pending"):
+    if cur_status in ("sent", "accepted", "delivered", "replied", "pending"):
         c.close()
         return {"ok": False, "error": f"already_{cur_status}", "status": cur_status, "duplicate": True}
 
@@ -846,10 +904,13 @@ def approve_text_draft(message_id, edited_text: str | None = None, db_path: str 
             c.close()
             return {"ok": False, "error": "already_claimed", "status": "pending", "duplicate": True}
     else:
-        c.execute(
-            "UPDATE text_messages SET ai_draft_reply=?, status='pending' WHERE id=?",
+        cur_claim = c.execute(
+            "UPDATE text_messages SET ai_draft_reply=?, status='pending' WHERE id=? AND status NOT IN ('sent','accepted','delivered','replied','pending')",
             (draft_reply, int(message_id)),
         )
+        if cur_claim.rowcount == 0:
+            c.close()
+            return {"ok": False, "error": "already_claimed", "status": "pending", "duplicate": True}
         cur_ins = c.execute(
             """INSERT INTO text_messages
                (company, channel, direction, contact_name, contact_phone, chat_type, message_text, status, ts)
@@ -887,6 +948,7 @@ def approve_text_draft(message_id, edited_text: str | None = None, db_path: str 
         else:
             c2.execute("UPDATE text_messages SET status=? WHERE id=?", ("replied" if delivered_ok else "failed", int(message_id)))
             c2.execute("UPDATE text_messages SET status=? WHERE id=?", (final_status, out_row_id))
+        _record_sms_receipt(c2, gw.get("message_id") or "", out_row_id, final_status)
         c2.commit()
     finally:
         c2.close()

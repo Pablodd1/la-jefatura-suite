@@ -427,6 +427,8 @@ def _firestore_run_query(collection_id: str, limit: int = 5000, bearer_token: st
         f"https://firestore.googleapis.com/v1/projects/{NEW_NEXUS_FIRESTORE_PROJECT}"
         f"/databases/{NEW_NEXUS_FIRESTORE_DB}/documents:runQuery"
     )
+    if not bearer_token and not NEW_NEXUS_WEB_API_KEY:
+        raise RuntimeError("sa_credentials_required")
     url = base if bearer_token else f"{base}?key={NEW_NEXUS_WEB_API_KEY}"
     sq: dict[str, Any] = {"from": [{"collectionId": collection_id}], "limit": int(limit)}
     if where_filter:
@@ -476,6 +478,11 @@ def sync_live_nexus() -> dict:
             except Exception as sa_exc:
                 # H1: Never silently downgrade a configured Service Account failure to the public browser API key
                 return {"ok": False, "mode": "sa_token_refresh_failed", "error": str(sa_exc)[:240]}
+
+        # H1: Require bearer token (never silently run unauthenticated / key-only when SA is required or key is empty)
+        require_sa = os.environ.get("REQUIRE_NEXUS_SA", "").strip().lower() in ("1", "true", "yes")
+        if not bearer and (require_sa or not NEW_NEXUS_WEB_API_KEY):
+            return {"ok": False, "mode": "sa_credentials_required", "error": "NEXUS workload identity (service account) required"}
 
         # 1. Direct Cloud Firestore :runQuery on gen-lang-client-0329981830 / ai-studio-2taskmanagersell-*
         try:

@@ -97,14 +97,14 @@ def test_frontend_ui_ux_standardization_and_ios_safety():
 
     # Cache-busters bumped across all core widgets
     for wname in (
-        "lajefatura-widget.js?v=20261218e",
-        "ceo-splash-3d.js?v=20261218e",
-        "spark-copilot.js?v=20261218e",
-        "clean-workspace-ui.js?v=20261218e",
+        "lajefatura-widget.js?v=20261219a",
+        "ceo-splash-3d.js?v=20261219a",
+        "spark-copilot.js?v=20261219a",
+        "clean-workspace-ui.js?v=20261219a",
         "yellow-note-and-web-skill.js?v=20261216a",
     ):
         assert wname in demo_html, f"Expected bumped cache-buster {wname} in demo.html"
-    assert "CUR_VER = '20261218e'" in demo_html and "__LJ_BUILD_VER" in demo_html and "/api/version" in demo_html
+    assert "CUR_VER = '20261219a'" in demo_html and "__LJ_BUILD_VER" in demo_html and "/api/version" in demo_html
     assert "nexus-crm-global.ai.studio" not in demo_html and "nexus-crm-global.ai.studio" not in demo_server
 
     # Light-theme contrast check on conectar.html (no orphaned dark neon #34d399/#7dd3fc text on limestone cream)
@@ -640,6 +640,129 @@ def test_chatgpt_containment_fixes_c1_c3_h3_h4_h7():
     print("PASS: test_chatgpt_containment_fixes_c1_c3_h3_h4_h7")
 
 
+def test_phase2_blockers_and_atomicity():
+    """Verify ChatGPT a79dce6 P0/HIGH blockers + H5/H8/H11/L1 fixes in isolation."""
+    import json, os, sqlite3, tempfile
+    from pathlib import Path
+    from unittest import mock
+
+    import camera_report, daily_pdf, knowledge_store, nexus_ingest, text_messaging, voice_calls_engine, yellow_note_checklist
+
+    # P0-A: SID-A must NOT match SID-AB; unresolved local query_call_id without SID quarantines cleanly
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        db = Path(tmp) / "p2_calls.db"
+        def _fake_tlx(method, path, key, payload=None):
+            if "conversations?" in path:
+                return {"data": [{"id": "conv-ab", "call_sid": "SID-AB", "metadata": {"call_control_id": "SID-AB"}}]}
+            if "recordings?" in path:
+                return {"data": [{"id": "rec-ab", "call_sid": "SID-AB", "download_urls": {"mp3": "https://example.com/ab.mp3"}, "status": "completed"}]}
+            return {"data": []}
+        with mock.patch.dict(os.environ, {"SEED_DEMO_DATA": ""}, clear=False), \
+             mock.patch.object(voice_calls_engine, "get_telephony_status", return_value={"account_sid_or_key": "k", "auth_token_or_secret": "c"}), \
+             mock.patch.object(voice_calls_engine, "_telnyx_api", side_effect=_fake_tlx):
+            res_poll = voice_calls_engine.sync_telnyx_live_call_result(call_id=0, call_sid="SID-A", to_phone="+17866575441", db_path=db)
+            assert not res_poll.get("recording_url") and not res_poll.get("recipient_answer")
+            # Unknown local query_call_id=9999 with no call_sid must quarantine with 0 tasks
+            orph = voice_calls_engine.ingest_outbound_call_feedback(
+                payload={"To": "+13055550177", "SpeechResult": "Hola"}, query_call_id=9999, notify_ceo=True, db_path=db
+            )
+            assert orph.get("unmatched") is True and orph.get("monitored_task_id") is None
+
+    # P0-B + P0-C + P0-D: claim draft once, shared receipt writer across all 3 paths, monotonic terminal states + event dedupe + sig fail-closed
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        s_db = str(Path(tmp) / "p2_sms.db")
+        send_count = []
+        def _fake_sms(to_p, msg):
+            send_count.append((to_p, msg))
+            return {"provider": "telnyx_sms_v2", "accepted": True, "delivered": False, "delivery_status": "accepted", "message_id": f"TLX-{len(send_count)}"}
+        with mock.patch.object(text_messaging, "ensure_seeded", lambda: None), \
+             mock.patch.object(text_messaging, "_dispatch_via_telnyx_sms", side_effect=_fake_sms):
+            # 1) Auto-sent draft writes receipt and reconciles
+            auto_r = text_messaging.create_outgoing_text_draft("Juan", "Auto", to_phone="+13055550111", channel="sms", auto_send=True, db_path=s_db)
+            assert auto_r["ok"] is True and auto_r["status"] == "accepted"
+            rec_auto = text_messaging.reconcile_telnyx_sms_status("TLX-1", "delivered", event_id="EV-1", db_path=s_db)
+            assert rec_auto["ok"] is True and rec_auto["status"] == "delivered"
+
+            # 2) Draft approved twice -> strictly 1 send + receipt written + reconciles
+            dr_r = text_messaging.create_outgoing_text_draft("Juan", "Appr", to_phone="+13055550111", channel="sms", auto_send=False, db_path=s_db)
+            ap1 = text_messaging.approve_text_draft(dr_r["id"], db_path=s_db)
+            ap2 = text_messaging.approve_text_draft(dr_r["id"], db_path=s_db)
+            assert ap1["ok"] is True and ap1["status"] == "accepted"
+            assert ap2["ok"] is False and ap2.get("duplicate") is True
+            assert len(send_count) == 2
+
+            rec_ap = text_messaging.reconcile_telnyx_sms_status("TLX-2", "delivered", event_id="EV-2", db_path=s_db)
+            assert rec_ap["ok"] is True and rec_ap["status"] == "delivered"
+
+            # 3) Late 'sent' event must NOT revert 'delivered' -> 'accepted'; duplicate event_id ignored
+            stale = text_messaging.reconcile_telnyx_sms_status("TLX-2", "sent", event_id="EV-3", db_path=s_db)
+            assert stale.get("ignored_stale") is True and stale["status"] == "delivered"
+            dup_ev = text_messaging.reconcile_telnyx_sms_status("TLX-2", "delivered", event_id="EV-2", db_path=s_db)
+            assert dup_ev.get("duplicate") is True
+
+            # 4) Signature enforcement fails closed when TELNYX_PUBLIC_KEY is set and headers missing
+            with mock.patch.dict(os.environ, {"TELNYX_PUBLIC_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}, clear=False), \
+                 mock.patch.object(text_messaging, "_load_env_map", return_value={"TELNYX_PUBLIC_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}):
+                ok_sig, reason = text_messaging.verify_telnyx_webhook_signature(b"{}", {})
+                assert ok_sig is False and "missing" in reason
+
+    # HIGH-C5: knowledge_store.ensure_demo_knowledge_seeded inserts 0 rows without SEED_DEMO_DATA=1
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        orig_kdb, orig_ks = knowledge_store.DB, getattr(knowledge_store, "_SCHEMA_DONE", False)
+        try:
+            knowledge_store.DB = str(Path(tmp) / "k_empty.db")
+            if hasattr(knowledge_store, "_SCHEMA_DONE"):
+                knowledge_store._SCHEMA_DONE = False
+            with mock.patch.dict(os.environ, {"SEED_DEMO_DATA": ""}, clear=False):
+                knowledge_store.ensure_demo_knowledge_seeded()
+                assert len(knowledge_store.list_items("notes")) == 0
+                assert len(knowledge_store.list_items("meetings")) == 0
+                assert len(knowledge_store.list_items("emails")) == 0
+        finally:
+            knowledge_store.DB = orig_kdb
+            if hasattr(knowledge_store, "_SCHEMA_DONE"):
+                knowledge_store._SCHEMA_DONE = orig_ks
+
+    # HIGH-C6 + HIGH-H1 source/behavior guards
+    pdf_src = Path(daily_pdf.__file__).read_text(encoding="utf-8")
+    assert '"live_signal_channels": 53' not in pdf_src
+    cam_src = Path(camera_report.__file__).read_text(encoding="utf-8")
+    assert 'company_name="55 CÁMARAS VIGILANT MODE"' not in cam_src
+    with mock.patch.object(nexus_ingest, "NEW_NEXUS_WEB_API_KEY", ""):
+        try:
+            nexus_ingest._firestore_run_query("leads", bearer_token="")
+            raise AssertionError("Expected RuntimeError when both bearer and key are empty")
+        except RuntimeError as exc:
+            assert "sa_credentials_required" in str(exc)
+
+    # H11: Atomic approve_and_close_item rolls back closure completely if audit insert fails
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        y_db = str(Path(tmp) / "yn_atomic.db")
+        c = sqlite3.connect(y_db)
+        c.execute("CREATE TABLE tasks (id TEXT PRIMARY KEY, title TEXT, status TEXT, done REAL)")
+        c.execute("INSERT INTO tasks (id, title, status, done) VALUES ('T1', 'Tarea Test', 'open', 0)")
+        c.commit(); c.close()
+        it = yellow_note_checklist.add_checklist_item("T1", "Revisar contrato", db_path=y_db)
+        iid = it["items"][0]["item_id"]
+        with mock.patch.object(yellow_note_checklist, "_insert_audit_in_tx", side_effect=RuntimeError("audit_disk_full")):
+            fail_cl = yellow_note_checklist.approve_and_close_item(iid, actor="CEO", db_path=y_db)
+            assert fail_cl["ok"] is False and "atomic_close_failed" in fail_cl["error"]
+        c = sqlite3.connect(y_db)
+        arch = c.execute("SELECT archived FROM task_checklists WHERE item_id=?", (iid,)).fetchone()[0]
+        c.close()
+        assert arch == 0, f"Expected rollback (archived=0), got {arch}"
+        ok_cl = yellow_note_checklist.approve_and_close_item(iid, actor="CEO", db_path=y_db)
+        assert ok_cl["ok"] is True and ok_cl.get("audit_event_id"), f"ok_cl failed: {ok_cl}"
+
+    # H5 + H8 + L1 contracts
+    ds_src = (Path(__file__).resolve().parent / "demo_server.py").read_text(encoding="utf-8")
+    assert "send_response(206)" in ds_src and "Accept-Ranges" in ds_src and "self._send(202," in ds_src
+    cw_src = (Path(__file__).resolve().parent.parent / "widgets" / "clean-workspace-ui.js").read_text(encoding="utf-8")
+    assert "calc(100vh - 300px)" in cw_src
+
+    print("PASS: test_phase2_blockers_and_atomicity")
+
+
 def run_all():
     test_cross_device_bridge_smoke()
     test_local_companion_agent_dry_run_and_sandbox()
@@ -647,7 +770,8 @@ def run_all():
     test_audit_ledger_and_freefall_agent_flags()
     test_faster_voice_nexus_v2_and_followup_monitor()
     test_chatgpt_containment_fixes_c1_c3_h3_h4_h7()
-    print("ALL CROSS-DEVICE & UI/UX SMOKE TESTS PASSED (6/6)")
+    test_phase2_blockers_and_atomicity()
+    print("ALL CROSS-DEVICE & UI/UX SMOKE TESTS PASSED (7/7)")
 
 
 if __name__ == "__main__":

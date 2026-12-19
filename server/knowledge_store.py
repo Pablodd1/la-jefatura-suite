@@ -152,7 +152,9 @@ def export_all() -> dict:
 
 
 def ensure_demo_knowledge_seeded():
-    """Seed realistic executive notes, tasks, meeting summaries & email summaries if empty."""
+    """Seed demo notes/meetings/emails ONLY when SEED_DEMO_DATA=1 (never pollute clean production DBs — C5)."""
+    if os.environ.get("SEED_DEMO_DATA", "").strip().lower() not in ("1", "true", "yes"):
+        return
     c = _db()
     n_notes = c.execute("SELECT COUNT(*) FROM notes").fetchone()[0]
     n_meet = c.execute("SELECT COUNT(*) FROM meetings").fetchone()[0]

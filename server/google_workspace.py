@@ -793,7 +793,7 @@ def list_email_providers_status() -> dict:
     }
 
 
-def start_realtime_sync_loop(interval_sec: int = 60):
+def start_realtime_sync_loop(interval_sec: int = 60, sync_fn=None):
     global _SYNC_LOOP_STARTED
     with _SYNC_LOOP_LOCK:
         if _SYNC_LOOP_STARTED:
@@ -804,10 +804,13 @@ def start_realtime_sync_loop(interval_sec: int = 60):
         time.sleep(5)
         while True:
             try:
-                cfg = load_config()
-                if (cfg.get("gmail_address") and cfg.get("app_password")) or cfg.get("calendar_ical_url"):
-                    sync_gmail_and_calendar(limit=25)
-                sync_extra_email_providers(limit=15)
+                if callable(sync_fn):
+                    sync_fn()
+                else:
+                    cfg = load_config()
+                    if (cfg.get("gmail_address") and cfg.get("app_password")) or cfg.get("calendar_ical_url"):
+                        sync_gmail_and_calendar(limit=25)
+                    sync_extra_email_providers(limit=15)
             except Exception as e:
                 print(f"[google-realtime-sync] warning: {e}", flush=True)
             time.sleep(interval_sec)

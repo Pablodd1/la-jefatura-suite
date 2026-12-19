@@ -594,7 +594,9 @@ def enrich_status_payload(st: dict) -> dict:
     hik = out.get("hikconnect") or {}
     fleet = _compute_fleet_kpis_from_hik(hik)
     cached = fleet["cached_fallback"]
-    prov_src = "hik_cached_fallback" if cached else "live_nvr_telemetry"
+    has_devices = bool(hik.get("devices"))
+    is_unavailable = (not has_devices) and bool(fleet.get("last_sync_error") or not fleet.get("synced_at"))
+    prov_src = "unavailable" if is_unavailable else ("hik_cached_fallback" if cached else "live_nvr_telemetry")
 
     enriched_summary = dict(hik.get("summary") or {})
     enriched_summary.setdefault("total_devices", fleet["devices_total"])
@@ -619,8 +621,8 @@ def enrich_status_payload(st: dict) -> dict:
             "cameras": {"telemetry_source": prov_src},
             "eventos_recientes": {"telemetry_source": "sqlite_log"},
         },
-        "label_es": "Caché Hik-Connect (sin conexión en vivo actual)" if cached else "Telemetría NVR/DVR en vivo Hik-Connect",
-        "label_en": "Hik-Connect cached fallback (live sync unavailable)" if cached else "Live Hik-Connect NVR/DVR telemetry",
+        "label_es": "Sin telemetría Hik-Connect disponible" if is_unavailable else ("Caché Hik-Connect (sin conexión en vivo actual)" if cached else "Telemetría NVR/DVR en vivo Hik-Connect"),
+        "label_en": "Hik-Connect telemetry unavailable" if is_unavailable else ("Hik-Connect cached fallback (live sync unavailable)" if cached else "Live Hik-Connect NVR/DVR telemetry"),
     }
     return out
 
@@ -1565,7 +1567,7 @@ def trigger_vigilant_repost(reason: str = "manual_or_auto_trigger", to_emails: l
                 chart_bytes=b"",
                 pdf_filename=pdf_filename,
                 pdf_bytes=pdf_bytes,
-                company_name="55 CÁMARAS VIGILANT MODE",
+                company_name="CÁMARAS VIGILANT MODE",
             )
             receipts["email"] = em_res
             if em_res.get("sent_to"):

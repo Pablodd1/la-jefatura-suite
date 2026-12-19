@@ -792,50 +792,103 @@ def update_item_resolution(
     return {**bundle, "updated_item_id": iid, "reply_id": rid}
 
 
+def _insert_audit_in_tx(
+    conn: sqlite3.Connection,
+    category: str,
+    action: str,
+    title: str,
+    detail: str,
+    entity_type: str,
+    entity_id: str,
+    actor: str,
+    channel: str,
+    status: str,
+    undo_payload: dict[str, Any],
+    now: float,
+) -> str:
+    """Insert audit event inside caller's SQLite transaction so closure and audit commit atomically (H11)."""
+    import json as _json
+    import uuid as _uuid
+    eid = "AUD-" + _uuid.uuid4().hex[:10]
+    t_str = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now))
+    conn.execute(
+        """INSERT INTO mc_audit_events
+           (event_id, ts, time_str, category, action, entity_type, entity_id, title, detail, actor, channel, status, undo_payload_json, undone)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,0)""",
+        (
+            eid,
+            now,
+            t_str,
+            category,
+            action[:80],
+            entity_type[:60],
+            entity_id[:80],
+            title[:400],
+            detail[:2000],
+            (actor or "CEO").strip()[:80],
+            channel[:40],
+            status[:40],
+            _json.dumps(undo_payload, ensure_ascii=False)[:2000],
+        ),
+    )
+    return eid
+
+
 def approve_and_close_item(
     item_id: str,
     actor: str = "CEO",
     note: str = "",
     db_path: str | None = None,
 ) -> dict[str, Any]:
-    """Approve & Close a single checklist item: removes from Nota Amarilla and logs to Master Audit Ledger."""
+    """Approve & Close a single checklist item atomically with its Master Audit Ledger entry (H11)."""
     iid = (item_id or "").strip()
     if not iid:
         return {"ok": False, "error": "item_id_required"}
     conn = _con(db_path)
-    row = conn.execute("SELECT task_id, text, assigned_to, sent_channel FROM task_checklists WHERE item_id=?", (iid,)).fetchone()
-    if not row:
+    try:
+        # Ensure mc_audit_events table exists BEFORE starting the atomic UPDATE+INSERT transaction
+        import audit_ledger as _al
+        conn.executescript(_al.SCHEMA)
+        row = conn.execute("SELECT task_id, text, assigned_to, sent_channel FROM task_checklists WHERE item_id=?", (iid,)).fetchone()
+        if not row:
+            return {"ok": False, "error": "item_not_found"}
+        tid = row["task_id"]
+        txt = row["text"] or iid
+        now = time.time()
+        conn.execute(
+            """UPDATE task_checklists
+               SET checked=1, archived=1, resolution_status='resolved',
+                   resolved_at=COALESCE(resolved_at, ?), approved_at=?, approved_by=?,
+                   resolution_text=CASE WHEN ?!='' THEN ? ELSE resolution_text END,
+                   updated_at=?
+               WHERE item_id=?""",
+            (now, now, (actor or "CEO").strip()[:80], (note or "").strip(), (note or "").strip()[:1500], now, iid),
+        )
+        audit_eid = _insert_audit_in_tx(
+            conn,
+            "approved_closed",
+            "approve_close_item",
+            f"✅ Aprobado / Cerrado: {txt[:160]}",
+            f"Tarea={tid} · Por={actor}" + (f" · Nota: {note[:200]}" if note else ""),
+            "yellow_note_item",
+            iid,
+            actor,
+            "yellow_note",
+            "closed",
+            {"item_id": iid, "task_id": tid},
+            now,
+        )
+        conn.commit()
+    except Exception as exc:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return {"ok": False, "error": f"atomic_close_failed:{exc}"}
+    finally:
         conn.close()
-        return {"ok": False, "error": "item_not_found"}
-    tid = row["task_id"]
-    txt = row["text"] or iid
-    now = time.time()
-    conn.execute(
-        """UPDATE task_checklists
-           SET checked=1, archived=1, resolution_status='resolved',
-               resolved_at=COALESCE(resolved_at, ?), approved_at=?, approved_by=?,
-               resolution_text=CASE WHEN ?!='' THEN ? ELSE resolution_text END,
-               updated_at=?
-           WHERE item_id=?""",
-        (now, now, (actor or "CEO").strip()[:80], (note or "").strip(), (note or "").strip()[:1500], now, iid),
-    )
-    conn.commit()
-    conn.close()
-    _audit_safe(
-        "approved_closed",
-        "approve_close_item",
-        f"✅ Aprobado / Cerrado: {txt[:160]}",
-        f"Tarea={tid} · Por={actor}" + (f" · Nota: {note[:200]}" if note else ""),
-        entity_type="yellow_note_item",
-        entity_id=iid,
-        actor=actor,
-        channel="yellow_note",
-        status="closed",
-        undo_payload={"item_id": iid, "task_id": tid},
-        db_path=db_path,
-    )
     bundle = get_task_note_bundle(tid, db_path=db_path)
-    return {**bundle, "closed_item_id": iid}
+    return {**bundle, "closed_item_id": iid, "audit_event_id": audit_eid}
 
 
 def approve_and_close_task(
@@ -844,42 +897,56 @@ def approve_and_close_task(
     note: str = "",
     db_path: str | None = None,
 ) -> dict[str, Any]:
-    """Approve & Close an entire task from Nota Amarilla and log permanently in Master Audit Ledger."""
+    """Approve & Close an entire task atomically with its Master Audit Ledger entry (H11)."""
     tid = (task_id or "").strip()
     if not tid:
         return {"ok": False, "error": "task_id_required"}
     conn = _con(db_path)
-    t_row = conn.execute("SELECT title FROM tasks WHERE id=?", (tid,)).fetchone()
-    t_title = (t_row["title"] if t_row else None) or tid
-    now = time.time()
-    conn.execute("UPDATE tasks SET status='done', done=? WHERE id=?", (now, tid))
-    conn.execute(
-        "UPDATE task_checklists SET archived=1, checked=1, approved_at=COALESCE(approved_at, ?), approved_by=?, updated_at=? WHERE task_id=?",
-        (now, (actor or "CEO").strip()[:80], now, tid),
-    )
-    conn.execute(
-        """INSERT INTO yellow_sticky_notes (task_id, pinned_on_screen, minimized, expanded_big, paper_note_text, pos_x, pos_y, updated_at)
-           VALUES (?, 0, 1, 1, '', -1, -1, ?)
-           ON CONFLICT(task_id) DO UPDATE SET pinned_on_screen=0, minimized=1, updated_at=excluded.updated_at""",
-        (tid, now),
-    )
-    conn.commit()
-    conn.close()
-    _audit_safe(
-        "approved_closed",
-        "approve_close_task",
-        f"✅ Tarea Aprobada y Cerrada: {t_title[:160]}",
-        f"ID={tid} · Por={actor}" + (f" · Nota: {note[:200]}" if note else ""),
-        entity_type="yellow_note_task",
-        entity_id=tid,
-        actor=actor,
-        channel="yellow_note",
-        status="closed",
-        undo_payload={"task_id": tid},
-        db_path=db_path,
-    )
+    try:
+        # Ensure mc_audit_events table exists BEFORE starting the atomic UPDATE+INSERT transaction
+        import audit_ledger as _al
+        conn.executescript(_al.SCHEMA)
+        t_row = conn.execute("SELECT title FROM tasks WHERE id=?", (tid,)).fetchone()
+        if not t_row:
+            return {"ok": False, "error": "task_not_found"}
+        t_title = t_row["title"] or tid
+        now = time.time()
+        conn.execute("UPDATE tasks SET status='done', done=? WHERE id=?", (now, tid))
+        conn.execute(
+            "UPDATE task_checklists SET archived=1, checked=1, approved_at=COALESCE(approved_at, ?), approved_by=?, updated_at=? WHERE task_id=?",
+            (now, (actor or "CEO").strip()[:80], now, tid),
+        )
+        conn.execute(
+            """INSERT INTO yellow_sticky_notes (task_id, pinned_on_screen, minimized, expanded_big, paper_note_text, pos_x, pos_y, updated_at)
+               VALUES (?, 0, 1, 1, '', -1, -1, ?)
+               ON CONFLICT(task_id) DO UPDATE SET pinned_on_screen=0, minimized=1, updated_at=excluded.updated_at""",
+            (tid, now),
+        )
+        audit_eid = _insert_audit_in_tx(
+            conn,
+            "approved_closed",
+            "approve_close_task",
+            f"✅ Tarea Aprobada y Cerrada: {t_title[:160]}",
+            f"ID={tid} · Por={actor}" + (f" · Nota: {note[:200]}" if note else ""),
+            "yellow_note_task",
+            tid,
+            actor,
+            "yellow_note",
+            "closed",
+            {"task_id": tid},
+            now,
+        )
+        conn.commit()
+    except Exception as exc:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return {"ok": False, "error": f"atomic_close_failed:{exc}"}
+    finally:
+        conn.close()
     all_notes = list_all_yellow_notes(db_path=db_path)
-    return {**all_notes, "closed_task_id": tid}
+    return {**all_notes, "closed_task_id": tid, "audit_event_id": audit_eid}
 
 
 def update_sticky_state(

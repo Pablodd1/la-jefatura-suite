@@ -448,7 +448,8 @@
       display: flex;
       flex-direction: column;
       overflow: hidden;
-      max-height: 690px;
+      min-height: 320px;
+      max-height: min(690px, calc(100vh - 300px));
     }
     .lj-list-top {
       padding: 12px;
@@ -484,10 +485,13 @@
     .lj-list-scroll {
       flex: 1;
       overflow-y: auto;
-      padding: 8px;
+      padding: 8px 8px 76px 8px;
       display: flex;
       flex-direction: column;
       gap: 6px;
+    }
+    @media (max-width: 640px) {
+      .lj-list-scroll { padding-bottom: calc(96px + env(safe-area-inset-bottom, 12px)); }
     }
     .lj-item-row {
       text-align: left;

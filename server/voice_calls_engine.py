@@ -929,15 +929,30 @@ def sync_telnyx_live_call_result(
     turns_txt_lines: List[str] = []
     recipient_lines: List[str] = []
 
+    def _exact_sids(obj: Any) -> set[str]:
+        out: set[str] = set()
+        if not isinstance(obj, dict):
+            return out
+        for k in ("call_control_id", "call_sid", "call_leg_id", "conversation_id"):
+            v = obj.get(k)
+            if isinstance(v, str) and v.strip():
+                out.add(v.strip())
+        meta = obj.get("metadata")
+        if isinstance(meta, dict):
+            for k in ("call_control_id", "call_sid", "call_leg_id", "texml_call_sid"):
+                v = meta.get(k)
+                if isinstance(v, str) and v.strip():
+                    out.add(v.strip())
+        return out
+
     # 1. Fetch latest matching AI Conversation messages (sorted chronologically oldest -> newest)
     try:
         convs = _telnyx_api("GET", "/v2/ai/conversations?page[size]=10", api_key)
         target_digits = "".join(ch for ch in (to_phone or "") if ch.isdigit())[-10:]
         matched_conv_id = ""
         for cv in convs.get("data") or []:
-            blob = json.dumps(cv, ensure_ascii=False)
-            # P0-1: Require exact provider call_sid match (never match ambiguously by phone number)
-            if call_sid and call_sid in blob:
+            # P0-A: Exact structured field match only (prevents SID-A matching SID-AB via substring)
+            if call_sid and call_sid in _exact_sids(cv):
                 matched_conv_id = str(cv.get("id") or "")
                 break
         if matched_conv_id:
@@ -982,9 +997,8 @@ def sync_telnyx_live_call_result(
         recs = _telnyx_api("GET", "/v2/recordings?page[size]=10", api_key)
         target_digits = "".join(ch for ch in (to_phone or "") if ch.isdigit())[-10:]
         for rc in recs.get("data") or []:
-            blob = json.dumps(rc, ensure_ascii=False)
-            # P0-1: Require exact provider call_sid match (never match ambiguously by phone number)
-            if call_sid and call_sid in blob:
+            # P0-A: Exact structured field match only (prevents SID-A matching SID-AB via substring)
+            if call_sid and call_sid in _exact_sids(rc):
                 durls = rc.get("download_urls") or {}
                 cand = str(durls.get("mp3") or durls.get("wav") or rc.get("recording_url") or "").strip()
                 if cand:
@@ -2166,11 +2180,13 @@ def ingest_outbound_call_feedback(
             matched_row = dict(conn.execute("SELECT * FROM voice_calls WHERE id = ?", (new_id,)).fetchone())
 
         cid = int(matched_row["id"])
-        if is_orphan_unmatched and not call_sid and not query_call_id:
+        if is_orphan_unmatched and not call_sid:
+            # Quarantine both missing-ID webhooks and unresolved local query_call_id without provider SID (0 side effects)
             return {
                 "ok": True,
                 "unmatched": True,
                 "call_id": cid,
+                "requested_call_id": int(query_call_id or 0),
                 "call_sid": "",
                 "recording_url": recording_url,
                 "monitored_task_id": None,

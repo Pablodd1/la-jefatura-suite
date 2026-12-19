@@ -152,7 +152,7 @@ def build(out_path: str, lang: str = None, day: str = None, today=None, focus_co
         cam_st = cameras.status(os.path.join(ROOT, "data", "samples", "cameras.json"), force=False)
         hik_sum = (cam_st.get("hikconnect") or {}).get("summary") or {}
     except Exception:
-        hik_sum = {"live_signal_channels": 53, "total_channels": 55, "online_devices": 3, "total_devices": 5}
+        hik_sum = {}
 
     notes = ks.list_items("notes", limit=20)
     tasks = ks.list_items("tasks", limit=30, open_only=True)

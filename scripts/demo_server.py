@@ -125,10 +125,20 @@ def _save_onboarding(payload: dict):
 
 
 _EMAIL_SYNC_LOCK = threading.Lock()
+_SYNC_JOB_STATE: dict = {"job_id": "", "started_ts": 0.0, "owner": "", "last_success_ts": 0.0}
 _LAST_EMAIL_AUTO_SYNC_TS = 0.0
 _CONN_PENDING_LOCK = threading.Lock()
 _CONN_PENDING_CACHE: dict = {"ts": 0.0, "payload": None}
 _CONN_PENDING_TTL_SEC = 45.0
+
+
+def _start_sync_job(owner: str) -> str:
+    import uuid as _uuid
+    jid = f"SYNC-{_uuid.uuid4().hex[:8]}"
+    _SYNC_JOB_STATE["job_id"] = jid
+    _SYNC_JOB_STATE["started_ts"] = time.time()
+    _SYNC_JOB_STATE["owner"] = owner
+    return jid
 
 
 def _run_parallel_email_sync(limit: int = 10, include_sent: bool = False, timeout: int = 8) -> tuple[dict, dict]:
@@ -162,6 +172,7 @@ def _maybe_auto_refresh_emails(force: bool = False, min_interval_sec: float = 60
 
     def _run():
         global _LAST_EMAIL_AUTO_SYNC_TS
+        _start_sync_job("force_api" if force else "auto_poll")
         try:
             _LAST_EMAIL_AUTO_SYNC_TS = time.time()
             if force:
@@ -169,9 +180,11 @@ def _maybe_auto_refresh_emails(force: bool = False, min_interval_sec: float = 60
             else:
                 google_workspace.sync_gmail_and_calendar(limit=25, include_sent=True, timeout=12)
                 google_workspace.sync_extra_email_providers(limit=15, timeout=10)
+            _SYNC_JOB_STATE["last_success_ts"] = time.time()
         except Exception:
             pass
         finally:
+            _SYNC_JOB_STATE["job_id"] = ""
             try:
                 _EMAIL_SYNC_LOCK.release()
             except Exception:
@@ -1000,13 +1013,45 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             slot = (qs.get("slot") or [None])[0]
             self._send(200, behavior_brain.get_state(slot=slot))
         elif path.startswith("/api/calls/recording/"):
-            fname = os.path.basename(path)
-            rec_path = os.path.join(ROOT, "data", "call_recordings", fname)
-            if os.path.isfile(rec_path):
-                ctype = "audio/wav" if fname.lower().endswith(".wav") else "audio/mpeg"
-                self._send(200, open(rec_path, "rb").read(), ctype)
-            else:
+            # H5: Safe path-traversal guard + HTTP Range (206 Partial Content) for Safari seeking
+            fname = os.path.basename(urllib.parse.unquote(path))
+            rec_dir = os.path.realpath(os.path.join(ROOT, "data", "call_recordings"))
+            rec_path = os.path.realpath(os.path.join(rec_dir, fname))
+            if not (fname and rec_path.startswith(rec_dir + os.sep) and os.path.isfile(rec_path)):
                 self._send(404, {"error": "recording not found"})
+                return
+            ctype = "audio/wav" if fname.lower().endswith(".wav") else "audio/mpeg"
+            total_len = os.path.getsize(rec_path)
+            rng_hdr = (self.headers.get("Range") or "").strip()
+            m_rng = re.match(r"bytes=(\d*)-(\d*)", rng_hdr) if rng_hdr else None
+            if m_rng and total_len > 0:
+                s_raw, e_raw = m_rng.group(1), m_rng.group(2)
+                start = int(s_raw) if s_raw else max(0, total_len - int(e_raw or 0))
+                end = int(e_raw) if (e_raw and s_raw) else (total_len - 1)
+                start = max(0, min(start, total_len - 1))
+                end = max(start, min(end, total_len - 1))
+                chunk_len = (end - start) + 1
+                with open(rec_path, "rb") as rf:
+                    rf.seek(start)
+                    chunk = rf.read(chunk_len)
+                self.send_response(206)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Content-Range", f"bytes {start}-{end}/{total_len}")
+                self.send_header("Content-Length", str(len(chunk)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(chunk)
+            else:
+                with open(rec_path, "rb") as rf:
+                    raw_audio = rf.read()
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Content-Length", str(len(raw_audio)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(raw_audio)
         elif path == "/api/health":
             import alerts_pause
             import computer_control_bridge
@@ -1026,7 +1071,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, {
                 "ok": True,
                 "service": "la-jefatura-suite",
-                "version": "20261218e",
+                "version": "20261219a",
                 "commit_sha": commit_sha,
                 "deployment_id": os.environ.get("RAILWAY_DEPLOYMENT_ID", ""),
                 "port": PORT,
@@ -1040,7 +1085,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, {
                 "ok": True,
                 "service": "la-jefatura-suite",
-                "version": "20261218e",
+                "version": "20261219a",
                 "commit_sha": commit_sha,
                 "deployment_id": os.environ.get("RAILWAY_DEPLOYMENT_ID", ""),
                 "ts": time.time(),
@@ -1541,16 +1586,22 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             req_lim = int(body.get("max_emails") or body.get("limit") or 10)
             is_full = bool(body.get("full", False))
             sync_lim = min(max(req_lim, 1), 25 if is_full else 10)
-            if not _EMAIL_SYNC_LOCK.acquire(timeout=4.0):
-                self._send(200, {
+            # H8: Single coordinator — immediately return HTTP 202 + active job_id instead of stalling 4s
+            if not _EMAIL_SYNC_LOCK.acquire(blocking=False):
+                self._send(202, {
                     "ok": True,
                     "already_syncing": True,
+                    "job_id": _SYNC_JOB_STATE.get("job_id") or "",
+                    "started_ts": _SYNC_JOB_STATE.get("started_ts") or 0,
+                    "owner": _SYNC_JOB_STATE.get("owner") or "",
+                    "last_success_ts": _SYNC_JOB_STATE.get("last_success_ts") or 0,
                     "synced_emails": 0,
                     "extra_providers": {},
                     "providers": google_workspace.list_email_providers_status(),
                     "elapsed_ms": round((time.perf_counter() - t0_sync) * 1000, 1),
                 })
                 return
+            jid = _start_sync_job("manual_api")
             try:
                 _LAST_EMAIL_AUTO_SYNC_TS = time.time()
                 g_res, extra_res = _run_parallel_email_sync(
@@ -1558,12 +1609,17 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                     include_sent=is_full,
                     timeout=10 if is_full else 8,
                 )
+                if g_res.get("ok"):
+                    _SYNC_JOB_STATE["last_success_ts"] = time.time()
             finally:
+                _SYNC_JOB_STATE["job_id"] = ""
                 try:
                     _EMAIL_SYNC_LOCK.release()
                 except Exception:
                     pass
+            g_res["job_id"] = jid
             g_res["fast_sync"] = not is_full
+            g_res["last_success_ts"] = _SYNC_JOB_STATE.get("last_success_ts") or 0
             g_res["elapsed_ms"] = round((time.perf_counter() - t0_sync) * 1000, 1)
             g_res["extra_providers"] = extra_res
             g_res["providers"] = google_workspace.list_email_providers_status()
@@ -1716,13 +1772,18 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             else:
                 self._send(200, res)
         elif path == "/api/sms/telnyx_webhook":
+            sig_ok, sig_reason = text_messaging.verify_telnyx_webhook_signature(raw_body, self.headers)
+            if not sig_ok:
+                self._send(401, {"ok": False, "error": sig_reason})
+                return
             ev_data = (body.get("data") or {})
             ev_payload = ev_data.get("payload") or body
+            ev_id = str(ev_data.get("id") or body.get("event_id") or "")
             ev_type = str(ev_data.get("event_type") or body.get("event_type") or "")
             msg_id = str(ev_payload.get("id") or body.get("message_id") or "")
             rcpts = ev_payload.get("to") or []
             st = str((rcpts[0].get("status") if isinstance(rcpts, list) and rcpts and isinstance(rcpts[0], dict) else "") or ev_payload.get("status") or ev_type)
-            self._send(200, text_messaging.reconcile_telnyx_sms_status(msg_id, st))
+            self._send(200, text_messaging.reconcile_telnyx_sms_status(msg_id, st, event_id=ev_id))
         elif path == "/api/calls/telephony_config":
             self._send(200, voice_calls_engine.save_telephony_config(body))
         elif path == "/api/calls/sync_telnyx":
@@ -2448,7 +2509,7 @@ if __name__ == "__main__":
             camera_report.start_scheduler()
             daily_brief_pusher.start_scheduler()
             daily_company_reports.start_daily_company_scheduler()
-            google_workspace.start_realtime_sync_loop(60)
+            google_workspace.start_realtime_sync_loop(60, sync_fn=lambda: _maybe_auto_refresh_emails(force=False, min_interval_sec=50.0))
             def _saas_live_loop():
                 time.sleep(15)
                 while True:
