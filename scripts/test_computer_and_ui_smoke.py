@@ -546,7 +546,7 @@ def test_chatgpt_containment_fixes_c1_c3_h3_h4_h7():
     assert "pocketscribe.online" not in demo_html_src
     assert "dur_sec or 45" not in vce_src
 
-    # C3 strict: approve_and_send in mode B returns blocked_by_mode without leaving READY_TO_SEND approval
+    # C3 strict: approve_and_send in mode B and mode D return blocked_by_mode without leaving READY_TO_SEND approvals
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         orig_db, orig_schema = comms_brain.DB, comms_brain._SCHEMA_DONE
         try:
@@ -560,8 +560,82 @@ def test_chatgpt_containment_fixes_c1_c3_h3_h4_h7():
             assert comms_brain.get_mode("t_b") == "B"
             tl = comms_brain.draft_timeline(dr2["draft_id"])
             assert len(tl["approvals"]) == 0, f"Unexpected approval left behind: {tl['approvals']}"
+
+            # P1-2: Mode D also leaves 0 valid approvals
+            comms_brain.set_mode("t_b", "D")
+            res_d = comms_brain.approve_and_send(dr2["draft_id"], approver="qa", tenant="t_b")
+            assert res_d.get("ok") is False and res_d.get("status") == "blocked_by_mode"
+            assert len(comms_brain.draft_timeline(dr2["draft_id"])["approvals"]) == 0
         finally:
             comms_brain.DB, comms_brain._SCHEMA_DONE = orig_db, orig_schema
+
+    # C5: clean DB must NOT auto-seed fake voice calls without SEED_DEMO_DATA=1
+    import os as _os
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        clean_db = Path(tmp) / "clean_calls.db"
+        with mock.patch.dict(_os.environ, {"SEED_DEMO_DATA": ""}, clear=False):
+            voice_calls_engine.init_voice_calls_db(clean_db)
+            conn = sqlite3.connect(clean_db)
+            assert conn.execute("SELECT COUNT(*) FROM voice_calls").fetchone()[0] == 0
+            conn.close()
+
+            # P1-1a: orphan webhook with no call_sid / call_id must NOT create task
+            orph = voice_calls_engine.ingest_outbound_call_feedback(
+                payload={"To": "+13055550177", "SpeechResult": "Hola"}, notify_ceo=True, db_path=clean_db
+            )
+            assert orph.get("unmatched") is True and orph.get("monitored_task_id") is None
+            assert orph.get("twiml")
+
+            # P1-1b: duplicate feedback with later verified duration_sec=23 updates duration cleanly
+            fb_d1 = voice_calls_engine.ingest_outbound_call_feedback(
+                payload={"CallSid": "SID-DUR", "To": "+13055550188", "SpeechResult": "Ok listo"}, notify_ceo=False, db_path=clean_db
+            )
+            fb_d2 = voice_calls_engine.ingest_outbound_call_feedback(
+                payload={"CallSid": "SID-DUR", "To": "+13055550188", "SpeechResult": "Ok listo", "CallDuration": "23"}, notify_ceo=False, db_path=clean_db
+            )
+            assert fb_d2.get("duplicate") is True and fb_d2.get("duration_sec") == 23
+            conn = sqlite3.connect(clean_db)
+            assert conn.execute("SELECT duration_sec FROM voice_calls WHERE id=?", (fb_d1["call_id"],)).fetchone()[0] == 23
+            conn.close()
+
+    # P0-1: sync_telnyx_live_call_result must NOT match phone-only conversations
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        p_db = Path(tmp) / "poll.db"
+        def _fake_tlx(method, path, key, payload=None):
+            if "conversations?" in path:
+                return {"data": [{"id": "conv-other", "metadata": {"to": "+17866575441", "call_sid": "SID-OTHER"}}]}
+            if "recordings?" in path:
+                return {"data": [{"id": "rec-other", "call_sid": "SID-OTHER", "download_urls": {"mp3": "https://example.com/b.mp3"}, "status": "completed"}]}
+            return {"data": []}
+        with mock.patch.object(voice_calls_engine, "get_telephony_status", return_value={"account_sid_or_key": "k", "auth_token_or_secret": "c"}), \
+             mock.patch.object(voice_calls_engine, "_telnyx_api", side_effect=_fake_tlx):
+            poll_r = voice_calls_engine.sync_telnyx_live_call_result(call_id=0, call_sid="SID-A", to_phone="+17866575441", db_path=p_db)
+            assert not poll_r.get("recording_url") and not poll_r.get("recipient_answer")
+
+    # P0-2 + P1-4: unsupported channel rejected; sent/accepted edits blocked; Telnyx SMS queued='accepted' -> finalized='delivered'
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        s_db = str(Path(tmp) / "sms_p1.db")
+        with mock.patch.object(text_messaging, "ensure_seeded", lambda: None):
+            bad_ch = text_messaging.send_text_message("+13055550101", "Hola", channel="whatsapp", db_path=s_db)
+            assert bad_ch["ok"] is False and "unsupported_channel" in str(bad_ch.get("error"))
+            with mock.patch.object(text_messaging, "_dispatch_via_telnyx_sms", return_value={"provider": "telnyx_sms_v2", "accepted": True, "delivered": False, "delivery_status": "accepted", "message_id": "TLX-MSG-1"}):
+                ok_sms = text_messaging.send_text_message("+13055550101", "Hola", channel="sms", db_path=s_db)
+                assert ok_sms["ok"] is True and ok_sms["status"] == "accepted" and ok_sms["delivery_confirmed"] is False
+                edit_blk = text_messaging.update_text_draft(ok_sms["id"], "Tampered", db_path=s_db)
+                assert edit_blk["ok"] is False and edit_blk["error"] == "cannot_edit_accepted"
+                rec_fin = text_messaging.reconcile_telnyx_sms_status("TLX-MSG-1", "delivered", db_path=s_db)
+                assert rec_fin["ok"] is True and rec_fin["status"] == "delivered"
+
+    # P1-3 + P1-5 + Health SHA + H1 source/behavior checks
+    ds_src = (Path(__file__).resolve().parent / "demo_server.py").read_text(encoding="utf-8")
+    assert '"commit_sha": commit_sha' in ds_src and "/api/sms/telnyx_webhook" in ds_src
+    assert 'webhook_base=body.get("webhook_base", "")' in ds_src
+    assert 'res.get("twiml")' in ds_src
+    cam_src = Path(camera_report.__file__).read_text(encoding="utf-8")
+    assert "vt.get('people_tracked', 201)" not in cam_src and "vt.get('entries_total', 217)" not in cam_src
+    import nexus_ingest
+    ni_src = Path(nexus_ingest.__file__).read_text(encoding="utf-8")
+    assert "sa_token_refresh_failed" in ni_src
 
     print("PASS: test_chatgpt_containment_fixes_c1_c3_h3_h4_h7")
 

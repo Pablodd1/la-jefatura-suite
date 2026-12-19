@@ -196,17 +196,9 @@ def _db(db_path: str | None = None):
 
 def ensure_seeded():
     c = _db()
-    # Replace old non-portfolio seed rows if they still reference legacy 'aidyn'/'mbmb'
-    legacy_cnt = c.execute(
-        "SELECT COUNT(*) FROM text_messages WHERE contact_name LIKE '%AI Dynamics%' OR contact_name LIKE '%MBMB%'"
-    ).fetchone()[0]
-    if legacy_cnt > 0:
-        c.execute("DELETE FROM text_messages WHERE contact_name LIKE '%AI Dynamics%' OR contact_name LIKE '%MBMB%' OR contact_name LIKE '%JasMiamiMethod%' OR contact_name LIKE '%305 Business%' OR contact_name LIKE '%Roberto Fernandez%'")
-        c.execute("DELETE FROM whatsapp_watchlist")
-        c.commit()
-
+    # C5: Removed destructive runtime DELETE cleanup and gated demo text rows behind SEED_DEMO_DATA=1
     w_cnt = c.execute("SELECT COUNT(*) FROM whatsapp_watchlist").fetchone()[0]
-    if w_cnt == 0:
+    if w_cnt == 0 and os.environ.get("SEED_DEMO_DATA", "").strip().lower() in ("1", "true", "yes"):
         now = time.time()
         for w in DEFAULT_WATCHLIST:
             c.execute(
@@ -228,7 +220,7 @@ def ensure_seeded():
         c.commit()
 
     cnt = c.execute("SELECT COUNT(*) FROM text_messages").fetchone()[0]
-    if cnt == 0:
+    if cnt == 0 and os.environ.get("SEED_DEMO_DATA", "").strip().lower() in ("1", "true", "yes"):
         now = time.time()
         for idx, t in enumerate(DEFAULT_TEXTS):
             ts = now - (idx * 1200)
@@ -322,7 +314,10 @@ def _dispatch_via_telnyx_sms(to_phone: str, message: str) -> dict[str, Any]:
             data = resp.get("data") or {}
             return {
                 "provider": "telnyx_sms_v2",
-                "delivered": True,
+                "accepted": True,
+                "delivered": False,
+                "delivery_confirmed": False,
+                "delivery_status": "accepted",
                 "message_id": str(data.get("id") or ""),
                 "from": from_num,
                 "to": digits,
@@ -648,8 +643,12 @@ def create_outgoing_text_draft(
     ok_res = True
     if auto_send:
         gw = _dispatch_via_telnyx_sms(target, body) if clean_channel == "sms" else _dispatch_via_telegram_bot(target, body, contact_name=contact)
-        ok_res = bool(gw.get("delivered", False))
-        status = "sent" if ok_res else "failed"
+        if clean_channel == "sms":
+            ok_res = bool(gw.get("accepted") or gw.get("delivered"))
+            status = "delivered" if gw.get("delivered") else ("accepted" if gw.get("accepted") else "failed")
+        else:
+            ok_res = bool(gw.get("delivered", False))
+            status = "sent" if ok_res else "failed"
         c2 = _db(db_path)
         try:
             c2.execute("UPDATE text_messages SET status=? WHERE id=?", (status, msg_id))
@@ -708,10 +707,18 @@ def send_text_message(
     body="",
     db_path=None,
 ):
-    """Send Telegram or SMS text message via live Telegram Bot API and record in `text_messages`."""
+    """Send Telegram or SMS text message (rejecting unsupported channels and missing recipients honestly)."""
     ensure_seeded()
     actual_msg = (message or body or "").strip()
-    clean_channel = "sms" if channel == "sms" else "telegram"
+    raw_ch = str(channel or "telegram").strip().lower()
+    if raw_ch not in ("sms", "telegram"):
+        return {"ok": False, "channel": raw_ch, "status": "failed", "error": f"unsupported_channel:{raw_ch}"}
+    target = str(to_phone or "").strip()
+    if not target:
+        return {"ok": False, "channel": raw_ch, "status": "failed", "error": "missing_recipient"}
+    if not actual_msg:
+        return {"ok": False, "channel": raw_ch, "status": "failed", "error": "empty_message"}
+    clean_channel = raw_ch
     c = _db(db_path)
     now = time.time()
     cursor = c.execute(
@@ -721,8 +728,8 @@ def send_text_message(
         (
             company or "espacios_importados",
             clean_channel,
-            contact_name or to_phone or "Telegram Grupo Ejecutivo",
-            to_phone or "",
+            contact_name or target,
+            target,
             actual_msg,
             now,
         ),
@@ -731,33 +738,68 @@ def send_text_message(
     c.commit()
     c.close()
     if clean_channel == "sms":
-        gw = _dispatch_via_telnyx_sms(to_phone or "", actual_msg)
+        gw = _dispatch_via_telnyx_sms(target, actual_msg)
+        ok_res = bool(gw.get("accepted") or gw.get("delivered"))
+        final_status = "delivered" if gw.get("delivered") else ("accepted" if gw.get("accepted") else "failed")
     else:
         gw = _dispatch_via_telegram_bot(
-            to_phone or "",
+            target,
             actual_msg,
-            contact_name=contact_name or str(to_phone),
+            contact_name=contact_name or target,
         )
-    delivered_ok = bool(gw.get("delivered", False))
-    final_status = "sent" if delivered_ok else "failed"
+        ok_res = bool(gw.get("delivered", False))
+        final_status = "sent" if ok_res else "failed"
     c2 = _db(db_path)
     try:
         c2.execute("UPDATE text_messages SET status=? WHERE id=?", (final_status, new_id))
+        if gw.get("message_id"):
+            c2.execute(
+                "CREATE TABLE IF NOT EXISTS sms_provider_receipts (provider_msg_id TEXT PRIMARY KEY, text_id INTEGER, status TEXT, updated_at REAL)"
+            )
+            c2.execute(
+                "INSERT OR REPLACE INTO sms_provider_receipts (provider_msg_id, text_id, status, updated_at) VALUES (?, ?, ?, ?)",
+                (str(gw["message_id"]), new_id, final_status, time.time()),
+            )
         c2.commit()
     finally:
         c2.close()
     return {
-        "ok": delivered_ok,
+        "ok": ok_res,
         "id": new_id,
         "channel": clean_channel,
         "gateway": gw,
         "status": final_status,
-        "to": to_phone or "",
-        "contact_name": contact_name or to_phone,
+        "delivery_confirmed": bool(gw.get("delivered", False)) if clean_channel == "sms" else ok_res,
+        "to": target,
+        "contact_name": contact_name or target,
         "msg": actual_msg,
         "company": company,
         "error": gw.get("error") or ("; ".join(gw.get("errors", [])) if gw.get("errors") else None),
     }
+
+
+def reconcile_telnyx_sms_status(provider_msg_id: str, event_status: str, db_path: str | None = None) -> dict[str, Any]:
+    """Reconcile Telnyx `message.finalized` terminal delivery status (`delivered` / `failed`)."""
+    mid = str(provider_msg_id or "").strip()
+    raw_st = str(event_status or "").strip().lower()
+    if not mid:
+        return {"ok": False, "error": "missing_message_id"}
+    term_status = "delivered" if raw_st == "delivered" else ("failed" if raw_st in ("delivery_failed", "undelivered", "failed", "sending_failed") else "accepted")
+    c = _db(db_path)
+    try:
+        c.execute(
+            "CREATE TABLE IF NOT EXISTS sms_provider_receipts (provider_msg_id TEXT PRIMARY KEY, text_id INTEGER, status TEXT, updated_at REAL)"
+        )
+        row = c.execute("SELECT text_id FROM sms_provider_receipts WHERE provider_msg_id=?", (mid,)).fetchone()
+        if not row:
+            return {"ok": False, "error": "receipt_not_found", "message_id": mid}
+        tid = int(row[0])
+        c.execute("UPDATE sms_provider_receipts SET status=?, updated_at=? WHERE provider_msg_id=?", (term_status, time.time(), mid))
+        c.execute("UPDATE text_messages SET status=? WHERE id=?", (term_status, tid))
+        c.commit()
+        return {"ok": True, "text_id": tid, "message_id": mid, "status": term_status}
+    finally:
+        c.close()
 
 
 def approve_text_draft(message_id, edited_text: str | None = None, db_path: str | None = None):
@@ -831,8 +873,12 @@ def approve_text_draft(message_id, edited_text: str | None = None, db_path: str 
         if raw_ch == "sms"
         else _dispatch_via_telegram_bot(target, draft_reply, contact_name=m.get("contact_name") or "")
     )
-    delivered_ok = bool(gw.get("delivered", False))
-    final_status = "sent" if delivered_ok else "failed"
+    if raw_ch == "sms":
+        delivered_ok = bool(gw.get("accepted") or gw.get("delivered"))
+        final_status = "delivered" if gw.get("delivered") else ("accepted" if gw.get("accepted") else "failed")
+    else:
+        delivered_ok = bool(gw.get("delivered", False))
+        final_status = "sent" if delivered_ok else "failed"
 
     c2 = _db(db_path)
     try:
@@ -848,6 +894,7 @@ def approve_text_draft(message_id, edited_text: str | None = None, db_path: str 
     return {
         "ok": delivered_ok,
         "status": final_status,
+        "delivery_confirmed": bool(gw.get("delivered", False)) if raw_ch == "sms" else delivered_ok,
         "channel": raw_ch,
         "to": target,
         "replied_to_id": int(message_id),
@@ -859,13 +906,21 @@ def approve_text_draft(message_id, edited_text: str | None = None, db_path: str 
     }
 
 
-def update_text_draft(message_id, new_draft_text):
+def update_text_draft(message_id, new_draft_text, db_path: str | None = None):
     ensure_seeded()
-    c = _db()
-    c.execute(
-        "UPDATE text_messages SET ai_draft_reply=?, status='drafted' WHERE id=?",
-        (new_draft_text, int(message_id)),
-    )
-    c.commit()
-    c.close()
-    return {"ok": True, "id": int(message_id), "ai_draft_reply": new_draft_text}
+    c = _db(db_path)
+    try:
+        row = c.execute("SELECT status FROM text_messages WHERE id=?", (int(message_id),)).fetchone()
+        if not row:
+            return {"ok": False, "error": "Message not found", "status": "not_found"}
+        cur_status = str(row[0] or "").strip().lower()
+        if cur_status in ("sent", "accepted", "delivered", "replied", "pending"):
+            return {"ok": False, "error": f"cannot_edit_{cur_status}", "status": cur_status}
+        c.execute(
+            "UPDATE text_messages SET ai_draft_reply=?, status='drafted' WHERE id=? AND status NOT IN ('sent','accepted','delivered','replied','pending')",
+            (new_draft_text, int(message_id)),
+        )
+        c.commit()
+        return {"ok": True, "id": int(message_id), "ai_draft_reply": new_draft_text, "status": "drafted"}
+    finally:
+        c.close()

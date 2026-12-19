@@ -473,8 +473,9 @@ def sync_live_nexus() -> dict:
                 )
                 creds.refresh(GRequest())
                 bearer = creds.token or ""
-            except Exception:
-                bearer = ""
+            except Exception as sa_exc:
+                # H1: Never silently downgrade a configured Service Account failure to the public browser API key
+                return {"ok": False, "mode": "sa_token_refresh_failed", "error": str(sa_exc)[:240]}
 
         # 1. Direct Cloud Firestore :runQuery on gen-lang-client-0329981830 / ai-studio-2taskmanagersell-*
         try:

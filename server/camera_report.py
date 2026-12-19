@@ -1482,13 +1482,18 @@ def trigger_vigilant_repost(reason: str = "manual_or_auto_trigger", to_emails: l
     suspects = vig.get("suspect_activities") or []
     rec_checks = [r for r in (vig.get("recommended_times_check") or []) if r.get("status_code") != "ok"]
 
-    title_es = f"🚨 ALERTA MODO VIGILANTE CÁMARAS ({rep.get('kpis', {}).get('channels_total', 55)} CANALES) — {day} ({now_str[-8:]})"
+    def _v(d: dict, key: str) -> str:
+        val = d.get(key)
+        return "N/D" if val is None or val == "" else str(val)
+
+    kpis = rep.get("kpis") or {}
+    title_es = f"🚨 ALERTA MODO VIGILANTE CÁMARAS ({_v(kpis, 'channels_total')} CANALES) — {day} ({now_str[-8:]})"
     lines = [
         f"*{title_es}*",
-        f"Motivo del disparo: `{reason}` · Cuenta Hik-Connect: `il6usm` (`{rep.get('kpis', {}).get('channels_online', 53)}/{rep.get('kpis', {}).get('channels_total', 55)}` en vivo · `{rep.get('kpis', {}).get('channels_offline', 2)}` IDEO OFFLINE).",
+        f"Motivo del disparo: `{reason}` · Cuenta Hik-Connect: `il6usm` (`{_v(kpis, 'channels_online')}/{_v(kpis, 'channels_total')}` reportados · `{_v(kpis, 'channels_offline')}` offline).",
         "",
-        f"👥 *Personas, Entradas y Salidas Hoy:* `{vt.get('people_tracked', 201)}` personas analizadas · `{vt.get('entries_total', 217)}` entradas · `{vt.get('exits_total', 213)}` salidas · `{vt.get('currently_inside', 4)}` en planta actualmente.",
-        f"⏱️ *Tiempo de Permanencia vs. Recomendado:* Promedio `{vt.get('avg_dwell_minutes', 34)} min` · Máximo `{vt.get('max_dwell_minutes', 68)} min` en Muelles 1–2 (Recomendado `<= 45 min`, exceso `+23 min`) · Lockers/Cafetín `31 min` a las 03:10 PM (Recomendado `<= 20 min`, exceso `+11 min`).",
+        f"👥 *Personas, Entradas y Salidas Hoy:* `{_v(vt, 'people_tracked')}` personas · `{_v(vt, 'entries_total')}` entradas · `{_v(vt, 'exits_total')}` salidas · `{_v(vt, 'currently_inside')}` presentes.",
+        f"⏱️ *Tiempo de Permanencia:* Promedio `{_v(vt, 'avg_dwell_minutes')} min` · Máximo `{_v(vt, 'max_dwell_minutes')} min`.",
         "",
         "⚠️ *ACTIVIDAD SOSPECHOSA Y DISPARADORES DETECTADOS:*",
     ]

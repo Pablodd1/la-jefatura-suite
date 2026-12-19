@@ -375,6 +375,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             "/api/calls/sip_inbound_webhook",
             "/api/calls/outbound_webhook",
             "/api/calls/telnyx_ai_webhook",
+            "/api/sms/telnyx_webhook",
             "/api/ceo/live_onboarding_status",
             "/api/ceo/live_onboarding_save",
             "/api/reports/company_daily/html",
@@ -1015,10 +1016,19 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                 dev_sum = ov.get("counts") or {}
             except Exception:
                 dev_sum = {}
+            commit_sha = (os.environ.get("RAILWAY_GIT_COMMIT_SHA") or "")[:7]
+            if not commit_sha:
+                try:
+                    import subprocess as _sp
+                    commit_sha = _sp.check_output(["git", "-C", ROOT, "rev-parse", "--short", "HEAD"], stderr=_sp.DEVNULL, timeout=2).decode().strip()
+                except Exception:
+                    commit_sha = "unknown"
             self._send(200, {
                 "ok": True,
                 "service": "la-jefatura-suite",
                 "version": "20261218e",
+                "commit_sha": commit_sha,
+                "deployment_id": os.environ.get("RAILWAY_DEPLOYMENT_ID", ""),
                 "port": PORT,
                 "ceo_name": (jefesito.get_prefs() or {}).get("ceo_name", "Juan David"),
                 "alerts_pause": alerts_pause.get_pause_status(),
@@ -1026,10 +1036,13 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                 "llm": llm_router.health_probe(live_call=live_flag),
             })
         elif path == "/api/version":
+            commit_sha = (os.environ.get("RAILWAY_GIT_COMMIT_SHA") or "")[:7] or "unknown"
             self._send(200, {
                 "ok": True,
                 "service": "la-jefatura-suite",
                 "version": "20261218e",
+                "commit_sha": commit_sha,
+                "deployment_id": os.environ.get("RAILWAY_DEPLOYMENT_ID", ""),
                 "ts": time.time(),
             })
         elif path == "/api/alerts/pause":
@@ -1698,9 +1711,18 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                 notify_ceo=notify_flag,
             )
             if "application/x-www-form-urlencoded" in ctype_in and str(body.get("format", "")).lower() != "json":
-                self._send(200, res["twiml"].encode("utf-8"), "application/xml; charset=utf-8")
+                tw_xml = res.get("twiml") or "<?xml version='1.0' encoding='UTF-8'?><Response/>"
+                self._send(200, tw_xml.encode("utf-8"), "application/xml; charset=utf-8")
             else:
                 self._send(200, res)
+        elif path == "/api/sms/telnyx_webhook":
+            ev_data = (body.get("data") or {})
+            ev_payload = ev_data.get("payload") or body
+            ev_type = str(ev_data.get("event_type") or body.get("event_type") or "")
+            msg_id = str(ev_payload.get("id") or body.get("message_id") or "")
+            rcpts = ev_payload.get("to") or []
+            st = str((rcpts[0].get("status") if isinstance(rcpts, list) and rcpts and isinstance(rcpts[0], dict) else "") or ev_payload.get("status") or ev_type)
+            self._send(200, text_messaging.reconcile_telnyx_sms_status(msg_id, st))
         elif path == "/api/calls/telephony_config":
             self._send(200, voice_calls_engine.save_telephony_config(body))
         elif path == "/api/calls/sync_telnyx":
@@ -1715,7 +1737,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                 api_key=body.get("api_key") or body.get("account_sid_or_key") or "",
                 from_number=body.get("from_number", ""),
                 ceo_direct_phone=body.get("ceo_direct_phone", ""),
-                webhook_base=body.get("webhook_base", "https://la-jefatura-portal.vercel.app"),
+                webhook_base=body.get("webhook_base", ""),
                 create_ai_assistant=bool(body.get("create_ai_assistant", True)),
             )
             self._send(200 if res.get("ok") else 400, res)

@@ -663,6 +663,7 @@ def test_r6_whatsapp_telegram_voice_and_call_monitoring():
             call_db = Path(tmp) / "call_monitor.db"
             fb = voice_calls_engine.ingest_outbound_call_feedback(
                 payload={
+                    "CallSid": "CA_R6_TEST_001",
                     "To": "+573001234567",
                     "SpeechResult": "Si Juan, tengo los productos listos y termino antes de las 2pm.",
                     "CallDuration": "32",

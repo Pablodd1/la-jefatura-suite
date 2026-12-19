@@ -177,6 +177,9 @@ def init_voice_calls_db(db_path: Path = DB_PATH) -> None:
 
 
 def _seed_initial_voice_calls(db_path: Path = DB_PATH) -> None:
+    # C5: Never auto-seed synthetic/demo calls into clean production databases unless explicitly opted in.
+    if os.environ.get("SEED_DEMO_DATA", "").strip().lower() not in ("1", "true", "yes"):
+        return
     now = _now_iso()
     with sqlite3.connect(db_path) as conn:
         outbound_count = conn.execute("SELECT COUNT(*) FROM voice_calls WHERE direction = 'outbound'").fetchone()[0]
@@ -933,7 +936,8 @@ def sync_telnyx_live_call_result(
         matched_conv_id = ""
         for cv in convs.get("data") or []:
             blob = json.dumps(cv, ensure_ascii=False)
-            if (call_sid and call_sid in blob) or (target_digits and target_digits in blob):
+            # P0-1: Require exact provider call_sid match (never match ambiguously by phone number)
+            if call_sid and call_sid in blob:
                 matched_conv_id = str(cv.get("id") or "")
                 break
         if matched_conv_id:
@@ -979,7 +983,8 @@ def sync_telnyx_live_call_result(
         target_digits = "".join(ch for ch in (to_phone or "") if ch.isdigit())[-10:]
         for rc in recs.get("data") or []:
             blob = json.dumps(rc, ensure_ascii=False)
-            if (call_sid and call_sid in blob) or (target_digits and target_digits in blob):
+            # P0-1: Require exact provider call_sid match (never match ambiguously by phone number)
+            if call_sid and call_sid in blob:
                 durls = rc.get("download_urls") or {}
                 cand = str(durls.get("mp3") or durls.get("wav") or rc.get("recording_url") or "").strip()
                 if cand:
@@ -2131,8 +2136,10 @@ def ingest_outbound_call_feedback(
                 matched_row = dict(r)
         # Never match ambiguously by phone number alone — distinct calls to the same phone must not overwrite each other.
 
+        is_orphan_unmatched = False
         if not matched_row:
-            # Create a fresh outbound record if triggered directly from external Telnyx AI Assistant
+            # Quarantine orphan webhook rows without inventing completed status, tasks, or notifications (P1-1)
+            is_orphan_unmatched = True
             resolved = resolve_contact_info(to_phone or "Destinatario Telnyx", to_phone=to_phone)
             cur = conn.execute(
                 """
@@ -2141,17 +2148,16 @@ def ingest_outbound_call_feedback(
                     status, duration_sec, provider, provider_call_sid, recording_url,
                     transcript_json, transcript_text, call_result_summary, sentiment,
                     decision_options_json, ceo_decision, created_at, completed_at
-                ) VALUES (?, ?, ?, 'outbound', ?, '', 'completed', ?, 'telnyx-live-webhook', ?, ?, '[]', '', '', 'positive', '[]', '', ?, ?)
+                ) VALUES (?, ?, ?, 'outbound', ?, '', 'unmatched', ?, 'telnyx-live-webhook', ?, ?, '[]', '', '', 'neutral', '[]', '', ?, '')
                 """,
                 (
                     resolved["company"],
                     resolved["name"],
                     to_phone or resolved["phone"],
-                    "Llamada saliente registrada vía Telnyx",
+                    "Evento Telnyx sin llamada vinculada (requiere revisión)",
                     duration_sec or 0,
-                    call_sid or f"CA_TLX_{int(time.time())}",
+                    call_sid or "",
                     recording_url,
-                    now,
                     now,
                 ),
             )
@@ -2160,6 +2166,19 @@ def ingest_outbound_call_feedback(
             matched_row = dict(conn.execute("SELECT * FROM voice_calls WHERE id = ?", (new_id,)).fetchone())
 
         cid = int(matched_row["id"])
+        if is_orphan_unmatched and not call_sid and not query_call_id:
+            return {
+                "ok": True,
+                "unmatched": True,
+                "call_id": cid,
+                "call_sid": "",
+                "recording_url": recording_url,
+                "monitored_task_id": None,
+                "telegram_notified": False,
+                "whatsapp_notified": False,
+                "suppressed_by_pause": False,
+                "twiml": "<?xml version='1.0' encoding='UTF-8'?><Response/>",
+            }
         c_name = matched_row.get("contact_name") or "Destinatario"
         short_contact = c_name.split("(")[0].strip() or "Destinatario"
         objective = matched_row.get("objective") or "Seguimiento ejecutivo"
@@ -2181,11 +2200,18 @@ def ingest_outbound_call_feedback(
             )
             conn.commit()
             if cur_ev.rowcount == 0:
+                # Separate evidence backfill from duplicate side effects: preserve a later verified duration (P1-1)
+                eff_dur = int(matched_row.get("duration_sec") or 0)
+                if duration_sec and duration_sec > 0 and eff_dur == 0:
+                    conn.execute("UPDATE voice_calls SET duration_sec = ? WHERE id = ?", (int(duration_sec), cid))
+                    conn.commit()
+                    eff_dur = int(duration_sec)
                 return {
                     "ok": True,
                     "duplicate": True,
                     "call_id": cid,
                     "call_sid": call_sid or matched_row.get("provider_call_sid") or "",
+                    "duration_sec": eff_dur,
                     "recording_url": final_rec_url,
                     "recipient_answer": recipient_answer,
                     "call_result_summary": matched_row.get("call_result_summary") or "",
@@ -2195,6 +2221,7 @@ def ingest_outbound_call_feedback(
                     "telegram_notified": False,
                     "whatsapp_notified": False,
                     "suppressed_by_pause": False,
+                    "twiml": "<?xml version='1.0' encoding='UTF-8'?><Response/>",
                 }
         except Exception:
             return {

@@ -449,7 +449,15 @@ def send_draft(draft_id, tenant="default", channel_override=None, test_label=Tru
     if mode == "A":
         return {"ok": False, "error": "mode A (observe): no external writes."}
     if mode == "D":
-        return {"ok": False, "error": "mode D requires an automation policy row (named scope, limits, expiry) — none exists."}
+        # P1-2: Ensure Mode D never leaves an approved READY_TO_SEND row hanging behind
+        c_inv = _db()
+        try:
+            c_inv.execute("UPDATE approvals SET valid=0 WHERE draft_id=?", (draft_id,))
+            c_inv.execute("UPDATE drafts SET status='DRAFT' WHERE id=? AND status='READY_TO_SEND'", (draft_id,))
+            c_inv.commit()
+        finally:
+            c_inv.close()
+        return {"ok": False, "error": "mode D requires an automation policy row (named scope, limits, expiry) — none exists.", "status": "blocked_by_mode"}
     c = _db()
     row = c.execute("SELECT reply_to, channel, to_addr, body_original, version, status "
                     "FROM drafts WHERE id=?", (draft_id,)).fetchone()
@@ -658,9 +666,9 @@ def draft(thread_id, channel="gmail", tenant="default", style_hints=""):
 
 
 def approve_and_send(draft_id, approver="jasmel", tenant="default"):
-    """Validate mode allows sending BEFORE approving (never escalate A/B -> C or leave READY_TO_SEND on blocked mode)."""
+    """Validate mode == 'C' BEFORE approving (never escalate A/B -> C or leave READY_TO_SEND in Modes A/B/D)."""
     mode = get_mode(tenant)
-    if mode not in ("C", "D"):
+    if mode != "C":
         return {"ok": False, "error": f"mode_{mode}_disallows_send", "status": "blocked_by_mode", "mode": mode}
     ap = approve(draft_id, approver)
     if not ap.get("ok"):
