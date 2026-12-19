@@ -209,7 +209,7 @@ def build_brief(slot: str = "morning", force_live: bool = False) -> dict:
         conclusion_en,
         "",
         "⚡ *READY DECISIONS (1-click or voice — auto-registers follow-up):* Call · Text/WA · Approve Drafts · Track Tasks",
-        "https://lajefatura.pocketscribe.online/demo.html?nosplash=1",
+        f"{PUBLIC_PORTAL_URL}/demo.html?nosplash=1",
     ]
     summary_text_en = "\n".join(summary_lines_en)
 

@@ -388,13 +388,122 @@ def test_faster_voice_nexus_v2_and_followup_monitor():
     print("PASS: test_faster_voice_nexus_v2_and_followup_monitor")
 
 
+def test_chatgpt_containment_fixes_c1_c3_h3_h4_h7():
+    """Verify containment fixes from ChatGPT 7acbb3f audit (zero unintended sends, pause enforcement, no mode escalation)."""
+    import io, json, sqlite3, tempfile
+    from pathlib import Path
+    from unittest import mock
+
+    import alerts_pause, camera_report, comms_brain, daily_brief_pusher, text_messaging, voice_calls_engine
+
+    # C1: Telegram exact recipient binding (no default_chat substitution, no dual-bot fan-out, reject non-numeric)
+    sent_payloads = []
+    class _FakeResp:
+        def __init__(self, body): self._b = body
+        def read(self): return self._b
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+
+    def _fake_urlopen(req, timeout=10):
+        sent_payloads.append((req.full_url, json.loads(req.data.decode("utf-8"))))
+        return _FakeResp(json.dumps({"ok": True, "result": {"message_id": 99}}).encode("utf-8"))
+
+    fake_env = {
+        "TELEGRAM_BOT_TOKEN": "tok1",
+        "TG_SECONDARY_BOT_TOKEN": "tok2",
+        "TELEGRAM_CHAT_ID": "111",
+        "TG_SECONDARY_CHAT_ID": "222",
+    }
+    with mock.patch.object(text_messaging, "_load_env_map", return_value=fake_env), \
+         mock.patch("urllib.request.urlopen", side_effect=_fake_urlopen):
+        r_exact = text_messaging._dispatch_via_telegram_bot("333", "Hola")
+        assert r_exact["delivered"] is True
+        assert r_exact["target_chat"] == "333" and r_exact["dispatched_chats"] == ["333"]
+        assert len(sent_payloads) == 1 and sent_payloads[0][1]["chat_id"] == "333"
+        assert "tok1" in sent_payloads[0][0]
+
+        sent_payloads.clear()
+        r_bad = text_messaging._dispatch_via_telegram_bot("unknown_alias", "Hola")
+        assert r_bad["delivered"] is False and len(sent_payloads) == 0
+
+    # H7: Failed SMS must persist 'failed' (never fake 'sent')
+    with tempfile.TemporaryDirectory() as tmp:
+        sms_db = Path(tmp) / "sms.db"
+        with mock.patch.object(text_messaging, "ensure_seeded", lambda: None), \
+             mock.patch.object(text_messaging, "_dispatch_via_telnyx_sms", return_value={"provider": "telnyx_sms_v2", "delivered": False, "error": "carrier_reject"}):
+            res_fail = text_messaging.send_text_message("+13055550199", "Test", channel="sms", db_path=sms_db)
+            assert res_fail["ok"] is False and res_fail["status"] == "failed"
+            conn = sqlite3.connect(sms_db)
+            st_row = conn.execute("SELECT status FROM text_messages WHERE id=?", (res_fail["id"],)).fetchone()
+            conn.close()
+            assert st_row and st_row[0] == "failed"
+
+    # C3: approve_and_send must NOT silently escalate tenant mode B -> C
+    with tempfile.TemporaryDirectory() as tmp:
+        orig_db = comms_brain.DB
+        orig_schema = comms_brain._SCHEMA_DONE
+        try:
+            comms_brain.DB = str(Path(tmp) / "cb.db")
+            comms_brain._SCHEMA_DONE = False
+            comms_brain.set_mode("t_iso", "B")
+            ap_miss = comms_brain.approve_and_send(99999, approver="qa", tenant="t_iso")
+            assert not ap_miss.get("ok")
+            assert comms_brain.get_mode("t_iso") == "B"
+        finally:
+            comms_brain.DB = orig_db
+            comms_brain._SCHEMA_DONE = orig_schema
+
+    # C2 + H4: Pause blocks auto-push & replay creates only 1 task / 0 alerts (and default duration is 0, never 45)
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        call_db = Path(tmp) / "calls.db"
+        with mock.patch.object(alerts_pause, "is_auto_push_paused", return_value=True), \
+             mock.patch.object(alerts_pause, "is_email_paused", return_value=True), \
+             mock.patch.object(text_messaging, "send_text_message", side_effect=AssertionError("Must not send TG while paused!")):
+            fb1 = voice_calls_engine.ingest_outbound_call_feedback(
+                payload={"To": "+13055550123", "SpeechResult": "Confirmo mañana."},
+                notify_ceo=True,
+                db_path=call_db,
+            )
+            assert fb1["ok"] is True and fb1["suppressed_by_pause"] is True
+            assert fb1["telegram_notified"] is False and fb1["whatsapp_notified"] is False
+            assert fb1["monitored_task_id"] is not None
+
+            fb2 = voice_calls_engine.ingest_outbound_call_feedback(
+                payload={"To": "+13055550123", "SpeechResult": "Confirmo mañana."},
+                notify_ceo=True,
+                db_path=call_db,
+            )
+            assert fb2["ok"] is True and fb2.get("duplicate") is True and fb2["monitored_task_id"] is None
+
+            conn = sqlite3.connect(call_db)
+            task_cnt = conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0]
+            dur_val = conn.execute("SELECT duration_sec FROM voice_calls ORDER BY id DESC LIMIT 1").fetchone()[0]
+            conn.close()
+            assert task_cnt == 1, f"Expected 1 task, got {task_cnt}"
+            assert dur_val == 0, f"Expected 0 unknown duration, got {dur_val}"
+
+        # camera_report.trigger_vigilant_repost respects auto_push pause
+        with mock.patch.object(alerts_pause, "is_auto_push_paused", return_value=True):
+            cam_sup = camera_report.trigger_vigilant_repost(reason="test_pause", include_pdf=False)
+            assert cam_sup["suppressed_by_pause"] is True and cam_sup["channels_sent"] == []
+
+    # H3: Zero retired pocketscribe.online default in voice_calls_engine / daily_brief_pusher
+    vce_src = Path(voice_calls_engine.__file__).read_text(encoding="utf-8")
+    dbp_src = Path(daily_brief_pusher.__file__).read_text(encoding="utf-8")
+    assert "pocketscribe.online" not in vce_src
+    assert "pocketscribe.online" not in dbp_src
+
+    print("PASS: test_chatgpt_containment_fixes_c1_c3_h3_h4_h7")
+
+
 def run_all():
     test_cross_device_bridge_smoke()
     test_local_companion_agent_dry_run_and_sandbox()
     test_frontend_ui_ux_standardization_and_ios_safety()
     test_audit_ledger_and_freefall_agent_flags()
     test_faster_voice_nexus_v2_and_followup_monitor()
-    print("ALL CROSS-DEVICE & UI/UX SMOKE TESTS PASSED (5/5)")
+    test_chatgpt_containment_fixes_c1_c3_h3_h4_h7()
+    print("ALL CROSS-DEVICE & UI/UX SMOKE TESTS PASSED (6/6)")
 
 
 if __name__ == "__main__":

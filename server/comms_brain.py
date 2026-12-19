@@ -658,8 +658,7 @@ def draft(thread_id, channel="gmail", tenant="default", style_hints=""):
 
 
 def approve_and_send(draft_id, approver="jasmel", tenant="default"):
-    if get_mode(tenant) in ("A", "B"):
-        set_mode(tenant, "C")
+    """Approve and send only within the tenant's existing operating mode (never escalate A/B -> C silently)."""
     ap = approve(draft_id, approver)
     if not ap.get("ok"):
         return ap

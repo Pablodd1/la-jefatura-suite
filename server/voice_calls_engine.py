@@ -584,7 +584,7 @@ def _try_twilio_outbound_call(to_phone: str, objective: str, contact_name: str, 
     if not (sid and from_num and to_phone):
         return {"live_dispatched": False, "reason": "PSTN SIP/Voice credentials optional (running in AI Voice Simulation + Transcript Engine)"}
 
-    webhook_base = os.environ.get("PUBLIC_WEBHOOK_BASE", "https://lajefatura.pocketscribe.online").rstrip("/")
+    webhook_base = os.environ.get("PUBLIC_WEBHOOK_BASE", "https://la-jefatura-portal.vercel.app").rstrip("/")
     cb_url = f"{webhook_base}/api/calls/outbound_webhook"
     cb_esc = _xml_esc(cb_url)
     safe_contact = _xml_esc(contact_name)
@@ -2156,7 +2156,7 @@ def ingest_outbound_call_feedback(
                     resolved["name"],
                     to_phone or resolved["phone"],
                     "Llamada saliente registrada vía Telnyx",
-                    duration_sec or 45,
+                    duration_sec or 0,
                     call_sid or f"CA_TLX_{int(time.time())}",
                     recording_url,
                     now,
@@ -2187,7 +2187,7 @@ def ingest_outbound_call_feedback(
                     final_rec_url = f"/api/calls/recording/call_{cid}.{ext}"
             except Exception:
                 pass
-        final_dur = duration_sec or int(matched_row.get("duration_sec") or 45)
+        final_dur = duration_sec if duration_sec else int(matched_row.get("duration_sec") or 0)
 
         try:
             turns = json.loads(matched_row.get("transcript_json") or "[]")
@@ -2288,8 +2288,45 @@ def ingest_outbound_call_feedback(
         )
         conn.commit()
 
+    # Idempotency guard: prevent duplicate tasks, LLM runs, and notifications on webhook/poll replays
+    import hashlib as _hl
+    fb_raw_key = f"{cid}|{call_sid or matched_row.get('provider_call_sid') or ''}|{(recipient_answer or '').strip()}|{(final_rec_url or '').strip()}"
+    fb_event_key = _hl.sha256(fb_raw_key.encode("utf-8", errors="ignore")).hexdigest()[:32]
+    is_duplicate_feedback = False
+    try:
+        with sqlite3.connect(db_path) as conn:
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS call_feedback_events (event_key TEXT PRIMARY KEY, call_id INTEGER, created_at TEXT)"
+            )
+            cur_ev = conn.execute(
+                "INSERT OR IGNORE INTO call_feedback_events (event_key, call_id, created_at) VALUES (?, ?, ?)",
+                (fb_event_key, cid, now),
+            )
+            is_duplicate_feedback = cur_ev.rowcount == 0
+            conn.commit()
+    except Exception:
+        is_duplicate_feedback = False
+
+    if is_duplicate_feedback:
+        return {
+            "ok": True,
+            "duplicate": True,
+            "call_id": cid,
+            "call_sid": call_sid or matched_row.get("provider_call_sid") or "",
+            "recording_url": final_rec_url,
+            "recipient_answer": recipient_answer,
+            "call_result_summary": summary_out,
+            "sentiment": sentiment_out,
+            "decision_options": decisions_out,
+            "monitored_task_id": None,
+            "telegram_notified": False,
+            "whatsapp_notified": False,
+            "suppressed_by_pause": False,
+        }
+
     tg_notified = False
     wa_notified = False
+    suppressed_by_pause = False
     monitored_task_id = None
     if recipient_answer or summary_out:
         try:
@@ -2314,42 +2351,55 @@ def ingest_outbound_call_feedback(
             monitored_task_id = None
 
     if notify_ceo and (recipient_answer or recording_url):
-        rec_line = f"\n📼 Grabación MP3: {final_rec_url}" if final_rec_url else ""
-        ans_line = f"\n🗣️ Respuesta exacta: «{recipient_answer[:350]}»" if recipient_answer else ""
-        opts_preview = "\n".join(f"  {idx+1}. {opt}" for idx, opt in enumerate(decisions_out[:3]))
-        ceo_report_msg = (
-            f"📞 Reporte de Llamada Saliente Grabada (#{cid})\n"
-            f"👤 Contacto: {c_name}\n"
-            f"🎯 Objetivo: {objective}"
-            f"{ans_line}\n"
-            f"📊 Resumen El Jefesito: {summary_out}"
-            f"{rec_line}\n"
-            f"⚡ Seguimiento sugerido para revisión CEO:\n{opts_preview}"
-        )
+        # Enforce centralized pause kill-switch before any automatic outbound notification (C2)
+        auto_paused = True
         try:
             try:
-                import text_messaging
+                import alerts_pause
             except ImportError:
-                from server import text_messaging
-            tg_res = text_messaging.send_text_message(
-                to_phone="8897658040",
-                message=ceo_report_msg,
-                company=matched_row.get("company") or "general",
-                channel="telegram",
-                contact_name="El Jefesito · Reporte Llamada CEO",
+                from server import alerts_pause
+            auto_paused = alerts_pause.is_auto_push_paused() or alerts_pause.is_email_paused()
+        except Exception:
+            auto_paused = True
+        if auto_paused:
+            suppressed_by_pause = True
+        else:
+            rec_line = f"\n📼 Grabación MP3: {final_rec_url}" if final_rec_url else ""
+            ans_line = f"\n🗣️ Respuesta exacta: «{recipient_answer[:350]}»" if recipient_answer else ""
+            opts_preview = "\n".join(f"  {idx+1}. {opt}" for idx, opt in enumerate(decisions_out[:3]))
+            ceo_report_msg = (
+                f"📞 Reporte de Llamada Saliente Grabada (#{cid})\n"
+                f"👤 Contacto: {c_name}\n"
+                f"🎯 Objetivo: {objective}"
+                f"{ans_line}\n"
+                f"📊 Resumen El Jefesito: {summary_out}"
+                f"{rec_line}\n"
+                f"⚡ Seguimiento sugerido para revisión CEO:\n{opts_preview}"
             )
-            tg_notified = bool(tg_res.get("ok"))
-        except Exception:
-            tg_notified = False
-        try:
             try:
-                import meta_whatsapp
-            except ImportError:
-                from server import meta_whatsapp
-            wa_res = meta_whatsapp.send_ceo_summary(ceo_report_msg)
-            wa_notified = bool(wa_res.get("ok"))
-        except Exception:
-            wa_notified = False
+                try:
+                    import text_messaging
+                except ImportError:
+                    from server import text_messaging
+                tg_res = text_messaging.send_text_message(
+                    to_phone="8897658040",
+                    message=ceo_report_msg,
+                    company=matched_row.get("company") or "general",
+                    channel="telegram",
+                    contact_name="El Jefesito · Reporte Llamada CEO",
+                )
+                tg_notified = bool(tg_res.get("ok"))
+            except Exception:
+                tg_notified = False
+            try:
+                try:
+                    import meta_whatsapp
+                except ImportError:
+                    from server import meta_whatsapp
+                wa_res = meta_whatsapp.send_ceo_summary(ceo_report_msg)
+                wa_notified = bool(wa_res.get("ok"))
+            except Exception:
+                wa_notified = False
 
     twiml_ack = (
         "<?xml version='1.0' encoding='UTF-8'?>"
@@ -2371,6 +2421,7 @@ def ingest_outbound_call_feedback(
         "monitored_task_id": monitored_task_id,
         "telegram_notified": tg_notified,
         "whatsapp_notified": wa_notified,
+        "suppressed_by_pause": suppressed_by_pause,
         "twiml": twiml_ack,
     }
 
@@ -2414,7 +2465,7 @@ def autoprovision_telnyx(
     api_key: str,
     from_number: str = "",
     ceo_direct_phone: str = "",
-    webhook_base: str = "https://lajefatura.pocketscribe.online",
+    webhook_base: str = "https://la-jefatura-portal.vercel.app",
     app_name: str = "La Jefatura CEO Voice",
     assistant_name: str = "El Jefesito CEO Voice",
     create_ai_assistant: bool = True,
@@ -2431,7 +2482,7 @@ def autoprovision_telnyx(
     if not key:
         return {"ok": False, "error": "TELNYX_API_KEY is required"}
 
-    wh_base = (webhook_base or os.environ.get("PUBLIC_WEBHOOK_BASE") or "https://lajefatura.pocketscribe.online").rstrip("/")
+    wh_base = (webhook_base or os.environ.get("PUBLIC_WEBHOOK_BASE") or "https://la-jefatura-portal.vercel.app").rstrip("/")
     inbound_url = f"{wh_base}/api/calls/twilio_inbound_webhook"
     outbound_url = f"{wh_base}/api/calls/outbound_webhook"
     ai_webhook_url = f"{wh_base}/api/calls/telnyx_ai_webhook"

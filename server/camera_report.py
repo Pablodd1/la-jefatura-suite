@@ -1489,6 +1489,26 @@ def trigger_vigilant_repost(reason: str = "manual_or_auto_trigger", to_emails: l
     channels_sent = []
     receipts = {}
 
+    # Fail-closed pause enforcement (C2): never push automatic camera alerts while paused
+    try:
+        import alerts_pause
+        if alerts_pause.is_auto_push_paused():
+            return {
+                "ok": True,
+                "suppressed_by_pause": True,
+                "reason": reason,
+                "channels_sent": [],
+                "receipts": {"suppressed": "auto_pushes_paused"},
+            }
+    except Exception:
+        return {
+            "ok": False,
+            "suppressed_by_pause": True,
+            "reason": reason,
+            "channels_sent": [],
+            "receipts": {"suppressed": "pause_check_unavailable"},
+        }
+
     # 1. Dispatch to Telegram (@Pegantebot & @ceojefesitobot)
     try:
         import daily_company_reports

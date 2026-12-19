@@ -338,65 +338,79 @@ def _dispatch_via_telnyx_sms(to_phone: str, message: str) -> dict[str, Any]:
 
 
 def _dispatch_via_telegram_bot(to_target: str, message: str, contact_name: str = "") -> dict[str, Any]:
-    """Send message via live Telegram Bot API using environment/.env credentials only."""
+    """Send message strictly to the exact requested numeric Telegram chat_id (zero silent rerouting or duplicate bot fan-out)."""
     env = _load_env_map()
     primary_tok = (env.get("TELEGRAM_BOT_TOKEN") or env.get("TG_BOT_TOKEN") or "").strip()
     secondary_tok = env.get("TG_SECONDARY_BOT_TOKEN", "").strip()
-    default_chat = (env.get("TELEGRAM_CHAT_ID") or env.get("TG_CHAT_ID") or "7838956683").strip()
-    if not primary_tok:
+    secondary_chat = env.get("TG_SECONDARY_CHAT_ID", "").strip()
+    raw_target = str(to_target or "").strip()
+    if not (raw_target and raw_target.lstrip("-").isdigit()):
         return {
             "provider": "telegram_bot_api",
             "delivered": False,
             "telegram_message_id": "",
-            "target_chat": default_chat,
+            "target_chat": raw_target,
+            "dispatched_chats": [],
+            "errors": ["invalid_or_missing_telegram_chat_id"],
+        }
+    target_chat = raw_target
+    chosen_tok = primary_tok
+    bot_handle = "primary_bot"
+    if secondary_tok and secondary_chat and target_chat == secondary_chat:
+        chosen_tok = secondary_tok
+        bot_handle = "secondary_bot"
+    if not chosen_tok:
+        return {
+            "provider": "telegram_bot_api",
+            "delivered": False,
+            "telegram_message_id": "",
+            "target_chat": target_chat,
+            "dispatched_chats": [],
             "errors": ["TG_BOT_TOKEN / TELEGRAM_BOT_TOKEN not set in .env"],
         }
-    bots = [(primary_tok, default_chat, "primary_bot")]
-    if secondary_tok and secondary_tok != primary_tok:
-        bots.append((secondary_tok, env.get("TG_SECONDARY_CHAT_ID", "8897658040").strip(), "secondary_bot"))
-    target_chat = str(to_target).strip() if str(to_target).strip().lstrip("-").isdigit() else default_chat
 
-    header = f"📲 *Telegram / Texto Ejecutivo — La Jefatura*\n"
+    header = "📲 *Telegram / Texto Ejecutivo — La Jefatura*\n"
     if contact_name:
         header += f"👤 *Para:* {contact_name}\n\n"
     full_text = f"{header}{message}"
 
-    delivered_any = False
+    delivered_ok = False
     last_msg_id = ""
-    errors = []
+    dispatched_chats: list[str] = []
+    errors: list[str] = []
 
-    for token, default_chat, bot_handle in bots:
-        if not token:
-            continue
-        chat_id = target_chat if bot_handle == "@Pegantebot" else default_chat
-        url = f"https://api.telegram.org/bot{token}/sendMessage"
-        payload = json.dumps(
-            {
-                "chat_id": chat_id,
-                "text": full_text,
-                "parse_mode": "Markdown",
-            }
-        ).encode("utf-8")
-        req = urllib.request.Request(
-            url,
-            data=payload,
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=10) as r:
-                resp = json.loads(r.read().decode("utf-8"))
-                if resp.get("ok"):
-                    delivered_any = True
-                    last_msg_id = str((resp.get("result") or {}).get("message_id", ""))
-        except Exception as e:
-            errors.append(f"{bot_handle}: {e}")
+    url = f"https://api.telegram.org/bot{chosen_tok}/sendMessage"
+    payload = json.dumps(
+        {
+            "chat_id": target_chat,
+            "text": full_text,
+            "parse_mode": "Markdown",
+        }
+    ).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            resp = json.loads(r.read().decode("utf-8"))
+            if resp.get("ok"):
+                delivered_ok = True
+                dispatched_chats.append(target_chat)
+                last_msg_id = str((resp.get("result") or {}).get("message_id", ""))
+            else:
+                errors.append(f"{bot_handle}: {resp.get('description') or 'telegram_rejected'}")
+    except Exception as e:
+        errors.append(f"{bot_handle}: {e}")
 
     return {
         "provider": "telegram_bot_api",
-        "delivered": delivered_any,
+        "delivered": delivered_ok,
         "telegram_message_id": last_msg_id,
         "target_chat": target_chat,
+        "dispatched_chats": dispatched_chats,
         "errors": errors,
     }
 
@@ -687,12 +701,12 @@ def send_text_message(
     cursor = c.execute(
         """INSERT INTO text_messages
            (company, channel, direction, contact_name, contact_phone, message_text, ai_draft_reply, status, ts)
-           VALUES (?, ?, 'out', ?, ?, ?, '', 'sent', ?)""",
+           VALUES (?, ?, 'out', ?, ?, ?, '', 'pending', ?)""",
         (
             company or "espacios_importados",
             clean_channel,
             contact_name or to_phone or "Telegram Grupo Ejecutivo",
-            to_phone or "8897658040",
+            to_phone or "",
             actual_msg,
             now,
         ),
@@ -704,18 +718,25 @@ def send_text_message(
         gw = _dispatch_via_telnyx_sms(to_phone or "", actual_msg)
     else:
         gw = _dispatch_via_telegram_bot(
-            to_phone or "7838956683",
+            to_phone or "",
             actual_msg,
             contact_name=contact_name or str(to_phone),
         )
     delivered_ok = bool(gw.get("delivered", False))
+    final_status = "sent" if delivered_ok else "failed"
+    c2 = _db(db_path)
+    try:
+        c2.execute("UPDATE text_messages SET status=? WHERE id=?", (final_status, new_id))
+        c2.commit()
+    finally:
+        c2.close()
     return {
         "ok": delivered_ok,
         "id": new_id,
         "channel": clean_channel,
         "gateway": gw,
-        "status": "sent" if delivered_ok else "failed",
-        "to": to_phone or "7838956683",
+        "status": final_status,
+        "to": to_phone or "",
         "contact_name": contact_name or to_phone,
         "msg": actual_msg,
         "company": company,
