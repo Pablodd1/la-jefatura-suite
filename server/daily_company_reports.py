@@ -819,7 +819,13 @@ def _send_html_email_smtp_or_resend(
                 "reason": alerts_pause.get_pause_status().get("reason", "Outbound email alerts paused"),
             }
     except Exception:
-        pass
+        return {
+            "method": "paused",
+            "paused": True,
+            "sent_to": [],
+            "errors": ["pause_check_unavailable"],
+            "reason": "Pause state check failed — fail-closed",
+        }
     env = _load_env_map()
     results = {"method": None, "sent_to": [], "errors": []}
 
@@ -906,6 +912,12 @@ def _send_html_email_smtp_or_resend(
 
 
 def _send_telegram_report_and_pdf(text_md: str, pdf_filename: str, pdf_bytes: bytes) -> list[dict]:
+    try:
+        import alerts_pause
+        if alerts_pause.is_auto_push_paused():
+            return [{"label": "paused", "ok": False, "suppressed_by_pause": True, "reason": "auto_pushes_paused"}]
+    except Exception:
+        return [{"label": "paused", "ok": False, "suppressed_by_pause": True, "reason": "pause_check_unavailable"}]
     env = _load_env_map()
     cfg = load_recipients_config()
     discover_juan_telegram_chat_id()

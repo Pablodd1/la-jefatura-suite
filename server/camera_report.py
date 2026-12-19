@@ -1454,10 +1454,30 @@ def trigger_vigilant_repost(reason: str = "manual_or_auto_trigger", to_emails: l
     after-hours movement, and real offline cameras) and immediately reposts the full Vigilant Mode
     digest + PDF report to Telegram (@Pegantebot & @ceojefesitobot) and Email.
     """
+    # Fail-closed pause enforcement (C2) BEFORE generating reports or PDFs
+    try:
+        import alerts_pause
+        if alerts_pause.is_auto_push_paused():
+            return {
+                "ok": True,
+                "suppressed_by_pause": True,
+                "reason": reason,
+                "channels_sent": [],
+                "receipts": {"suppressed": "auto_pushes_paused"},
+            }
+    except Exception:
+        return {
+            "ok": False,
+            "suppressed_by_pause": True,
+            "reason": reason,
+            "channels_sent": [],
+            "receipts": {"suppressed": "pause_check_unavailable"},
+        }
+
     day = _day()
     now_str = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
-    rep = build_example_report(day)
-    vig = rep.get("vigilant_mode") or build_vigilant_mode_telemetry(day)
+    rep = build_live_report(day, include_demo=False) if "build_live_report" in globals() else build_report(day, include_demo=False)
+    vig = rep.get("vigilant_mode") or build_vigilant_mode_telemetry(day, include_demo=False)
     vt = vig.get("totals") or {}
     suspects = vig.get("suspect_activities") or []
     rec_checks = [r for r in (vig.get("recommended_times_check") or []) if r.get("status_code") != "ok"]
@@ -1483,31 +1503,11 @@ def trigger_vigilant_repost(reason: str = "manual_or_auto_trigger", to_emails: l
         lines.append(f"• *{rc['window_name_es']}:* Recomendado `{rc['recommended_time']}` -> Medido `{rc['measured_time']}` (*{rc['status']}*)")
 
     summary_md = "\n".join(lines)
-    pdf_bytes = build_camera_pdf(day=day, mode="example", lang="es") if include_pdf else b""
+    pdf_bytes = build_camera_pdf(day=day, mode="live", lang="es") if include_pdf else b""
     pdf_filename = f"La_Jefatura_Cameras_Vigilant_Mode_{day}.pdf"
 
     channels_sent = []
     receipts = {}
-
-    # Fail-closed pause enforcement (C2): never push automatic camera alerts while paused
-    try:
-        import alerts_pause
-        if alerts_pause.is_auto_push_paused():
-            return {
-                "ok": True,
-                "suppressed_by_pause": True,
-                "reason": reason,
-                "channels_sent": [],
-                "receipts": {"suppressed": "auto_pushes_paused"},
-            }
-    except Exception:
-        return {
-            "ok": False,
-            "suppressed_by_pause": True,
-            "reason": reason,
-            "channels_sent": [],
-            "receipts": {"suppressed": "pause_check_unavailable"},
-        }
 
     # 1. Dispatch to Telegram (@Pegantebot & @ceojefesitobot)
     try:
@@ -1517,8 +1517,9 @@ def trigger_vigilant_repost(reason: str = "manual_or_auto_trigger", to_emails: l
             pdf_filename=pdf_filename if pdf_bytes else "",
             pdf_bytes=pdf_bytes,
         )
-        channels_sent.append("telegram")
         receipts["telegram"] = tg_rec
+        if any(bool(r.get("ok")) for r in (tg_rec or []) if isinstance(r, dict)):
+            channels_sent.append("telegram")
     except Exception as e:
         receipts["telegram_error"] = str(e)
 
@@ -1561,8 +1562,9 @@ def trigger_vigilant_repost(reason: str = "manual_or_auto_trigger", to_emails: l
                 pdf_bytes=pdf_bytes,
                 company_name="55 CÁMARAS VIGILANT MODE",
             )
-            channels_sent.append("email")
             receipts["email"] = em_res
+            if em_res.get("sent_to"):
+                channels_sent.append("email")
     except Exception as e:
         receipts["email_error"] = str(e)
 

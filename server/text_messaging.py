@@ -591,7 +591,7 @@ def process_monitored_inbound(
 def create_outgoing_text_draft(
     contact_name: str,
     message_text: str,
-    to_phone: str = "8897658040",
+    to_phone: str = "",
     company: str = "espacios_importados",
     channel: str = "telegram",
     chat_type: str = "group",
@@ -599,22 +599,28 @@ def create_outgoing_text_draft(
     db_path: str | None = None,
 ) -> dict[str, Any]:
     """
-    Create a CEO-delegated Telegram or Text draft (e.g. from voice/chat command:
-    'Go to Telegram and send a message to all asking what happened with the new products').
-    If auto_send=False (Mode C default), saves as 'drafted' ready for 1-click CEO approval.
-    If auto_send=True, dispatches immediately via Telegram Bot API.
+    Create a CEO-delegated Telegram or SMS draft.
+    If auto_send=False, saves as 'drafted' ready for 1-click CEO approval.
+    If auto_send=True, validates channel+recipient, inserts 'pending', dispatches, and records actual 'sent'/'failed'.
     """
     ensure_seeded()
-    c = _db(db_path)
-    clean_channel = "sms" if channel == "sms" else "telegram"
-    contact = (contact_name or "Grupo General Telegram (@Pegantebot)").strip()
-    target = (to_phone or "8897658040").strip()
+    raw_ch = (channel or "telegram").strip().lower()
+    if raw_ch not in ("sms", "telegram"):
+        return {"ok": False, "error": f"unsupported_channel:{raw_ch}", "status": "failed"}
+    clean_channel = raw_ch
+    contact = (contact_name or "Contacto").strip()
+    target = (to_phone or "").strip()
     body = (message_text or "").strip()
+    if not body:
+        return {"ok": False, "error": "empty_message", "status": "failed"}
+    if auto_send and not target:
+        return {"ok": False, "error": "missing_recipient", "status": "failed"}
     now = time.time()
 
-    status = "sent" if auto_send else "drafted"
+    status = "pending" if auto_send else "drafted"
     context_prompt = f"[Delegado por voz/chat para {contact}]"
 
+    c = _db(db_path)
     cursor = c.execute(
         """INSERT INTO text_messages
            (company, channel, direction, contact_name, contact_phone, chat_type,
@@ -638,12 +644,21 @@ def create_outgoing_text_draft(
     c.commit()
     c.close()
 
-    gw = {}
+    gw: dict[str, Any] = {}
+    ok_res = True
     if auto_send:
-        gw = _dispatch_via_telegram_bot(target, body, contact_name=contact)
+        gw = _dispatch_via_telnyx_sms(target, body) if clean_channel == "sms" else _dispatch_via_telegram_bot(target, body, contact_name=contact)
+        ok_res = bool(gw.get("delivered", False))
+        status = "sent" if ok_res else "failed"
+        c2 = _db(db_path)
+        try:
+            c2.execute("UPDATE text_messages SET status=? WHERE id=?", (status, msg_id))
+            c2.commit()
+        finally:
+            c2.close()
 
     return {
-        "ok": True,
+        "ok": ok_res,
         "id": msg_id,
         "company": company or "espacios_importados",
         "channel": clean_channel,
@@ -652,6 +667,7 @@ def create_outgoing_text_draft(
         "ai_draft_reply": body,
         "status": status,
         "gateway": gw,
+        "error": gw.get("error") or ("; ".join(gw.get("errors", [])) if gw.get("errors") else None),
     }
 
 
@@ -744,63 +760,102 @@ def send_text_message(
     }
 
 
-def approve_text_draft(message_id, edited_text: str | None = None):
-    """Approve pre-drafted Telegram/Text message, dispatch via live Telegram Bot API, and mark as sent."""
+def approve_text_draft(message_id, edited_text: str | None = None, db_path: str | None = None):
+    """Approve drafted SMS/Telegram message, dispatch via matching channel ONLY, prevent double-send, and persist true status."""
     ensure_seeded()
-    c = _db()
+    c = _db(db_path)
     row = c.execute(
         "SELECT * FROM text_messages WHERE id=?", (int(message_id),)
     ).fetchone()
     if not row:
         c.close()
-        return {"ok": False, "error": "Message not found"}
+        return {"ok": False, "error": "Message not found", "status": "not_found"}
 
     m = dict(row)
+    cur_status = str(m.get("status") or "").strip().lower()
+    if cur_status in ("sent", "replied", "pending"):
+        c.close()
+        return {"ok": False, "error": f"already_{cur_status}", "status": cur_status, "duplicate": True}
+
+    raw_ch = str(m.get("channel") or "").strip().lower()
+    if raw_ch not in ("sms", "telegram"):
+        c.close()
+        return {"ok": False, "error": f"unsupported_channel:{raw_ch}", "status": "failed"}
+
+    target = str(m.get("contact_phone") or "").strip()
+    if not target:
+        c.close()
+        return {"ok": False, "error": "missing_recipient", "status": "failed"}
+
     draft_reply = (edited_text if edited_text is not None else m.get("ai_draft_reply", "")).strip()
     if not draft_reply:
-        draft_reply = (m.get("message_text") or "").strip()
-    if not draft_reply:
         c.close()
-        return {"ok": False, "error": "No draft text to approve"}
+        return {"ok": False, "error": "No draft text to approve", "status": cur_status}
 
     now = time.time()
-    if m.get("direction") == "out" and m.get("status") == "drafted":
-        c.execute(
-            "UPDATE text_messages SET message_text=?, ai_draft_reply=?, status='sent', ts=? WHERE id=?",
+    is_outgoing_draft = m.get("direction") == "out" and cur_status == "drafted"
+    out_row_id = int(message_id)
+    if is_outgoing_draft:
+        cur_claim = c.execute(
+            "UPDATE text_messages SET message_text=?, ai_draft_reply=?, status='pending', ts=? WHERE id=? AND status='drafted'",
             (draft_reply, draft_reply, now, int(message_id)),
         )
+        if cur_claim.rowcount == 0:
+            c.close()
+            return {"ok": False, "error": "already_claimed", "status": "pending", "duplicate": True}
     else:
         c.execute(
-            "UPDATE text_messages SET ai_draft_reply=?, status='replied' WHERE id=?",
+            "UPDATE text_messages SET ai_draft_reply=?, status='pending' WHERE id=?",
             (draft_reply, int(message_id)),
         )
-        c.execute(
+        cur_ins = c.execute(
             """INSERT INTO text_messages
                (company, channel, direction, contact_name, contact_phone, chat_type, message_text, status, ts)
-               VALUES (?, 'telegram', 'out', ?, ?, ?, ?, 'sent', ?)""",
+               VALUES (?, ?, 'out', ?, ?, ?, ?, 'pending', ?)""",
             (
                 m["company"],
+                raw_ch,
                 m["contact_name"],
-                m["contact_phone"],
+                target,
                 m.get("chat_type", "group"),
                 draft_reply,
                 now,
             ),
         )
+        out_row_id = cur_ins.lastrowid
     c.commit()
     c.close()
 
-    gw = _dispatch_via_telegram_bot(
-        m.get("contact_phone") or "8897658040",
-        draft_reply,
-        contact_name=m.get("contact_name") or "",
+    gw = (
+        _dispatch_via_telnyx_sms(target, draft_reply)
+        if raw_ch == "sms"
+        else _dispatch_via_telegram_bot(target, draft_reply, contact_name=m.get("contact_name") or "")
     )
+    delivered_ok = bool(gw.get("delivered", False))
+    final_status = "sent" if delivered_ok else "failed"
+
+    c2 = _db(db_path)
+    try:
+        if is_outgoing_draft:
+            c2.execute("UPDATE text_messages SET status=? WHERE id=?", (final_status, out_row_id))
+        else:
+            c2.execute("UPDATE text_messages SET status=? WHERE id=?", ("replied" if delivered_ok else "failed", int(message_id)))
+            c2.execute("UPDATE text_messages SET status=? WHERE id=?", (final_status, out_row_id))
+        c2.commit()
+    finally:
+        c2.close()
+
     return {
-        "ok": True,
+        "ok": delivered_ok,
+        "status": final_status,
+        "channel": raw_ch,
+        "to": target,
         "replied_to_id": int(message_id),
+        "outbound_id": out_row_id,
         "contact_name": m.get("contact_name"),
         "reply_text": draft_reply,
         "gateway": gw,
+        "error": gw.get("error") or ("; ".join(gw.get("errors", [])) if gw.get("errors") else None),
     }
 
 

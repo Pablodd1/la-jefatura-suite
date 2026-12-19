@@ -658,7 +658,10 @@ def draft(thread_id, channel="gmail", tenant="default", style_hints=""):
 
 
 def approve_and_send(draft_id, approver="jasmel", tenant="default"):
-    """Approve and send only within the tenant's existing operating mode (never escalate A/B -> C silently)."""
+    """Validate mode allows sending BEFORE approving (never escalate A/B -> C or leave READY_TO_SEND on blocked mode)."""
+    mode = get_mode(tenant)
+    if mode not in ("C", "D"):
+        return {"ok": False, "error": f"mode_{mode}_disallows_send", "status": "blocked_by_mode", "mode": mode}
     ap = approve(draft_id, approver)
     if not ap.get("ok"):
         return ap

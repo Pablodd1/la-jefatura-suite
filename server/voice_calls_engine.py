@@ -1034,7 +1034,7 @@ def sync_telnyx_live_call_result(
             "RecordingUrl": rec_url,
             "SpeechResult": recipient_str or full_transcript_str,
             "structured_turns": structured_turns,
-            "CallDuration": dur_sec or 45,
+            "CallDuration": dur_sec or 0,
         },
         query_call_id=call_id,
         notify_ceo=bool(rec_completed),
@@ -2129,15 +2129,7 @@ def ingest_outbound_call_feedback(
             r = conn.execute("SELECT * FROM voice_calls WHERE provider_call_sid = ? ORDER BY id DESC LIMIT 1", (call_sid,)).fetchone()
             if r:
                 matched_row = dict(r)
-        if not matched_row and to_phone:
-            digits = "".join(ch for ch in to_phone if ch.isdigit())[-10:]
-            if digits:
-                r = conn.execute(
-                    "SELECT * FROM voice_calls WHERE direction = 'outbound' AND replace(replace(replace(to_phone, '+', ''), ' ', ''), '-', '') LIKE ? ORDER BY id DESC LIMIT 1",
-                    (f"%{digits}%",),
-                ).fetchone()
-                if r:
-                    matched_row = dict(r)
+        # Never match ambiguously by phone number alone — distinct calls to the same phone must not overwrite each other.
 
         if not matched_row:
             # Create a fresh outbound record if triggered directly from external Telnyx AI Assistant
@@ -2172,6 +2164,49 @@ def ingest_outbound_call_feedback(
         short_contact = c_name.split("(")[0].strip() or "Destinatario"
         objective = matched_row.get("objective") or "Seguimiento ejecutivo"
         final_rec_url = recording_url or (matched_row.get("recording_url") or "")
+        # Reserve idempotency event key BEFORE any LLM call, media download, DB update, or notification (fail-closed)
+        import hashlib as _hl
+        import re as _re
+        norm_ans = _re.sub(r"[^\w\s]", "", (recipient_answer or "").lower())
+        norm_ans = _re.sub(r"\s+", " ", norm_ans).strip()
+        fb_raw_key = f"{cid}|{call_sid or matched_row.get('provider_call_sid') or ''}|{norm_ans}|{(final_rec_url or '').strip()}"
+        fb_event_key = _hl.sha256(fb_raw_key.encode("utf-8", errors="ignore")).hexdigest()[:32]
+        try:
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS call_feedback_events (event_key TEXT PRIMARY KEY, call_id INTEGER, created_at TEXT)"
+            )
+            cur_ev = conn.execute(
+                "INSERT OR IGNORE INTO call_feedback_events (event_key, call_id, created_at) VALUES (?, ?, ?)",
+                (fb_event_key, cid, now),
+            )
+            conn.commit()
+            if cur_ev.rowcount == 0:
+                return {
+                    "ok": True,
+                    "duplicate": True,
+                    "call_id": cid,
+                    "call_sid": call_sid or matched_row.get("provider_call_sid") or "",
+                    "recording_url": final_rec_url,
+                    "recipient_answer": recipient_answer,
+                    "call_result_summary": matched_row.get("call_result_summary") or "",
+                    "sentiment": matched_row.get("sentiment") or "neutral",
+                    "decision_options": [],
+                    "monitored_task_id": None,
+                    "telegram_notified": False,
+                    "whatsapp_notified": False,
+                    "suppressed_by_pause": False,
+                }
+        except Exception:
+            return {
+                "ok": False,
+                "duplicate": False,
+                "error": "dedupe_store_unavailable",
+                "call_id": cid,
+                "monitored_task_id": None,
+                "telegram_notified": False,
+                "whatsapp_notified": False,
+                "suppressed_by_pause": True,
+            }
         # Cache remote Telnyx S3 presigned MP3 locally so playback never expires after 600s
         if final_rec_url.startswith("http"):
             try:
@@ -2288,42 +2323,6 @@ def ingest_outbound_call_feedback(
         )
         conn.commit()
 
-    # Idempotency guard: prevent duplicate tasks, LLM runs, and notifications on webhook/poll replays
-    import hashlib as _hl
-    fb_raw_key = f"{cid}|{call_sid or matched_row.get('provider_call_sid') or ''}|{(recipient_answer or '').strip()}|{(final_rec_url or '').strip()}"
-    fb_event_key = _hl.sha256(fb_raw_key.encode("utf-8", errors="ignore")).hexdigest()[:32]
-    is_duplicate_feedback = False
-    try:
-        with sqlite3.connect(db_path) as conn:
-            conn.execute(
-                "CREATE TABLE IF NOT EXISTS call_feedback_events (event_key TEXT PRIMARY KEY, call_id INTEGER, created_at TEXT)"
-            )
-            cur_ev = conn.execute(
-                "INSERT OR IGNORE INTO call_feedback_events (event_key, call_id, created_at) VALUES (?, ?, ?)",
-                (fb_event_key, cid, now),
-            )
-            is_duplicate_feedback = cur_ev.rowcount == 0
-            conn.commit()
-    except Exception:
-        is_duplicate_feedback = False
-
-    if is_duplicate_feedback:
-        return {
-            "ok": True,
-            "duplicate": True,
-            "call_id": cid,
-            "call_sid": call_sid or matched_row.get("provider_call_sid") or "",
-            "recording_url": final_rec_url,
-            "recipient_answer": recipient_answer,
-            "call_result_summary": summary_out,
-            "sentiment": sentiment_out,
-            "decision_options": decisions_out,
-            "monitored_task_id": None,
-            "telegram_notified": False,
-            "whatsapp_notified": False,
-            "suppressed_by_pause": False,
-        }
-
     tg_notified = False
     wa_notified = False
     suppressed_by_pause = False
@@ -2335,18 +2334,27 @@ def ingest_outbound_call_feedback(
                 conn.execute(
                     "CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, company TEXT, priority TEXT, status TEXT, due_date TEXT, created_at TEXT)"
                 )
-                cur_t = conn.execute(
-                    "INSERT INTO tasks (title, company, priority, status, due_date, created_at) VALUES (?, ?, ?, 'pending', ?, ?)",
-                    (
-                        task_title,
-                        matched_row.get("company") or "general",
-                        "high" if sentiment_out == "urgent" else "medium",
-                        now[:10],
-                        now,
-                    ),
+                conn.execute(
+                    "CREATE TABLE IF NOT EXISTS call_tasks_dedupe (call_id INTEGER PRIMARY KEY, task_id INTEGER, created_at TEXT)"
                 )
-                monitored_task_id = cur_t.lastrowid
-                conn.commit()
+                cur_td = conn.execute(
+                    "INSERT OR IGNORE INTO call_tasks_dedupe (call_id, task_id, created_at) VALUES (?, NULL, ?)",
+                    (cid, now),
+                )
+                if cur_td.rowcount == 1:
+                    cur_t = conn.execute(
+                        "INSERT INTO tasks (title, company, priority, status, due_date, created_at) VALUES (?, ?, ?, 'pending', ?, ?)",
+                        (
+                            task_title,
+                            matched_row.get("company") or "general",
+                            "high" if sentiment_out == "urgent" else "medium",
+                            now[:10],
+                            now,
+                        ),
+                    )
+                    monitored_task_id = cur_t.lastrowid
+                    conn.execute("UPDATE call_tasks_dedupe SET task_id = ? WHERE call_id = ?", (monitored_task_id, cid))
+                    conn.commit()
         except Exception:
             monitored_task_id = None
 
@@ -2465,7 +2473,7 @@ def autoprovision_telnyx(
     api_key: str,
     from_number: str = "",
     ceo_direct_phone: str = "",
-    webhook_base: str = "https://la-jefatura-portal.vercel.app",
+    webhook_base: str = "",
     app_name: str = "La Jefatura CEO Voice",
     assistant_name: str = "El Jefesito CEO Voice",
     create_ai_assistant: bool = True,

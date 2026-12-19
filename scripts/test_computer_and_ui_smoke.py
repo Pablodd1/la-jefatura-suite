@@ -453,45 +453,115 @@ def test_chatgpt_containment_fixes_c1_c3_h3_h4_h7():
             comms_brain.DB = orig_db
             comms_brain._SCHEMA_DONE = orig_schema
 
-    # C2 + H4: Pause blocks auto-push & replay creates only 1 task / 0 alerts (and default duration is 0, never 45)
+    # C2 + H4 + P0-A: Pause blocks auto-push, dedupe precedes LLM, punctuation replay creates 1 task, distinct calls don't overwrite, fail-closed on errors
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         call_db = Path(tmp) / "calls.db"
+        llm_calls = []
+        import llm_router
+        def _fake_llm(**kw):
+            llm_calls.append(kw)
+            return {"ok": True, "text": json.dumps({"summary": "Confirmado", "sentiment": "positive", "decision_options": ["Ok", "Agendar"]})}
         with mock.patch.object(alerts_pause, "is_auto_push_paused", return_value=True), \
              mock.patch.object(alerts_pause, "is_email_paused", return_value=True), \
+             mock.patch.object(llm_router, "generate_text", side_effect=_fake_llm), \
              mock.patch.object(text_messaging, "send_text_message", side_effect=AssertionError("Must not send TG while paused!")):
             fb1 = voice_calls_engine.ingest_outbound_call_feedback(
-                payload={"To": "+13055550123", "SpeechResult": "Confirmo mañana."},
+                payload={"CallSid": "SID-A", "To": "+13055550123", "SpeechResult": "Confirmo mañana."},
                 notify_ceo=True,
                 db_path=call_db,
             )
             assert fb1["ok"] is True and fb1["suppressed_by_pause"] is True
             assert fb1["telegram_notified"] is False and fb1["whatsapp_notified"] is False
             assert fb1["monitored_task_id"] is not None
+            assert len(llm_calls) == 1
 
+            # Exact replay -> 0 extra LLM calls, 0 extra tasks
             fb2 = voice_calls_engine.ingest_outbound_call_feedback(
-                payload={"To": "+13055550123", "SpeechResult": "Confirmo mañana."},
+                payload={"CallSid": "SID-A", "To": "+13055550123", "SpeechResult": "Confirmo mañana."},
                 notify_ceo=True,
                 db_path=call_db,
             )
-            assert fb2["ok"] is True and fb2.get("duplicate") is True and fb2["monitored_task_id"] is None
+            assert fb2["ok"] is True and fb2.get("duplicate") is True and len(llm_calls) == 1
+
+            # Punctuation variant -> still 0 extra LLM calls and 1 task
+            fb3 = voice_calls_engine.ingest_outbound_call_feedback(
+                payload={"CallSid": "SID-A", "To": "+13055550123", "SpeechResult": "Confirmo mañana!"},
+                notify_ceo=True,
+                db_path=call_db,
+            )
+            assert fb3["ok"] is True and fb3.get("duplicate") is True and len(llm_calls) == 1
+
+            # Different call SID to same phone must create a separate row, NOT overwrite SID-A
+            fb_other = voice_calls_engine.ingest_outbound_call_feedback(
+                payload={"CallSid": "SID-B", "To": "+13055550123", "SpeechResult": "Otro tema."},
+                notify_ceo=True,
+                db_path=call_db,
+            )
+            assert fb_other["ok"] is True and fb_other["call_id"] != fb1["call_id"]
 
             conn = sqlite3.connect(call_db)
+            call_cnt = conn.execute("SELECT COUNT(*) FROM voice_calls WHERE provider_call_sid IN ('SID-A', 'SID-B')").fetchone()[0]
             task_cnt = conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0]
-            dur_val = conn.execute("SELECT duration_sec FROM voice_calls ORDER BY id DESC LIMIT 1").fetchone()[0]
+            dur_val = conn.execute("SELECT duration_sec FROM voice_calls WHERE id=?", (fb1["call_id"],)).fetchone()[0]
             conn.close()
-            assert task_cnt == 1, f"Expected 1 task, got {task_cnt}"
+            assert call_cnt == 2, f"Expected 2 distinct calls for SID-A/SID-B, got {call_cnt}"
+            assert task_cnt == 2, f"Expected 1 task per distinct call (2 total), got {task_cnt}"
             assert dur_val == 0, f"Expected 0 unknown duration, got {dur_val}"
 
-        # camera_report.trigger_vigilant_repost respects auto_push pause
-        with mock.patch.object(alerts_pause, "is_auto_push_paused", return_value=True):
-            cam_sup = camera_report.trigger_vigilant_repost(reason="test_pause", include_pdf=False)
+        # Pause check raising exception must fail closed across camera_report, daily_brief_pusher, daily_company_reports
+        import daily_company_reports
+        with mock.patch.object(alerts_pause, "is_auto_push_paused", side_effect=RuntimeError("boom")), \
+             mock.patch.object(alerts_pause, "is_email_paused", side_effect=RuntimeError("boom")):
+            cam_sup = camera_report.trigger_vigilant_repost(reason="test_pause_err", include_pdf=False)
             assert cam_sup["suppressed_by_pause"] is True and cam_sup["channels_sent"] == []
+            em_sup = daily_company_reports._send_html_email_smtp_or_resend([], "s", "h", "", b"", "", b"", "co")
+            assert em_sup.get("paused") is True and em_sup.get("sent_to") == []
+            tg_sup = daily_company_reports._send_telegram_report_and_pdf("txt", "", b"")
+            assert tg_sup and tg_sup[0].get("suppressed_by_pause") is True
+            with mock.patch.object(daily_brief_pusher, "build_brief", return_value={"summary_text_es": "hi"}):
+                br_sup = daily_brief_pusher.dispatch_brief()
+                assert (br_sup.get("receipts") or {}).get("paused") is True
 
-    # H3: Zero retired pocketscribe.online default in voice_calls_engine / daily_brief_pusher
+    # P0-C: SMS draft approval routes to SMS only, persists 'failed' on rejection, blocks double-approve
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        d_db = str(Path(tmp) / "drafts.db")
+        with mock.patch.object(text_messaging, "ensure_seeded", lambda: None), \
+             mock.patch.object(text_messaging, "_dispatch_via_telegram_bot", side_effect=AssertionError("SMS draft must NOT call Telegram!")), \
+             mock.patch.object(text_messaging, "_dispatch_via_telnyx_sms", return_value={"provider": "telnyx_sms_v2", "delivered": False, "error": "rejected"}):
+            dr = text_messaging.create_outgoing_text_draft("Juan", "Hola", to_phone="+13055550101", channel="sms", auto_send=False, db_path=d_db)
+            assert dr["ok"] is True and dr["status"] == "drafted"
+            ap = text_messaging.approve_text_draft(dr["id"], db_path=d_db)
+            assert ap["ok"] is False and ap["status"] == "failed" and ap["channel"] == "sms"
+            conn = sqlite3.connect(d_db)
+            st_after = conn.execute("SELECT status FROM text_messages WHERE id=?", (dr["id"],)).fetchone()[0]
+            conn.close()
+            assert st_after == "failed"
+
+    # P0-B + H3: zero CallDuration 45 fallback, zero pocketscribe.online in server & demo.html
     vce_src = Path(voice_calls_engine.__file__).read_text(encoding="utf-8")
     dbp_src = Path(daily_brief_pusher.__file__).read_text(encoding="utf-8")
+    demo_html_src = (Path(__file__).resolve().parent.parent / "mock" / "demo.html").read_text(encoding="utf-8")
     assert "pocketscribe.online" not in vce_src
     assert "pocketscribe.online" not in dbp_src
+    assert "pocketscribe.online" not in demo_html_src
+    assert "dur_sec or 45" not in vce_src
+
+    # C3 strict: approve_and_send in mode B returns blocked_by_mode without leaving READY_TO_SEND approval
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        orig_db, orig_schema = comms_brain.DB, comms_brain._SCHEMA_DONE
+        try:
+            comms_brain.DB = str(Path(tmp) / "cb2.db")
+            comms_brain._SCHEMA_DONE = False
+            comms_brain.set_mode("t_b", "B")
+            comms_brain.ingest("gmail", "in", "a@b.com", "Necesito ayuda por favor?", msg_id="m1", thread_id="th1")
+            dr2 = comms_brain.create_draft("th1", channel="gmail", tenant="t_b")
+            res_b = comms_brain.approve_and_send(dr2["draft_id"], approver="qa", tenant="t_b")
+            assert res_b.get("ok") is False and res_b.get("status") == "blocked_by_mode"
+            assert comms_brain.get_mode("t_b") == "B"
+            tl = comms_brain.draft_timeline(dr2["draft_id"])
+            assert len(tl["approvals"]) == 0, f"Unexpected approval left behind: {tl['approvals']}"
+        finally:
+            comms_brain.DB, comms_brain._SCHEMA_DONE = orig_db, orig_schema
 
     print("PASS: test_chatgpt_containment_fixes_c1_c3_h3_h4_h7")
 

@@ -375,7 +375,9 @@ def dispatch_brief(slot: str = "morning", to_whatsapp: str = "", to_email: str =
             brief["receipts"] = {"paused": True, "status": alerts_pause.get_pause_status()}
             return brief
     except Exception:
-        pass
+        brief["dispatched_channels"] = ["portal_mission_control", "suppressed_pause_check_unavailable"]
+        brief["receipts"] = {"paused": True, "error": "pause_check_unavailable"}
+        return brief
     channels = ["portal_mission_control"]
     receipts = {}
 

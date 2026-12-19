@@ -1595,9 +1595,9 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, c_out)
         elif path in ("/api/texts/draft", "/api/telegram/draft"):
             self._send(200, text_messaging.create_outgoing_text_draft(
-                contact_name=body.get("contact_name", "Grupo General Telegram (@Pegantebot)"),
+                contact_name=body.get("contact_name", "Contacto"),
                 message_text=body.get("message_text") or body.get("body") or "",
-                to_phone=body.get("to_phone") or body.get("to") or "8897658040",
+                to_phone=body.get("to_phone") or body.get("to") or "",
                 company=body.get("company", "espacios_importados"),
                 channel=body.get("channel", "telegram"),
                 auto_send=bool(body.get("auto_send", False)),
@@ -1609,35 +1609,36 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             mid = int(body.get("id") or body.get("message_id") or 0)
             edited = body.get("body") if "body" in body else None
             t_out = text_messaging.approve_text_draft(mid, edited_text=edited)
-            try:
-                import spark_followup_engine
-                rec = t_out.get("message") if isinstance(t_out.get("message"), dict) else {}
-                mon = spark_followup_engine.log_and_arm_followup(
-                    channel=str(rec.get("channel") or "telegram"),
-                    target=str(rec.get("contact_name") or rec.get("to_phone") or f"Msg #{mid}"),
-                    message=str(edited or rec.get("ai_draft_reply") or rec.get("message_text") or f"Texto #{mid}"),
-                    summary=str(t_out.get("status") or "enviado"),
-                    kind="text_message",
-                    entity_id=str(mid),
-                )
-                t_out.update(mon)
-            except Exception:
-                pass
-            self._send(200, t_out)
+            if t_out.get("ok"):
+                try:
+                    import spark_followup_engine
+                    mon = spark_followup_engine.log_and_arm_followup(
+                        channel=str(t_out.get("channel") or "telegram"),
+                        target=str(t_out.get("contact_name") or t_out.get("to") or f"Msg #{mid}"),
+                        message=str(t_out.get("reply_text") or edited or f"Texto #{mid}"),
+                        summary=str(t_out.get("status") or "sent"),
+                        kind="text_message",
+                        entity_id=str(mid),
+                    )
+                    t_out.update(mon)
+                except Exception:
+                    pass
+            self._send(200 if t_out.get("ok") else 400, t_out)
         elif path in ("/api/texts/send", "/api/telegram/send"):
             s_out = text_messaging.send_text_message(
-                to_phone=body.get("to_phone") or body.get("to") or "8897658040",
+                to_phone=body.get("to_phone") or body.get("to") or "",
                 message=body.get("message") or body.get("body") or "",
                 company=body.get("company", "espacios_importados"),
                 channel=body.get("channel", "telegram"),
-                contact_name=body.get("contact_name", "Telegram Grupo Ejecutivo"),
+                contact_name=body.get("contact_name", "Contacto"),
             )
-            try:
-                import audit_ledger
-                audit_ledger.log_event("sent", "send_text", f"Mensaje enviado a {body.get('contact_name') or body.get('to_phone') or 'Grupo'}", str(body.get("message") or body.get("body") or "")[:240], "text_message", str(body.get("to_phone") or ""), channel=str(body.get("channel") or "telegram"))
-            except Exception:
-                pass
-            self._send(200, s_out)
+            if s_out.get("ok"):
+                try:
+                    import audit_ledger
+                    audit_ledger.log_event("sent", "send_text", f"Mensaje enviado a {body.get('contact_name') or body.get('to_phone') or 'Contacto'}", str(body.get("message") or body.get("body") or "")[:240], "text_message", str(body.get("to_phone") or ""), channel=str(body.get("channel") or "telegram"))
+                except Exception:
+                    pass
+            self._send(200 if s_out.get("ok") else 400, s_out)
         elif path == "/api/calls/initiate":
             c_out = voice_calls_engine.initiate_ai_phone_call(
                 contact_name=body.get("contact_name", "Contacto Ejecutivo"),
