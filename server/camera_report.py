@@ -2005,7 +2005,7 @@ def build_minimal_kpis(day: str | None = None, include_demo: bool = False) -> di
     live_status_es = (
         f"Conteo real activo hoy ({total_entries} entradas, {total_exits} salidas, {currently_present} presentes, {cv_frames} frames CV)."
         if is_live_counting
-        else "0 conteos reales hoy todavía: Hik-Connect cloud solo reporta estado online (53/55). Conecta el agente local ISAPI/RTSP (site_agent/hik_isapi_agent.py) en la red de los NVRs o sube una captura CV para conteo real en vivo."
+        else f"0 conteos reales hoy todavía: Hik-Connect cloud solo reporta estado online ({fleet['channels_online']}/{fleet['channels_total']}). Conecta el agente local ISAPI/RTSP (site_agent/hik_isapi_agent.py) en la red de los NVRs o sube una captura CV para conteo real en vivo."
     )
 
     sites = []

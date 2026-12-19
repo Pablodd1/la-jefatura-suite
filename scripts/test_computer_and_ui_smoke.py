@@ -97,14 +97,14 @@ def test_frontend_ui_ux_standardization_and_ios_safety():
 
     # Cache-busters bumped across all core widgets
     for wname in (
-        "lajefatura-widget.js?v=20261219a",
-        "ceo-splash-3d.js?v=20261219a",
-        "spark-copilot.js?v=20261219a",
-        "clean-workspace-ui.js?v=20261219a",
+        "lajefatura-widget.js?v=20261219b",
+        "ceo-splash-3d.js?v=20261219b",
+        "spark-copilot.js?v=20261219b",
+        "clean-workspace-ui.js?v=20261219b",
         "yellow-note-and-web-skill.js?v=20261216a",
     ):
         assert wname in demo_html, f"Expected bumped cache-buster {wname} in demo.html"
-    assert "CUR_VER = '20261219a'" in demo_html and "__LJ_BUILD_VER" in demo_html and "/api/version" in demo_html
+    assert "CUR_VER = '20261219b'" in demo_html and "__LJ_BUILD_VER" in demo_html and "/api/version" in demo_html
     assert "nexus-crm-global.ai.studio" not in demo_html and "nexus-crm-global.ai.studio" not in demo_server
 
     # Light-theme contrast check on conectar.html (no orphaned dark neon #34d399/#7dd3fc text on limestone cream)
@@ -763,6 +763,216 @@ def test_phase2_blockers_and_atomicity():
     print("PASS: test_phase2_blockers_and_atomicity")
 
 
+def test_batch3_bd5f60c_fixes():
+    """Verify all 8 Batch 3 fixes from ChatGPT bd5f60c audit with real behavior checks."""
+    import sqlite3
+    import threading
+    import zlib
+    from concurrent.futures import Future
+    from unittest import mock
+
+    import audit_ledger
+    import buildingapp_ingest
+    import cameras
+    import ceo_action_brain
+    import comms_brain
+    import daily_pdf
+    import demo_server
+    import ga4_ingest
+    import google_workspace
+    import jefesito
+    import nexus_ingest
+    import text_messaging
+    import unitec_ingest
+    import voice_calls_engine
+    import yellow_note_checklist
+
+    # 1. P0 (C6): Offline PDF generation emits zero fabricated 53/55, 96.4%, or '100% Real En Vivo'
+    import knowledge_store
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+        pdf_db = os.path.join(td, "pdf_iso.db")
+        pdf_path = os.path.join(td, "offline_ceo.pdf")
+        orig_jdb, orig_kdb, orig_env_db = jefesito.DB, knowledge_store.DB, os.environ.get("MC_DB_PATH")
+        try:
+            jefesito.DB = pdf_db
+            knowledge_store.DB = pdf_db
+            os.environ["MC_DB_PATH"] = pdf_db
+            with mock.patch.object(unitec_ingest, "summary", return_value={}), \
+                 mock.patch.object(buildingapp_ingest, "summary", return_value={}), \
+                 mock.patch.object(ga4_ingest, "fetch_live_ga4", return_value={"live": False, "property_id": "543661675"}), \
+                 mock.patch.object(cameras, "status", side_effect=RuntimeError("offline")), \
+                 mock.patch.object(jefesito, "get_live_weather", return_value={"miami": {"temp_f": "N/D", "temp_c": "N/D", "cond_es": "N/D", "humidity": "N/D"}, "colombia": {"temp_c": "N/D", "temp_f": "N/D", "cond_es": "N/D", "humidity": "N/D"}, "timezones": jefesito.get_south_america_timezones()}), \
+                 mock.patch.object(ceo_action_brain, "list_reminders", return_value=[]), \
+                 mock.patch.object(comms_brain, "needs_reply_queue", return_value=[]):
+                built = daily_pdf.build(pdf_path, lang="es")
+        finally:
+            jefesito.DB = orig_jdb
+            knowledge_store.DB = orig_kdb
+            if orig_env_db is None:
+                os.environ.pop("MC_DB_PATH", None)
+            else:
+                os.environ["MC_DB_PATH"] = orig_env_db
+        import base64
+        raw_bytes = Path(built).read_bytes()
+        extracted_chunks = [raw_bytes.decode("latin-1", errors="ignore")]
+        decoded_streams = 0
+        for m in re.finditer(rb"stream\r?\n(.*?)endstream", raw_bytes, flags=re.S):
+            blob = m.group(1).strip()
+            try:
+                if b"~>" in blob:
+                    decoded = zlib.decompress(base64.a85decode(blob, adobe=True))
+                else:
+                    decoded = zlib.decompress(blob)
+                extracted_chunks.append(decoded.decode("latin-1", errors="ignore"))
+                decoded_streams += 1
+            except Exception:
+                pass
+        assert decoded_streams >= 3, f"Expected >=3 decoded PDF streams, got {decoded_streams}"
+        full_txt = "\n".join(extracted_chunks)
+        for forbidden in ("53/55", "96.4%", "100% Real En Vivo", "11.04 TB", "8/8", "16/16", "29/29", "8 C\\341maras USA"):
+            assert forbidden not in full_txt, f"Forbidden hardcoded text found in offline PDF: {forbidden}"
+        assert "No disponible" in full_txt and "N/D" in full_txt and "Sin telemetr" in full_txt
+
+    # 2. P0: Conflicting query_call_id vs call_sid rejected with 0 side effects
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+        v_db = Path(td) / "vc_conflict.db"
+        voice_calls_engine.init_voice_calls_db(v_db)
+        c = sqlite3.connect(str(v_db))
+        c.execute("INSERT INTO voice_calls (id, company, contact_name, to_phone, direction, objective, status, transcript_text, provider_call_sid, created_at) VALUES (1, 'unitec', 'A', '+13050000001', 'outbound', 'Test A', 'in_progress', '', 'SID-A', '2026-12-19T12:00:00Z')")
+        c.execute("INSERT INTO voice_calls (id, company, contact_name, to_phone, direction, objective, status, transcript_text, provider_call_sid, created_at) VALUES (2, 'unitec', 'B', '+13050000002', 'outbound', 'Test B', 'in_progress', '', 'SID-B', '2026-12-19T12:01:00Z')")
+        c.commit(); c.close()
+        cf = voice_calls_engine.ingest_outbound_call_feedback(
+            {
+                "call_sid": "SID-B",
+                "status": "completed",
+                "transcript": "WRONG CALL TRANSCRIPT",
+                "duration_sec": 30,
+            },
+            query_call_id=1,
+            notify_ceo=False,
+            db_path=v_db,
+        )
+        assert cf["ok"] is False and cf.get("conflict") is True and cf.get("unmatched") is True
+        cf2 = voice_calls_engine.ingest_outbound_call_feedback(
+            {
+                "call_sid": "SID-UNKNOWN",
+                "status": "completed",
+                "transcript": "WRONG SID FOR CALL 1",
+                "duration_sec": 15,
+            },
+            query_call_id=1,
+            notify_ceo=False,
+            db_path=v_db,
+        )
+        assert cf2["ok"] is False and cf2.get("conflict") is True and cf2.get("unmatched") is True
+        c = sqlite3.connect(str(v_db))
+        t1 = c.execute("SELECT transcript_text, status FROM voice_calls WHERE id=1").fetchone()
+        t2 = c.execute("SELECT transcript_text, status FROM voice_calls WHERE id=2").fetchone()
+        c.close()
+        assert t1 == ("", "in_progress") and t2 == ("", "in_progress")
+
+    # 3. P0: Early SMS webhook queued (not prematurely marked duplicate) + reconciled on mapping commit + REQUIRE_TELNYX_WEBHOOK_SIG=1
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+        s_db = os.path.join(td, "sms_early.db")
+        c = sqlite3.connect(s_db)
+        c.execute(
+            """CREATE TABLE IF NOT EXISTS text_messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                status TEXT DEFAULT 'pending'
+            )"""
+        )
+        c.execute("INSERT INTO text_messages (id, status) VALUES (7, 'accepted')")
+        c.commit(); c.close()
+        early = text_messaging.reconcile_telnyx_sms_status("TLX-EARLY", "delivered", event_id="EV-EARLY-1", db_path=s_db)
+        assert early["ok"] is False and early.get("queued_pending_receipt") is True
+        c = sqlite3.connect(s_db)
+        try:
+            eff = text_messaging._record_sms_receipt(c, "TLX-EARLY", 7, "accepted")
+            c.commit()
+            st_db = c.execute("SELECT status FROM text_messages WHERE id=7").fetchone()[0]
+        finally:
+            c.close()
+        assert eff == "delivered" and st_db == "delivered"
+        # Retry after commit IS now a duplicate
+        dup = text_messaging.reconcile_telnyx_sms_status("TLX-EARLY", "delivered", event_id="EV-EARLY-1", db_path=s_db)
+        assert dup.get("duplicate") is True
+        # Fail-closed when REQUIRE_TELNYX_WEBHOOK_SIG=1 and TELNYX_PUBLIC_KEY missing
+        with mock.patch.dict(os.environ, {"REQUIRE_TELNYX_WEBHOOK_SIG": "1", "TELNYX_PUBLIC_KEY": ""}, clear=False), \
+             mock.patch.object(text_messaging, "_load_env_map", return_value={"REQUIRE_TELNYX_WEBHOOK_SIG": "1"}):
+            ok_req, rsn_req = text_messaging.verify_telnyx_webhook_signature(b"{}", {})
+            assert ok_req is False and "missing_telnyx_public_key" in rsn_req
+
+    # 4. P1 (H1): _firestore_run_query enforces REQUIRE_NEXUS_SA=1 directly
+    with mock.patch.dict(os.environ, {"REQUIRE_NEXUS_SA": "1"}, clear=False), \
+         mock.patch.object(nexus_ingest, "NEW_NEXUS_WEB_API_KEY", "AIzaFakeKeyPresent"):
+        try:
+            nexus_ingest._firestore_run_query("leads", bearer_token="")
+            raise AssertionError("Expected RuntimeError when REQUIRE_NEXUS_SA=1 without bearer token")
+        except RuntimeError as exc:
+            assert "sa_credentials_required" in str(exc)
+
+    # 5. P1 (H11): Idempotent repeated close (1 audit row) + stale restore rejected + atomic restore audit row
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+        h_db = os.path.join(td, "h11_idem.db")
+        c = sqlite3.connect(h_db)
+        c.execute("CREATE TABLE tasks (id TEXT PRIMARY KEY, title TEXT, status TEXT, done REAL)")
+        c.execute("INSERT INTO tasks (id, title, status, done) VALUES ('T9', 'Test H11', 'open', 0)")
+        c.commit(); c.close()
+        it = yellow_note_checklist.add_checklist_item("T9", "Firmar anexo", db_path=h_db)
+        iid = it["items"][0]["item_id"]
+        cl1 = yellow_note_checklist.approve_and_close_item(iid, actor="CEO", db_path=h_db)
+        cl2 = yellow_note_checklist.approve_and_close_item(iid, actor="CEO", db_path=h_db)
+        assert cl1["ok"] is True and cl2.get("already_closed") is True
+        c = sqlite3.connect(h_db)
+        n_aud = c.execute("SELECT COUNT(*) FROM mc_audit_events WHERE category='approved_closed' AND entity_id=?", (iid,)).fetchone()[0]
+        c.close()
+        assert n_aud == 1, f"Expected 1 audit row on repeated close, got {n_aud}"
+        # Restore once works & writes restore_from_audit atomically; restoring again is rejected
+        r1 = audit_ledger.restore_event(cl1["audit_event_id"], db_path=h_db)
+        assert r1["ok"] is True and r1.get("restore_audit_event_id")
+        r2 = audit_ledger.restore_event(cl1["audit_event_id"], db_path=h_db)
+        assert r2["ok"] is False and r2["error"] == "event_already_restored"
+        # Re-close creates newer event E2; trying to restore old E1 is rejected as stale (even if undone reset)
+        cl3 = yellow_note_checklist.approve_and_close_item(iid, actor="CEO", db_path=h_db)
+        c = sqlite3.connect(h_db)
+        c.execute("UPDATE mc_audit_events SET undone=0 WHERE event_id=?", (cl1["audit_event_id"],))
+        c.commit(); c.close()
+        r_stale = audit_ledger.restore_event(cl1["audit_event_id"], db_path=h_db)
+        assert r_stale["ok"] is False and r_stale["error"] == "stale_event_superseded"
+        assert r_stale["newer_event_id"] == cl3["audit_event_id"]
+
+    # 6. P1 (H8): Failed sync does not advance last_success_ts, and pending future keeps lock held until complete
+    prev_ok_ts = demo_server._SYNC_JOB_STATE.get("last_success_ts", 0.0)
+    try:
+        demo_server._SYNC_JOB_STATE["last_success_ts"] = 1234.0
+        demo_server._record_sync_outcomes({"ok": False, "errors": ["boom"]}, {"error": "imap down"})
+        assert demo_server._SYNC_JOB_STATE["last_success_ts"] == 1234.0
+        assert "boom" in demo_server._SYNC_JOB_STATE["last_error_by_source"]["gmail"]
+        gate = threading.Event()
+        slow_fut: Future = Future()
+        acquired = demo_server._EMAIL_SYNC_LOCK.acquire(blocking=False)
+        assert acquired is True
+        demo_server._release_sync_lock_when_done([slow_fut])
+        assert demo_server._EMAIL_SYNC_LOCK.acquire(blocking=False) is False, "Lock must stay held while worker future is still pending"
+        slow_fut.set_result({"ok": True})
+        for _ in range(40):
+            if demo_server._EMAIL_SYNC_LOCK.acquire(blocking=False):
+                demo_server._EMAIL_SYNC_LOCK.release()
+                gate.set()
+                break
+            import time as _t; _t.sleep(0.05)
+        assert gate.is_set(), "Lock watcher must release lock once future completes"
+    finally:
+        demo_server._SYNC_JOB_STATE["last_success_ts"] = prev_ok_ts
+
+    # 7. P1 (H5) + P0 (/api/texts/send honest status) + P1 (L1 viewport dock fitter)
+    ds_src = (Path(__file__).resolve().parent / "demo_server.py").read_text(encoding="utf-8")
+    assert "send_response(416)" in ds_src and "Content-Range" in ds_src and "actual_st = str(s_out.get(\"status\")" in ds_src
+    cw_src = (Path(__file__).resolve().parent.parent / "widgets" / "clean-workspace-ui.js").read_text(encoding="utf-8")
+    assert "fitEmailListToViewportDock" in cw_src and "dockRect.top - paneRect.top - 14" in cw_src and "align-items: start" in cw_src
+    print("PASS: test_batch3_bd5f60c_fixes")
+
+
 def run_all():
     test_cross_device_bridge_smoke()
     test_local_companion_agent_dry_run_and_sandbox()
@@ -771,7 +981,8 @@ def run_all():
     test_faster_voice_nexus_v2_and_followup_monitor()
     test_chatgpt_containment_fixes_c1_c3_h3_h4_h7()
     test_phase2_blockers_and_atomicity()
-    print("ALL CROSS-DEVICE & UI/UX SMOKE TESTS PASSED (7/7)")
+    test_batch3_bd5f60c_fixes()
+    print("ALL CROSS-DEVICE & UI/UX SMOKE TESTS PASSED (8/8)")
 
 
 if __name__ == "__main__":

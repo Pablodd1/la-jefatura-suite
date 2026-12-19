@@ -197,31 +197,57 @@ def list_events(
 
 
 def restore_event(event_id: str, db_path: str | None = None) -> dict[str, Any]:
-    """Restore an approved/closed item or task back to Nota Amarilla."""
+    """Restore the latest non-undone approved/closed item or task atomically back to Nota Amarilla (H11)."""
     eid = (event_id or "").strip()
     if not eid:
         return {"ok": False, "error": "event_id_required"}
 
     conn = _con(db_path)
-    row = conn.execute("SELECT * FROM mc_audit_events WHERE event_id=?", (eid,)).fetchone()
-    if not row:
-        conn.close()
-        return {"ok": False, "error": "event_not_found"}
-
-    d = dict(row)
-    etype = (d.get("entity_type") or "").strip()
-    ent_id = (d.get("entity_id") or "").strip()
     try:
-        payload = json.loads(d.get("undo_payload_json") or "{}") if d.get("undo_payload_json") else {}
-    except Exception:
-        payload = {}
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT rowid AS _rid, * FROM mc_audit_events WHERE event_id=?", (eid,)).fetchone()
+        if not row:
+            conn.rollback()
+            return {"ok": False, "error": "event_not_found"}
 
-    now = time.time()
-    restored_kind = ""
-    if etype == "yellow_note_item":
-        iid = payload.get("item_id") or ent_id
-        tid = payload.get("task_id") or ""
-        if iid:
+        d = dict(row)
+        if (d.get("category") or "").strip().lower() != "approved_closed":
+            conn.rollback()
+            return {"ok": False, "error": "event_not_restorable"}
+        if int(d.get("undone") or 0) == 1:
+            conn.rollback()
+            return {"ok": False, "error": "event_already_restored", "event_id": eid}
+
+        etype = (d.get("entity_type") or "").strip()
+        ent_id = (d.get("entity_id") or "").strip()
+        latest = conn.execute(
+            """SELECT event_id, rowid AS _rid, ts FROM mc_audit_events
+               WHERE category='approved_closed' AND entity_type=? AND entity_id=?
+               ORDER BY ts DESC, rowid DESC LIMIT 1""",
+            (etype, ent_id),
+        ).fetchone()
+        if latest and str(latest["event_id"]) != eid:
+            conn.rollback()
+            return {
+                "ok": False,
+                "error": "stale_event_superseded",
+                "event_id": eid,
+                "newer_event_id": str(latest["event_id"]),
+            }
+
+        try:
+            payload = json.loads(d.get("undo_payload_json") or "{}") if d.get("undo_payload_json") else {}
+        except Exception:
+            payload = {}
+
+        now = time.time()
+        restored_kind = ""
+        if etype == "yellow_note_item":
+            iid = payload.get("item_id") or ent_id
+            tid = payload.get("task_id") or ""
+            if not iid:
+                conn.rollback()
+                return {"ok": False, "error": "missing_entity_id"}
             conn.execute(
                 "UPDATE task_checklists SET archived=0, checked=0, resolution_status='pending', updated_at=? WHERE item_id=?",
                 (now, iid),
@@ -236,9 +262,11 @@ def restore_event(event_id: str, db_path: str | None = None) -> dict[str, Any]:
                     (now, tid),
                 )
             restored_kind = "yellow_note_item"
-    elif etype == "yellow_note_task":
-        tid = payload.get("task_id") or ent_id
-        if tid:
+        elif etype == "yellow_note_task":
+            tid = payload.get("task_id") or ent_id
+            if not tid:
+                conn.rollback()
+                return {"ok": False, "error": "missing_entity_id"}
             conn.execute("UPDATE tasks SET status='pending' WHERE id=?", (tid,))
             conn.execute(
                 "UPDATE task_checklists SET archived=0, updated_at=? WHERE task_id=?",
@@ -251,30 +279,54 @@ def restore_event(event_id: str, db_path: str | None = None) -> dict[str, Any]:
                 (tid, now),
             )
             restored_kind = "yellow_note_task"
-    else:
+        else:
+            conn.rollback()
+            return {"ok": False, "error": "event_not_restorable"}
+
+        cur_undo = conn.execute(
+            "UPDATE mc_audit_events SET undone=1 WHERE event_id=? AND COALESCE(undone, 0)=0",
+            (eid,),
+        )
+        if cur_undo.rowcount == 0:
+            conn.rollback()
+            return {"ok": False, "error": "event_already_restored", "event_id": eid}
+
+        restore_eid = "AUD-" + uuid.uuid4().hex[:10]
+        t_str = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now))
+        conn.execute(
+            """INSERT INTO mc_audit_events
+               (event_id, ts, time_str, category, action, entity_type, entity_id, title, detail, actor, channel, status, undo_payload_json, undone)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,0)""",
+            (
+                restore_eid,
+                now,
+                t_str,
+                "change",
+                "restore_from_audit",
+                etype[:60],
+                ent_id[:80],
+                f"↩ Restaurado desde Auditoría: {d.get('title', eid)[:180]}"[:400],
+                f"Evento original {eid} ({d.get('time_str', '')}) restaurado a activo."[:2000],
+                "CEO",
+                "audit_hub",
+                "restored",
+                "",
+            ),
+        )
+        conn.commit()
+        return {
+            "ok": True,
+            "restored_event_id": eid,
+            "restore_audit_event_id": restore_eid,
+            "restored_kind": restored_kind,
+            "entity_id": ent_id,
+            "payload": payload,
+        }
+    except Exception as exc:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return {"ok": False, "error": f"restore_failed:{exc}"}
+    finally:
         conn.close()
-        return {"ok": False, "error": "event_not_restorable"}
-
-    conn.execute("UPDATE mc_audit_events SET undone=1 WHERE event_id=?", (eid,))
-    conn.commit()
-    conn.close()
-
-    log_event(
-        category="change",
-        action="restore_from_audit",
-        title=f"↩ Restaurado desde Auditoría: {d.get('title', eid)[:180]}",
-        detail=f"Evento original {eid} ({d.get('time_str', '')}) restaurado a activo.",
-        entity_type=etype,
-        entity_id=ent_id,
-        actor="CEO",
-        channel="audit_hub",
-        status="restored",
-        db_path=db_path,
-    )
-    return {
-        "ok": True,
-        "restored_event_id": eid,
-        "restored_kind": restored_kind,
-        "entity_id": ent_id,
-        "payload": payload,
-    }

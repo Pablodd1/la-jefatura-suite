@@ -849,21 +849,25 @@ def approve_and_close_item(
         # Ensure mc_audit_events table exists BEFORE starting the atomic UPDATE+INSERT transaction
         import audit_ledger as _al
         conn.executescript(_al.SCHEMA)
-        row = conn.execute("SELECT task_id, text, assigned_to, sent_channel FROM task_checklists WHERE item_id=?", (iid,)).fetchone()
+        row = conn.execute("SELECT task_id, text, assigned_to, sent_channel, archived FROM task_checklists WHERE item_id=?", (iid,)).fetchone()
         if not row:
             return {"ok": False, "error": "item_not_found"}
         tid = row["task_id"]
+        if int(row["archived"] or 0) == 1:
+            return {"ok": True, "already_closed": True, "closed_item_id": iid, "task_id": tid}
         txt = row["text"] or iid
         now = time.time()
-        conn.execute(
+        cur_u = conn.execute(
             """UPDATE task_checklists
                SET checked=1, archived=1, resolution_status='resolved',
                    resolved_at=COALESCE(resolved_at, ?), approved_at=?, approved_by=?,
                    resolution_text=CASE WHEN ?!='' THEN ? ELSE resolution_text END,
                    updated_at=?
-               WHERE item_id=?""",
+               WHERE item_id=? AND COALESCE(archived, 0)=0""",
             (now, now, (actor or "CEO").strip()[:80], (note or "").strip(), (note or "").strip()[:1500], now, iid),
         )
+        if cur_u.rowcount == 0:
+            return {"ok": True, "already_closed": True, "closed_item_id": iid, "task_id": tid}
         audit_eid = _insert_audit_in_tx(
             conn,
             "approved_closed",
@@ -906,12 +910,16 @@ def approve_and_close_task(
         # Ensure mc_audit_events table exists BEFORE starting the atomic UPDATE+INSERT transaction
         import audit_ledger as _al
         conn.executescript(_al.SCHEMA)
-        t_row = conn.execute("SELECT title FROM tasks WHERE id=?", (tid,)).fetchone()
+        t_row = conn.execute("SELECT title, status FROM tasks WHERE id=?", (tid,)).fetchone()
         if not t_row:
             return {"ok": False, "error": "task_not_found"}
+        if str(t_row["status"] or "").strip().lower() == "done":
+            return {"ok": True, "already_closed": True, "closed_task_id": tid}
         t_title = t_row["title"] or tid
         now = time.time()
-        conn.execute("UPDATE tasks SET status='done', done=? WHERE id=?", (now, tid))
+        cur_t = conn.execute("UPDATE tasks SET status='done', done=? WHERE id=? AND COALESCE(status, '')!='done'", (now, tid))
+        if cur_t.rowcount == 0:
+            return {"ok": True, "already_closed": True, "closed_task_id": tid}
         conn.execute(
             "UPDATE task_checklists SET archived=1, checked=1, approved_at=COALESCE(approved_at, ?), approved_by=?, updated_at=? WHERE task_id=?",
             (now, (actor or "CEO").strip()[:80], now, tid),

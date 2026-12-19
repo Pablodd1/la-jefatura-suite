@@ -12,8 +12,8 @@ Generates the Fully Elaborated Daily Morning Executive Newspaper PDF for La Jefa
   - Detailed CTO & CFO Analytics in Text + Embedded `matplotlib` Graphic Charts for all 5 projects:
     1. UNITEC USA (unitecusadesign.com · Firestore chatbot-bi-front-desk)
     2. BUILDING INNOVATION (buildingapp.us + buildinginnovation.us · Firestore + GA4 #543661675)
-    3. 55 CÁMARAS CCTV (Hik-Connect Cloud API · 53/55 Live · 4 Sedes · 11.04 TB HDD)
-    4. ESPACIOS IMPORTADOS (Medellín / Colombia · 45/45 Cámaras Industriales & Comerciales)
+    3. CÁMARAS CCTV (Hik-Connect Cloud API · telemetría dinámica)
+    4. ESPACIOS IMPORTADOS (Medellín / Colombia · logística y sedes)
     5. NEXUS CRM (Pablodd1/Task-Nexus-manager-upgraded · Firestore En Vivo · Bandeja IA Mode C)
   - Connected Daily Channels & Zero-Guessing Provenance Matrix.
 """
@@ -40,71 +40,73 @@ def _make_newspaper_charts(u_data: dict, b_data: dict, hik_sum: dict, es: bool =
     # Panel 1: UNITEC USA AI Front-Desk Funnel
     ax1 = axes[0]
     ax1.set_facecolor("#FFFFFF")
-    u_kpis = u_data.get("kpis", {})
-    u_fk = u_data.get("five_key_numbers", {})
-    real_conv = int(u_kpis.get("real_interactions") or 193)
-    escalations = int((u_fk.get("alert_delivery") or {}).get("total_escalations") or 157)
-    handoffs = int(u_kpis.get("assigned_to_advisor") or 101)
-    phones = int((u_fk.get("contacts_captured_phone") or {}).get("all_time") or 25)
+    u_kpis = u_data.get("kpis") or {}
+    u_fk = u_data.get("five_key_numbers") or {}
+    real_conv = int(u_kpis.get("real_interactions") or 0)
+    escalations = int((u_fk.get("alert_delivery") or {}).get("total_escalations") or 0)
+    handoffs = int(u_kpis.get("assigned_to_advisor") or 0)
+    phones = int((u_fk.get("contacts_captured_phone") or {}).get("all_time") or 0)
 
     labels1 = ["Conv. Reales", "Alertas TG", "Asesor Humano", "Teléfonos"] if es else ["Real Conv.", "TG Alerts", "Advisor", "Phones"]
     vals1 = [real_conv, escalations, handoffs, phones]
     colors1 = ["#0EA5E9", "#3B82F6", "#6366F1", "#10B981"]
     bars1 = ax1.barh(labels1[::-1], vals1[::-1], color=colors1[::-1], height=0.55)
-    ax1.set_title("UNITEC USA · Embudo IA (Firestore)", fontsize=8.5, fontweight="bold", color="#0F172A", pad=6)
+    ax1.set_title("UNITEC USA · Embudo IA (Firestore)" if any(vals1) else "UNITEC USA · Sin datos en vivo", fontsize=8.5, fontweight="bold", color="#0F172A", pad=6)
     ax1.tick_params(axis="both", labelsize=7.5, colors="#334155")
     for spine in ("top", "right"):
         ax1.spines[spine].set_visible(False)
+    max1 = max(vals1) or 1
     for bar in bars1:
         w = bar.get_width()
-        ax1.text(w + max(vals1) * 0.02, bar.get_y() + bar.get_height() / 2, f"{int(w)}",
+        ax1.text(w + max1 * 0.02, bar.get_y() + bar.get_height() / 2, f"{int(w)}",
                  va="center", ha="left", fontsize=7.5, fontweight="bold", color="#0F172A")
-    ax1.set_xlim(0, max(vals1) * 1.22)
+    ax1.set_xlim(0, max1 * 1.22)
 
     # Panel 2: BUILDING INNOVATION AI Renders & Catalog Metrics
     ax2 = axes[1]
     ax2.set_facecolor("#FFFFFF")
-    b_fk = b_data.get("five_key_numbers", {})
-    b_mem = int((b_fk.get("members") or {}).get("total") or 21)
-    b_proj = int((b_fk.get("catalog") or {}).get("projects_total") or 54)
-    b_prod = int((b_fk.get("catalog") or {}).get("products_total") or 42)
-    b_renders = int((b_fk.get("ai_usage") or {}).get("generations_total") or 621)
+    b_fk = b_data.get("five_key_numbers") or {}
+    b_mem = int((b_fk.get("members") or {}).get("total") or 0)
+    b_proj = int((b_fk.get("catalog") or {}).get("projects_total") or 0)
+    b_prod = int((b_fk.get("catalog") or {}).get("products_total") or 0)
+    b_renders = int((b_fk.get("ai_usage") or {}).get("generations_total") or 0)
 
     labels2 = ["Miembros", "Productos", "Proyectos", "Renders IA"] if es else ["Members", "Products", "Projects", "AI Renders"]
     vals2 = [b_mem, b_prod, b_proj, b_renders]
     colors2 = ["#10B981", "#14B8A6", "#F59E0B", "#8B5CF6"]
     bars2 = ax2.bar(labels2, vals2, color=colors2, width=0.52)
-    ax2.set_title("BUILDING INNOVATION · Telemetría", fontsize=8.5, fontweight="bold", color="#0F172A", pad=6)
+    ax2.set_title("BUILDING INNOVATION · Telemetría" if any(vals2) else "BUILDING INNOVATION · Sin datos", fontsize=8.5, fontweight="bold", color="#0F172A", pad=6)
     ax2.tick_params(axis="both", labelsize=7, colors="#334155")
     for spine in ("top", "right"):
         ax2.spines[spine].set_visible(False)
+    max2 = max(vals2) or 1
     for bar in bars2:
         h = bar.get_height()
-        ax2.text(bar.get_x() + bar.get_width() / 2, h + max(vals2) * 0.02, f"{int(h)}",
+        ax2.text(bar.get_x() + bar.get_width() / 2, h + max2 * 0.02, f"{int(h)}",
                  va="bottom", ha="center", fontsize=7.5, fontweight="bold", color="#0F172A")
-    ax2.set_ylim(0, max(vals2) * 1.22)
+    ax2.set_ylim(0, max2 * 1.22)
 
-    # Panel 3: 55 CÁMARAS CCTV POR SEDE
+    # Panel 3: CCTV live signal summary (C6: zero hardcoded site/53/55 fallbacks)
     ax3 = axes[2]
     ax3.set_facecolor("#FFFFFF")
-    sites = ["USA Miami", "Pick-In", "Espacios Imp.", "IDEO Wi-Fi"]
-    online_counts = [8, 16, 29, 0]
-    offline_counts = [0, 0, 0, 2]
-    x = range(len(sites))
-    ax3.bar(x, online_counts, color="#10B981", width=0.5, label="Online (53)")
-    ax3.bar(x, offline_counts, bottom=online_counts, color="#EF4444", width=0.5, label="Offline (2)")
-    ax3.set_xticks(list(x))
-    ax3.set_xticklabels(sites, fontsize=7)
-    ax3.set_title("55 CÁMARAS CCTV · Canales por Sede", fontsize=8.5, fontweight="bold", color="#0F172A", pad=6)
+    tot_ch = hik_sum.get("total_channels")
+    on_ch = hik_sum.get("live_signal_channels")
+    if isinstance(tot_ch, (int, float)) and tot_ch > 0 and isinstance(on_ch, (int, float)):
+        off_ch = max(0, int(tot_ch) - int(on_ch))
+        ax3.bar([0, 1], [int(on_ch), off_ch], color=["#10B981", "#EF4444"], width=0.5)
+        ax3.set_xticks([0, 1])
+        ax3.set_xticklabels([f"Online ({int(on_ch)})", f"Offline ({off_ch})"], fontsize=7.5)
+        ax3.set_title(f"CCTV · {int(on_ch)}/{int(tot_ch)} Canales Reportados", fontsize=8.5, fontweight="bold", color="#0F172A", pad=6)
+        ax3.set_ylim(0, max(int(tot_ch), 1) * 1.22)
+    else:
+        ax3.text(0.5, 0.5, "Sin telemetría CCTV\nen vivo disponible" if es else "No live CCTV\ntelemetry available",
+                 ha="center", va="center", fontsize=8.5, fontweight="bold", color="#64748B", transform=ax3.transAxes)
+        ax3.set_xticks([])
+        ax3.set_yticks([])
+        ax3.set_title("CCTV · No disponible", fontsize=8.5, fontweight="bold", color="#64748B", pad=6)
     ax3.tick_params(axis="y", labelsize=7.5, colors="#334155")
     for spine in ("top", "right"):
         ax3.spines[spine].set_visible(False)
-    for idx, (on_v, off_v) in enumerate(zip(online_counts, offline_counts)):
-        tot_v = on_v + off_v
-        ax3.text(idx, tot_v + 0.8, f"{on_v}/{tot_v}", ha="center", va="bottom", fontsize=7.5, fontweight="bold",
-                 color="#0F172A" if off_v == 0 else "#DC2626")
-    ax3.set_ylim(0, 35)
-    ax3.legend(loc="upper left", fontsize=6.5, frameon=False)
 
     plt.tight_layout(pad=1.1)
     buf = io.BytesIO()
@@ -254,7 +256,7 @@ def build(out_path: str, lang: str = None, day: str = None, today=None, focus_co
         story.append(Spacer(1, 6))
 
         # 2. LIVE WEATHER & SOUTH AMERICA TIMEZONES BAR
-        chl = w.get("chile") or {"temp_c": 21, "temp_f": 70, "cond_es": "cielo despejado", "cond_en": "clear sky"}
+        chl = w.get("chile") or {"temp_c": "N/D", "temp_f": "N/D", "cond_es": "sin datos en vivo", "cond_en": "no live data"}
         tz_rows = [
             [
                 Paragraph("<b>HUSO HORARIO / PAÍS</b>", st_small),
@@ -266,13 +268,13 @@ def build(out_path: str, lang: str = None, day: str = None, today=None, focus_co
                 Paragraph("🇺🇸 <b>Miami, USA</b> (EST / UTC-5)", st_body),
                 Paragraph(f"<b>{tzs['miami']['time_12']}</b>", st_body),
                 Paragraph(f"<b>{w['miami']['temp_f']}°F ({w['miami']['temp_c']}°C)</b> · {w['miami']['cond_es']} · Hum {w['miami']['humidity']}%", st_body),
-                Paragraph("UNITEC USA · Building Innovation · 8 Cámaras USA", st_small),
+                Paragraph("UNITEC USA · Building Innovation", st_small),
             ],
             [
                 Paragraph("🇨🇴 <b>Colombia · Perú · Ecuador</b> (UTC-5)", st_body),
                 Paragraph(f"<b>{tzs['colombia']['time_12']}</b>", st_body),
                 Paragraph(f"<b>{w['colombia']['temp_c']}°C ({w['colombia']['temp_f']}°F)</b> · {w['colombia']['cond_es']} · Hum {w['colombia']['humidity']}%", st_body),
-                Paragraph("Espacios Importados (29 cám) · Planta Pick-In (16 cám)", st_small),
+                Paragraph("Espacios Importados · Planta Pick-In", st_small),
             ],
             [
                 Paragraph("🇨🇱 <b>Chile (Santiago)</b> (UTC-3)", st_body),
@@ -306,70 +308,84 @@ def build(out_path: str, lang: str = None, day: str = None, today=None, focus_co
         story.append(tz_tbl)
 
         # 3. EMBEDDED CTO & CFO GRAPHIC CHARTS
-        story.append(Paragraph("2. GRÁFICOS EJECUTIVOS CTO & CFO (EMBUDO IA, TELEMETRÍA Y 55 CÁMARAS)", st_h2))
+        story.append(Paragraph("2. GRÁFICOS EJECUTIVOS CTO & CFO (EMBUDO IA, TELEMETRÍA Y CCTV)", st_h2))
         try:
             chart_buf = _make_newspaper_charts(u_data, b_data, hik_sum, es=es)
             story.append(Image(chart_buf, width=7.55 * inch, height=1.95 * inch))
         except Exception as e:
             story.append(Paragraph(f"<i>Gráfico no disponible: {e}</i>", st_small))
 
-        # 4. DETAILED CTO & CFO ANALYTICS BY PROJECT (TEXT + PROVENANCE)
-        story.append(Paragraph("3. ANALÍTICA DETALLADA CTO & CFO POR PROYECTO (100% REAL MEDIDO — CERO ADIVINANZAS)", st_h2))
+        # 4. DETAILED CTO & CFO ANALYTICS BY PROJECT (TEXT + HONEST PROVENANCE — C6)
+        story.append(Paragraph("3. ANALÍTICA DETALLADA CTO & CFO POR PROYECTO (SOLO DATOS VERIFICADOS)", st_h2))
 
-        u_kpis = u_data.get("kpis", {})
-        u_fk = u_data.get("five_key_numbers", {})
-        b_fk = b_data.get("five_key_numbers", {})
+        u_kpis = u_data.get("kpis") or {}
+        u_fk = u_data.get("five_key_numbers") or {}
+        b_fk = b_data.get("five_key_numbers") or {}
         b_mem = b_fk.get("members") or {}
         b_ai = b_fk.get("ai_usage") or {}
         b_cat = b_fk.get("catalog") or {}
         b_cost = b_fk.get("cost_and_health") or {}
-        ga4_st = "Conectado En Vivo" if ga4_data.get("live") else f"Propiedad #{ga4_data.get('property_id', '543661675')} configurada (esperando GA4_SERVICE_ACCOUNT_JSON)"
+        ga4_st = "Conectado En Vivo" if ga4_data.get("live") else f"No conectado (Propiedad #{ga4_data.get('property_id', 'N/D')})"
+        def _nd(v):
+            return "N/D" if v is None or v == "" else str(v)
+        has_u = bool(u_kpis or u_fk)
+        has_b = bool(b_fk)
+        tot_ch = hik_sum.get("total_channels")
+        on_ch = hik_sum.get("live_signal_channels")
+        has_cam = isinstance(tot_ch, (int, float)) and tot_ch > 0 and isinstance(on_ch, (int, float))
+        cam_pct = f"{(float(on_ch) / float(tot_ch)) * 100:.1f}%" if has_cam else "N/D"
+        cam_cached = bool((cam_st.get("hikconnect") or {}).get("cached_fallback")) if "cam_st" in locals() and isinstance(cam_st, dict) else True
 
         proj_rows = [
             [
                 Paragraph("<b>PROYECTO / EMPRESA</b>", st_small),
-                Paragraph("<b>ANALÍTICA TÉCNICA CTO & COMERCIAL CFO (DATOS EXACTOS)</b>", st_small),
+                Paragraph("<b>ANALÍTICA TÉCNICA CTO & COMERCIAL CFO</b>", st_small),
                 Paragraph("<b>FUENTE & AUDITORÍA</b>", st_small),
             ],
             [
                 Paragraph("<b>1. UNITEC USA</b><br/><font size='7' color='#475569'>unitecusadesign.com</font>", st_body),
                 Paragraph(
-                    f"• <b>Sesiones brutas en Firestore:</b> {u_kpis.get('total_raw_with_tests', 4665)} ({u_kpis.get('real_interactions', 193)} conversaciones reales con clientes).<br/>"
-                    f"• <b>Teléfonos verificados capturados:</b> {(u_fk.get('contacts_captured_phone') or {}).get('all_time', 25)} leads con teléfono directo.<br/>"
-                    f"• <b>Escalaciones a Asesor Humano:</b> {u_kpis.get('assigned_to_advisor', 101)} pasados a ventas · <b>SLA Alertas Telegram:</b> {(u_fk.get('alert_delivery') or {}).get('delivery_rate_pct', 98.3)}% ({(u_fk.get('alert_delivery') or {}).get('any_delivered_ok', 155)}/{(u_fk.get('alert_delivery') or {}).get('total_escalations', 157)}).",
+                    f"• <b>Sesiones brutas en Firestore:</b> {_nd(u_kpis.get('total_raw_with_tests'))} ({_nd(u_kpis.get('real_interactions'))} conversaciones reales).<br/>"
+                    f"• <b>Teléfonos verificados capturados:</b> {_nd((u_fk.get('contacts_captured_phone') or {}).get('all_time'))} leads.<br/>"
+                    f"• <b>Escalaciones:</b> {_nd(u_kpis.get('assigned_to_advisor'))} · <b>SLA Telegram:</b> {_nd((u_fk.get('alert_delivery') or {}).get('delivery_rate_pct'))}%.",
                     st_body
                 ),
-                Paragraph("🟢 <b>100% Real En Vivo</b><br/>Firestore <i>chatbot-bi-front-desk</i> + Bot Telegram", st_small),
+                Paragraph(("🟢 <b>Snapshot verificado</b>" if has_u else "⚪ <b>No disponible</b>") + "<br/>Firestore <i>chatbot-bi-front-desk</i>", st_small),
             ],
             [
                 Paragraph("<b>2. BUILDING INNOVATION</b><br/><font size='7' color='#475569'>buildingapp.us &amp; buildinginnovation.us</font>", st_body),
                 Paragraph(
-                    f"• <b>Usuarios registrados:</b> {b_mem.get('total', 21)} miembros reales ({b_mem.get('new_week', 15)} esta semana).<br/>"
-                    f"• <b>Renders Arquitectónicos IA:</b> {b_ai.get('generations_total', 621)} generaciones totales (519 Gemini 2.5 Pro + 102 Gemini 3.1 Flash · 100% éxito).<br/>"
-                    f"• <b>Catálogo &amp; Proyectos:</b> {b_cat.get('projects_total', 54)} proyectos, {b_cat.get('products_total', 42)} productos · <b>Costo IA:</b> ${b_cost.get('cost_total_usd', 38.79)} USD.<br/>"
+                    f"• <b>Usuarios registrados:</b> {_nd(b_mem.get('total'))} ({_nd(b_mem.get('new_week'))} esta semana).<br/>"
+                    f"• <b>Renders IA:</b> {_nd(b_ai.get('generations_total'))} totales.<br/>"
+                    f"• <b>Catálogo &amp; Proyectos:</b> {_nd(b_cat.get('projects_total'))} proyectos, {_nd(b_cat.get('products_total'))} productos · <b>Costo IA:</b> ${_nd(b_cost.get('cost_total_usd'))} USD.<br/>"
                     f"• <b>Google Analytics 4:</b> {ga4_st}.",
                     st_body
                 ),
-                Paragraph("🟢 <b>100% Real En Vivo</b><br/>Firestore <i>building-app-1212e</i> + GA4 #543661675", st_small),
+                Paragraph(("🟢 <b>Snapshot verificado</b>" if has_b else "⚪ <b>No disponible</b>") + "<br/>Firestore <i>building-app-1212e</i>", st_small),
             ],
             [
-                Paragraph("<b>3. 55 CÁMARAS CCTV</b><br/><font size='7' color='#475569'>Hik-Connect Cloud API v3</font>", st_body),
+                Paragraph("<b>3. CÁMARAS CCTV</b><br/><font size='7' color='#475569'>Hik-Connect Cloud API v3</font>", st_body),
                 Paragraph(
-                    f"• <b>Señal de Video Activa:</b> {hik_sum.get('live_signal_channels', 53)} de {hik_sum.get('total_channels', 55)} cámaras en vivo (<b>96.4% Uptime</b>).<br/>"
-                    f"• <b>Desglose por Sedes:</b> USA Miami <b>8/8 (100%)</b> · Planta Pick-In <b>16/16 (100%)</b> · Espacios Importados <b>29/29 (100%)</b> · SALON/OFICINA IDEO <b>0/2 (Offline Wi-Fi)</b>.<br/>"
-                    f"• <b>Grabadores &amp; Discos:</b> 5 NVRs/DVRs (3 grabadores principales online) con <b>11.04 TB HDD</b> grabando continuo 24/7.",
+                    (
+                        f"• <b>Señal Reportada:</b> {int(on_ch)} de {int(tot_ch)} cámaras (<b>{cam_pct}</b>).<br/>"
+                        f"• <b>Grabadores online:</b> {_nd(hik_sum.get('online_devices'))} de {_nd(hik_sum.get('total_devices'))} equipos.<br/>"
+                        f"• <b>Estado:</b> {'Caché histórico (sin sincronización en vivo actual)' if cam_cached else 'Telemetría reportada en vivo'}."
+                    ) if has_cam else "• <b>Señal de Video:</b> N/D — sin telemetría CCTV disponible en este corte.",
                     st_body
                 ),
-                Paragraph("🟢 <b>100% Real En Vivo</b><br/>apiisa.hik-connect.com (55 Canales)", st_small),
+                Paragraph(
+                    ("🟡 <b>Caché Hik-Connect</b>" if (has_cam and cam_cached) else ("🟢 <b>Telemetría en vivo</b>" if has_cam else "⚪ <b>No disponible</b>"))
+                    + "<br/>apiisa.hik-connect.com",
+                    st_small,
+                ),
             ],
             [
                 Paragraph("<b>4. ESPACIOS IMPORTADOS</b><br/><font size='7' color='#475569'>Medellín / Colombia</font>", st_body),
                 Paragraph(
-                    "• <b>Infraestructura Física y Logística:</b> 45 de 45 cámaras industriales y comerciales activas (29 en sede principal Espacios Importados + 16 en Planta Pick-In · 100% operativas).<br/>"
-                    "• <b>Monitoreo de Muelles 1–4 y Despachos:</b> Grabación continua en NVR DS-7732NI-M4 (6.0 TB) y DVR Pick-In (4.0 TB). Sincronizado con despachos de contenedores hacia Miami.",
+                    "• <b>Infraestructura Física y Logística:</b> Sin desglose por sede verificado en este snapshot. Consultar estado actual de grabadores en pestaña Cámaras.",
                     st_body
                 ),
-                Paragraph("🟢 <b>100% Real En Vivo</b><br/>Hik-Connect + Agenda Logística mc.db", st_small),
+                Paragraph("⚪ <b>Requiere verificación LAN/NVR</b><br/>Hik-Connect + Agenda Logística mc.db", st_small),
             ],
             [
                 Paragraph("<b>5. NEXUS CRM &amp; COMMS</b><br/><font size='7' color='#475569'>Task-Nexus-manager-upgraded</font>", st_body),
@@ -378,7 +394,7 @@ def build(out_path: str, lang: str = None, day: str = None, today=None, focus_co
                     f"• <b>Bandeja IA (Modo C):</b> {len(drafts)} borradores pre-redactados en la voz del CEO listos para aprobar y enviar con 1 clic.",
                     st_body
                 ),
-                Paragraph("🟢 <b>100% Real En Vivo</b><br/>Firestore <i>Task-Nexus</i> + <i>mc.db</i>", st_small),
+                Paragraph("⚪ <b>Verificar en vivo</b><br/>Firestore <i>Task-Nexus</i> + <i>mc.db</i>", st_small),
             ],
         ]
         proj_tbl = Table(proj_rows, colWidths=[1.55 * inch, 4.55 * inch, 1.5 * inch])

@@ -2140,14 +2140,46 @@ def ingest_outbound_call_feedback(
 
     with sqlite3.connect(db_path) as conn:
         conn.row_factory = sqlite3.Row
+        by_id: Optional[Dict[str, Any]] = None
+        by_sid: Optional[Dict[str, Any]] = None
         if query_call_id:
             r = conn.execute("SELECT * FROM voice_calls WHERE id = ?", (int(query_call_id),)).fetchone()
             if r:
-                matched_row = dict(r)
-        if not matched_row and call_sid:
+                by_id = dict(r)
+        if call_sid:
             r = conn.execute("SELECT * FROM voice_calls WHERE provider_call_sid = ? ORDER BY id DESC LIMIT 1", (call_sid,)).fetchone()
             if r:
-                matched_row = dict(r)
+                by_sid = dict(r)
+        # P0: Resolve local ID and provider SID independently; reject conflicting pairs with 0 side effects
+        if by_id and by_sid and int(by_id["id"]) != int(by_sid["id"]):
+            return {
+                "ok": False,
+                "conflict": True,
+                "unmatched": True,
+                "error": "conflicting_call_id_and_sid",
+                "requested_call_id": int(query_call_id or 0),
+                "call_sid": call_sid,
+                "monitored_task_id": None,
+                "telegram_notified": False,
+                "whatsapp_notified": False,
+                "suppressed_by_pause": False,
+                "twiml": "<?xml version='1.0' encoding='UTF-8'?><Response/>",
+            }
+        if by_id and call_sid and str(by_id.get("provider_call_sid") or "").strip() and str(by_id.get("provider_call_sid")).strip() != call_sid:
+            return {
+                "ok": False,
+                "conflict": True,
+                "unmatched": True,
+                "error": "conflicting_call_sid_for_local_id",
+                "requested_call_id": int(query_call_id or 0),
+                "call_sid": call_sid,
+                "monitored_task_id": None,
+                "telegram_notified": False,
+                "whatsapp_notified": False,
+                "suppressed_by_pause": False,
+                "twiml": "<?xml version='1.0' encoding='UTF-8'?><Response/>",
+            }
+        matched_row = by_id or by_sid
         # Never match ambiguously by phone number alone — distinct calls to the same phone must not overwrite each other.
 
         is_orphan_unmatched = False

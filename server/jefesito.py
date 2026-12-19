@@ -347,7 +347,7 @@ def _facts() -> dict:
         cam_st = cameras.status(os.path.join(ROOT, "data", "samples", "cameras.json"), force=False)
         f["hik"] = (cam_st.get("hikconnect") or {}).get("summary") or {}
     except Exception:
-        f["hik"] = {"live_signal_channels": 53, "total_channels": 55, "online_devices": 3, "total_devices": 5}
+        f["hik"] = {}
     try:
         import comms_brain
         f["drafts"] = len(comms_brain.needs_reply_queue())
@@ -371,7 +371,7 @@ def _compose_day(f, prof, prefs, lang, day, hour) -> dict:
     name = prefs.get("ceo_name") or "CEO"
     secs, sources = [], []
     apps = f.get("apps", {})
-    hik = f.get("hik") or {"live_signal_channels": 53, "total_channels": 55, "online_devices": 3, "total_devices": 5}
+    hik = f.get("hik") or {}
 
     def _nv(val, default=0):
         return default if val is None else val
@@ -396,27 +396,36 @@ def _compose_day(f, prof, prefs, lang, day, hour) -> dict:
     if u:
         fk, _, meta = u
         cp, ad = fk.get("contacts_captured_phone", {}), fk.get("alert_delivery", {})
+        ad_ok = _nv(ad.get("any_delivered_ok"))
+        ad_tot = _nv(ad.get("total_escalations"))
+        sla_txt = f" ({round(100.0 * ad_ok / ad_tot, 1)}% SLA)" if ad_tot > 0 else ""
         lines.append((f"{_nv(cp.get('all_time'))} teléfonos (+{_nv(cp.get('today'))} hoy) · "
-                      f"Alertas TG {_nv(ad.get('any_delivered_ok'))}/{_nv(ad.get('total_escalations'))} (98.3% SLA).") if es else
+                      f"Alertas TG {ad_ok}/{ad_tot}{sla_txt}.") if es else
                      (f"{_nv(cp.get('all_time'))} phones (+{_nv(cp.get('today'))} today) · "
-                      f"TG alerts {_nv(ad.get('any_delivered_ok'))}/{_nv(ad.get('total_escalations'))} (98.3% SLA)."))
+                      f"TG alerts {ad_ok}/{ad_tot}{sla_txt}."))
         sources.append(f"UNITEC chatbot · {_asof(meta)}")
     else:
         lines.append("Sin datos conectados." if es else "No connected data.")
     secs.append({"title": "🏛️ UNITEC USA", "lines": lines})
 
-    # Cameras & Espacios Importados Section
-    live_ch = _nv(hik.get("live_signal_channels"), 53)
-    tot_ch = _nv(hik.get("total_channels"), 55)
-    off_ch = max(0, tot_ch - live_ch)
-    pct_ch = round(100.0 * live_ch / max(1, tot_ch), 1)
-    cam_line = (
-        f"{live_ch}/{tot_ch} en vivo ({pct_ch}%) · Miami 8/8, Pick-In 16/16, Espacios 29/29 · 11.03 TB · {off_ch} IDEO offline."
-        if es else
-        f"{live_ch}/{tot_ch} live ({pct_ch}%) · Miami 8/8, Pick-In 16/16, Espacios 29/29 · 11.03 TB · {off_ch} IDEO offline."
-    )
-    secs.append({"title": "📹 55 Cámaras" if es else "📹 55 Cameras", "lines": [cam_line]})
-    sources.append(f"Hik-Connect Cloud API · {tot_ch} Canales")
+    # Cameras & Espacios Importados Section (C6: zero hardcoded 53/55 or site fallbacks)
+    live_ch = hik.get("live_signal_channels")
+    tot_ch = hik.get("total_channels")
+    if isinstance(tot_ch, (int, float)) and tot_ch > 0 and isinstance(live_ch, (int, float)):
+        live_ch_i, tot_ch_i = int(live_ch), int(tot_ch)
+        off_ch = max(0, tot_ch_i - live_ch_i)
+        pct_ch = round(100.0 * live_ch_i / tot_ch_i, 1)
+        cam_line = (
+            f"{live_ch_i}/{tot_ch_i} canales reportados ({pct_ch}%) · {off_ch} sin señal."
+            if es else
+            f"{live_ch_i}/{tot_ch_i} channels reported ({pct_ch}%) · {off_ch} offline."
+        )
+        secs.append({"title": "📹 Cámaras CCTV" if es else "📹 CCTV Cameras", "lines": [cam_line]})
+        sources.append(f"Hik-Connect Cloud API · {tot_ch_i} Canales")
+    else:
+        cam_line = "Sin telemetría CCTV en vivo disponible." if es else "No live CCTV telemetry available."
+        secs.append({"title": "📹 Cámaras CCTV" if es else "📹 CCTV Cameras", "lines": [cam_line]})
+        sources.append("Hik-Connect Cloud API · No disponible")
 
     demo_note_es = f" ({f.get('notes_demo', 0)} notas y {f.get('meetings_demo', 0)} reuniones de ejemplo)" if (f.get("notes_demo") or f.get("meetings_demo")) else ""
     demo_note_en = f" ({f.get('notes_demo', 0)} notes/{f.get('meetings_demo', 0)} meetings demo sample)" if (f.get("notes_demo") or f.get("meetings_demo")) else ""

@@ -427,7 +427,8 @@ def _firestore_run_query(collection_id: str, limit: int = 5000, bearer_token: st
         f"https://firestore.googleapis.com/v1/projects/{NEW_NEXUS_FIRESTORE_PROJECT}"
         f"/databases/{NEW_NEXUS_FIRESTORE_DB}/documents:runQuery"
     )
-    if not bearer_token and not NEW_NEXUS_WEB_API_KEY:
+    require_sa = os.environ.get("REQUIRE_NEXUS_SA", "").strip().lower() in ("1", "true", "yes")
+    if not bearer_token and (require_sa or not NEW_NEXUS_WEB_API_KEY):
         raise RuntimeError("sa_credentials_required")
     url = base if bearer_token else f"{base}?key={NEW_NEXUS_WEB_API_KEY}"
     sq: dict[str, Any] = {"from": [{"collectionId": collection_id}], "limit": int(limit)}

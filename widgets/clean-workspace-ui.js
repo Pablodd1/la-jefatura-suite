@@ -438,7 +438,8 @@
       display: grid;
       grid-template-columns: 380px 1fr;
       gap: 14px;
-      min-height: 560px;
+      min-height: 420px;
+      align-items: start;
     }
     @media (max-width: 980px) { .lj-split-hub { grid-template-columns: 1fr; } }
     .lj-list-pane {
@@ -448,8 +449,9 @@
       display: flex;
       flex-direction: column;
       overflow: hidden;
-      min-height: 320px;
+      min-height: 180px;
       max-height: min(690px, calc(100vh - 300px));
+      align-self: start;
     }
     .lj-list-top {
       padding: 12px;
@@ -484,14 +486,12 @@
     }
     .lj-list-scroll {
       flex: 1;
+      min-height: 0;
       overflow-y: auto;
-      padding: 8px 8px 76px 8px;
+      padding: 8px 8px 12px;
       display: flex;
       flex-direction: column;
       gap: 6px;
-    }
-    @media (max-width: 640px) {
-      .lj-list-scroll { padding-bottom: calc(96px + env(safe-area-inset-bottom, 12px)); }
     }
     .lj-item-row {
       text-align: left;
@@ -1039,6 +1039,24 @@
     "tab:assistant": "🎙️ Super Asistente",
     "tab:setup": "🔌 Conexiones & Configuración",
   };
+
+  function fitEmailListToViewportDock() {
+    const dock = document.getElementById("ljYellowDockBar");
+    const dockRect = dock ? dock.getBoundingClientRect() : null;
+    document.querySelectorAll(".lj-list-pane").forEach((listPane) => {
+      const paneRect = listPane.getBoundingClientRect();
+      if (paneRect.width <= 0 || paneRect.height <= 0) return;
+      let avail = Math.floor(window.innerHeight - paneRect.top - 24);
+      if (dockRect && dockRect.width > 0 && dockRect.height > 0) {
+        const horizOverlap = paneRect.left < dockRect.right + 8 && paneRect.right > dockRect.left - 8;
+        if (horizOverlap && dockRect.top > paneRect.top) {
+          avail = Math.min(avail, Math.floor(dockRect.top - paneRect.top - 14));
+        }
+      }
+      const clamped = Math.max(180, Math.min(690, avail));
+      listPane.style.maxHeight = clamped + "px";
+    });
+  }
 
   function setWorkspaceView(viewId) {
     UI_STATE.activeView = viewId;
@@ -4205,7 +4223,7 @@
       </div>`;
 
     pane.innerHTML = `
-      <div style="max-width:1440px;margin:12px auto 30px;padding:0 16px">
+      <div style="max-width:1440px;margin:12px auto 72px;padding:0 16px">
         <div class="lj-sync-strip">
           <div class="lj-sync-pills">
             <span class="lj-sync-chip">
@@ -4453,6 +4471,8 @@
       b.onclick = () => { UI_STATE.emailFilter = b.dataset.ef; UI_STATE.selectedEmailIdx = 0; paintEmailSplit(pane); };
     });
     bindRowClicks(filtered);
+    requestAnimationFrame(fitEmailListToViewportDock);
+    setTimeout(fitEmailListToViewportDock, 120);
 
     if (sel) {
       const sendBtn = document.getElementById("ljSendCleanEmailBtn");
@@ -4584,7 +4604,7 @@
     const mdBridge = (UI_STATE.waStatus && UI_STATE.waStatus.multidevice_bridge) || {};
 
     pane.innerHTML = `
-      <div style="max-width:1440px;margin:12px auto 30px;padding:0 16px">
+      <div style="max-width:1440px;margin:12px auto 72px;padding:0 16px">
         <div class="lj-sync-strip">
           <div class="lj-sync-pills">
             <span class="lj-sync-chip"><span class="lj-sem ok" style="font-size:9px">TELEGRAM</span> @Pegantebot &amp; @ceojefesitobot en vivo</span>
@@ -4693,6 +4713,8 @@
         paintTextsSplit(pane);
       };
     });
+    requestAnimationFrame(fitEmailListToViewportDock);
+    setTimeout(fitEmailListToViewportDock, 120);
 
     if (sel) {
       const appBtn = document.getElementById("ljApproveCleanTextBtn");
@@ -5234,6 +5256,8 @@
     };
 
     refreshLivePaneBadges();
+    window.addEventListener("resize", fitEmailListToViewportDock, { passive: true });
+    window.addEventListener("scroll", fitEmailListToViewportDock, { passive: true });
     setInterval(refreshLivePaneBadges, 30000);
   }
 

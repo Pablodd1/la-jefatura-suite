@@ -126,7 +126,15 @@ def _save_onboarding(payload: dict):
 
 
 _EMAIL_SYNC_LOCK = threading.Lock()
-_SYNC_JOB_STATE: dict = {"job_id": "", "started_ts": 0.0, "owner": "", "last_success_ts": 0.0}
+_SYNC_JOB_STATE: dict = {
+    "job_id": "",
+    "started_ts": 0.0,
+    "owner": "",
+    "last_success_ts": 0.0,
+    "last_success_by_source": {"gmail": 0.0, "extra": 0.0},
+    "last_error_by_source": {"gmail": "", "extra": ""},
+    "workers_running": False,
+}
 _LAST_EMAIL_AUTO_SYNC_TS = 0.0
 _CONN_PENDING_LOCK = threading.Lock()
 _CONN_PENDING_CACHE: dict = {"ts": 0.0, "payload": None}
@@ -139,10 +147,69 @@ def _start_sync_job(owner: str) -> str:
     _SYNC_JOB_STATE["job_id"] = jid
     _SYNC_JOB_STATE["started_ts"] = time.time()
     _SYNC_JOB_STATE["owner"] = owner
+    _SYNC_JOB_STATE["workers_running"] = True
     return jid
 
 
-def _run_parallel_email_sync(limit: int = 10, include_sent: bool = False, timeout: int = 8) -> tuple[dict, dict]:
+def _extra_sync_ok(extra_res: object) -> bool:
+    if not isinstance(extra_res, dict) or extra_res.get("error"):
+        return False
+    if not extra_res:
+        return True
+    for prov_info in extra_res.values():
+        if isinstance(prov_info, dict) and prov_info.get("connected") and not prov_info.get("auth_blocked") and not prov_info.get("errors"):
+            return True
+    return False
+
+
+def _record_sync_outcomes(g_res: object, extra_res: object) -> None:
+    now = time.time()
+    g_ok = isinstance(g_res, dict) and bool(g_res.get("ok"))
+    ex_ok = _extra_sync_ok(extra_res)
+    if g_ok:
+        _SYNC_JOB_STATE["last_success_ts"] = now
+        _SYNC_JOB_STATE["last_success_by_source"]["gmail"] = now
+        _SYNC_JOB_STATE["last_error_by_source"]["gmail"] = ""
+    else:
+        errs = (g_res.get("errors") if isinstance(g_res, dict) else None) or [str((g_res or {}).get("status", "failed") if isinstance(g_res, dict) else "failed")]
+        _SYNC_JOB_STATE["last_error_by_source"]["gmail"] = "; ".join(str(x) for x in errs[:2])[:200]
+    if ex_ok:
+        _SYNC_JOB_STATE["last_success_by_source"]["extra"] = now
+        _SYNC_JOB_STATE["last_error_by_source"]["extra"] = ""
+    elif isinstance(extra_res, dict) and extra_res.get("error"):
+        _SYNC_JOB_STATE["last_error_by_source"]["extra"] = str(extra_res.get("error"))[:200]
+
+
+def _release_sync_lock_when_done(futures: list) -> None:
+    """Keep _EMAIL_SYNC_LOCK held until all timed-out worker futures finish so overlapping syncs never start (H8)."""
+    from concurrent.futures import wait as _cf_wait
+    pending = [f for f in futures if not f.done()]
+    if not pending:
+        _SYNC_JOB_STATE["workers_running"] = False
+        _SYNC_JOB_STATE["job_id"] = ""
+        try:
+            _EMAIL_SYNC_LOCK.release()
+        except Exception:
+            pass
+        return
+
+    def _watcher():
+        try:
+            _cf_wait(pending, timeout=120.0)
+        except Exception:
+            pass
+        finally:
+            _SYNC_JOB_STATE["workers_running"] = False
+            _SYNC_JOB_STATE["job_id"] = ""
+            try:
+                _EMAIL_SYNC_LOCK.release()
+            except Exception:
+                pass
+
+    threading.Thread(target=_watcher, daemon=True).start()
+
+
+def _run_parallel_email_sync(limit: int = 10, include_sent: bool = False, timeout: int = 8) -> tuple[dict, dict, list]:
     """Run Gmail and extra IMAP provider syncs in parallel with tight timeouts (Vercel proxy-safe)."""
     from concurrent.futures import ThreadPoolExecutor
     pool = ThreadPoolExecutor(max_workers=2)
@@ -159,7 +226,7 @@ def _run_parallel_email_sync(limit: int = 10, include_sent: bool = False, timeou
             ex_res = {"error": f"Extra IMAP timeout: {e or 'exceeded deadline'}"}
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
-    return g_res, ex_res
+    return g_res, ex_res, [f_g, f_e]
 
 
 def _maybe_auto_refresh_emails(force: bool = False, min_interval_sec: float = 60.0) -> None:
@@ -174,22 +241,19 @@ def _maybe_auto_refresh_emails(force: bool = False, min_interval_sec: float = 60
     def _run():
         global _LAST_EMAIL_AUTO_SYNC_TS
         _start_sync_job("force_api" if force else "auto_poll")
+        pending_futs: list = []
         try:
             _LAST_EMAIL_AUTO_SYNC_TS = time.time()
             if force:
-                _run_parallel_email_sync(limit=10, include_sent=False, timeout=8)
+                g_res, ex_res, pending_futs = _run_parallel_email_sync(limit=10, include_sent=False, timeout=8)
             else:
-                google_workspace.sync_gmail_and_calendar(limit=25, include_sent=True, timeout=12)
-                google_workspace.sync_extra_email_providers(limit=15, timeout=10)
-            _SYNC_JOB_STATE["last_success_ts"] = time.time()
-        except Exception:
-            pass
+                g_res = google_workspace.sync_gmail_and_calendar(limit=25, include_sent=True, timeout=12)
+                ex_res = google_workspace.sync_extra_email_providers(limit=15, timeout=10)
+            _record_sync_outcomes(g_res, ex_res)
+        except Exception as exc:
+            _SYNC_JOB_STATE["last_error_by_source"]["gmail"] = str(exc)[:200]
         finally:
-            _SYNC_JOB_STATE["job_id"] = ""
-            try:
-                _EMAIL_SYNC_LOCK.release()
-            except Exception:
-                pass
+            _release_sync_lock_when_done(pending_futs)
 
     if force:
         _run()
@@ -1024,13 +1088,36 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             ctype = "audio/wav" if fname.lower().endswith(".wav") else "audio/mpeg"
             total_len = os.path.getsize(rec_path)
             rng_hdr = (self.headers.get("Range") or "").strip()
-            m_rng = re.match(r"bytes=(\d*)-(\d*)", rng_hdr) if rng_hdr else None
-            if m_rng and total_len > 0:
-                s_raw, e_raw = m_rng.group(1), m_rng.group(2)
-                start = int(s_raw) if s_raw else max(0, total_len - int(e_raw or 0))
-                end = int(e_raw) if (e_raw and s_raw) else (total_len - 1)
-                start = max(0, min(start, total_len - 1))
-                end = max(start, min(end, total_len - 1))
+            if rng_hdr:
+                m_rng = re.fullmatch(r"bytes=(\d*)-(\d*)", rng_hdr)
+                s_raw, e_raw = (m_rng.group(1), m_rng.group(2)) if m_rng else ("", "")
+                rng_ok = False
+                start, end = 0, 0
+                if m_rng and total_len > 0 and (s_raw or e_raw):
+                    if s_raw and not e_raw:
+                        start = int(s_raw)
+                        end = total_len - 1
+                        rng_ok = start < total_len
+                    elif not s_raw and e_raw:
+                        suffix = int(e_raw)
+                        if suffix > 0:
+                            start = max(0, total_len - suffix)
+                            end = total_len - 1
+                            rng_ok = True
+                    else:
+                        start = int(s_raw)
+                        end = int(e_raw)
+                        if start < total_len and end >= start:
+                            end = min(end, total_len - 1)
+                            rng_ok = True
+                if not rng_ok:
+                    self.send_response(416)
+                    self.send_header("Accept-Ranges", "bytes")
+                    self.send_header("Content-Range", f"bytes */{total_len}")
+                    self.send_header("Content-Length", "0")
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    return
                 chunk_len = (end - start) + 1
                 with open(rec_path, "rb") as rf:
                     rf.seek(start)
@@ -1072,7 +1159,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, {
                 "ok": True,
                 "service": "la-jefatura-suite",
-                "version": "20261219a",
+                "version": "20261219b",
                 "commit_sha": commit_sha,
                 "deployment_id": os.environ.get("RAILWAY_DEPLOYMENT_ID", ""),
                 "port": PORT,
@@ -1086,7 +1173,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, {
                 "ok": True,
                 "service": "la-jefatura-suite",
-                "version": "20261219a",
+                "version": "20261219b",
                 "commit_sha": commit_sha,
                 "deployment_id": os.environ.get("RAILWAY_DEPLOYMENT_ID", ""),
                 "ts": time.time(),
@@ -1596,6 +1683,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                     "started_ts": _SYNC_JOB_STATE.get("started_ts") or 0,
                     "owner": _SYNC_JOB_STATE.get("owner") or "",
                     "last_success_ts": _SYNC_JOB_STATE.get("last_success_ts") or 0,
+                    "last_success_by_source": dict(_SYNC_JOB_STATE.get("last_success_by_source") or {}),
                     "synced_emails": 0,
                     "extra_providers": {},
                     "providers": google_workspace.list_email_providers_status(),
@@ -1603,24 +1691,23 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                 })
                 return
             jid = _start_sync_job("manual_api")
+            pending_futs: list = []
             try:
                 _LAST_EMAIL_AUTO_SYNC_TS = time.time()
-                g_res, extra_res = _run_parallel_email_sync(
+                g_res, extra_res, pending_futs = _run_parallel_email_sync(
                     limit=sync_lim,
                     include_sent=is_full,
                     timeout=10 if is_full else 8,
                 )
-                if g_res.get("ok"):
-                    _SYNC_JOB_STATE["last_success_ts"] = time.time()
+                _record_sync_outcomes(g_res, extra_res)
             finally:
-                _SYNC_JOB_STATE["job_id"] = ""
-                try:
-                    _EMAIL_SYNC_LOCK.release()
-                except Exception:
-                    pass
+                _release_sync_lock_when_done(pending_futs)
             g_res["job_id"] = jid
             g_res["fast_sync"] = not is_full
             g_res["last_success_ts"] = _SYNC_JOB_STATE.get("last_success_ts") or 0
+            g_res["last_success_by_source"] = dict(_SYNC_JOB_STATE.get("last_success_by_source") or {})
+            g_res["last_error_by_source"] = dict(_SYNC_JOB_STATE.get("last_error_by_source") or {})
+            g_res["workers_still_running"] = bool(_SYNC_JOB_STATE.get("workers_running"))
             g_res["elapsed_ms"] = round((time.perf_counter() - t0_sync) * 1000, 1)
             g_res["extra_providers"] = extra_res
             g_res["providers"] = google_workspace.list_email_providers_status()
@@ -1705,7 +1792,17 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             if s_out.get("ok"):
                 try:
                     import audit_ledger
-                    audit_ledger.log_event("sent", "send_text", f"Mensaje enviado a {body.get('contact_name') or body.get('to_phone') or 'Contacto'}", str(body.get("message") or body.get("body") or "")[:240], "text_message", str(body.get("to_phone") or ""), channel=str(body.get("channel") or "telegram"))
+                    actual_st = str(s_out.get("status") or "accepted")
+                    audit_ledger.log_event(
+                        "sent",
+                        "send_text",
+                        f"Mensaje ({actual_st}) a {body.get('contact_name') or body.get('to_phone') or 'Contacto'}",
+                        str(body.get("message") or body.get("body") or "")[:240],
+                        "text_message",
+                        str(s_out.get("message_id") or body.get("to_phone") or ""),
+                        channel=str(s_out.get("channel") or body.get("channel") or "telegram"),
+                        status=actual_st,
+                    )
                 except Exception:
                     pass
             self._send(200 if s_out.get("ok") else 400, s_out)
