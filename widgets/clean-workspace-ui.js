@@ -244,6 +244,8 @@
       transition: all 0.14s ease;
     }
     .lj-wtab:hover { border-color: var(--acc); color: var(--txt); }
+    .lj-wtab:focus { outline: none; }
+    .lj-wtab:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
     .lj-wtab.active {
       background: var(--acc);
       color: var(--onacc);
@@ -319,7 +321,7 @@
       background: var(--panel);
       border: 1px solid var(--hair);
       border-radius: 18px;
-      padding: 20px 22px;
+      padding: 20px 22px 84px;
       display: flex;
       flex-direction: column;
       gap: 16px;
@@ -1086,6 +1088,9 @@
     const ttlEl = document.getElementById("ljSubCurrentTitle");
     if (ttlEl) ttlEl.textContent = VIEW_TITLES[viewId] || viewId.replace(/^(co|tab):/, "").toUpperCase();
 
+    if (document.activeElement && document.activeElement.classList && document.activeElement.classList.contains("lj-wtab") && document.activeElement.dataset.vid !== viewId) {
+      try { document.activeElement.blur(); } catch (_) {}
+    }
     document.querySelectorAll("#ljWorkspaceTabs .lj-wtab").forEach((b) => {
       if (b.id === "ljMoreMenuBtn") {
         b.classList.toggle("active", isMoreTab);
@@ -5432,6 +5437,9 @@
           window.__ljActiveWorkspaceView = UI_STATE.activeView;
           document.body.classList.add("lj-subview-active");
           document.body.classList.remove("lj-company-focus");
+          if (document.activeElement && document.activeElement.classList && document.activeElement.classList.contains("lj-wtab") && document.activeElement.dataset.vid !== UI_STATE.activeView) {
+            try { document.activeElement.blur(); } catch (_) {}
+          }
           document.querySelectorAll("#ljWorkspaceTabs .lj-wtab").forEach((b) => {
             b.classList.toggle("active", b.id === "ljMoreMenuBtn");
           });
