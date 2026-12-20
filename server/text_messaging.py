@@ -313,8 +313,58 @@ def _ensure_sms_tables(conn) -> None:
     )
 
 
+def _resolve_legacy_stage(conn, followup_id: str, text_id: int) -> int:
+    """For legacy receipts with chase_stage==0, resolve exact stage via auto_chase_attempts or word-bounded outbound_id=<int>."""
+    if not text_id:
+        return 0
+    try:
+        arow = conn.execute(
+            "SELECT MAX(stage) FROM auto_chase_attempts WHERE followup_id=? AND outbound_id=?",
+            (followup_id, int(text_id)),
+        ).fetchone()
+        if arow and arow[0] is not None and int(arow[0]) > 0:
+            return int(arow[0])
+    except Exception:
+        pass
+    try:
+        lrows = conn.execute("SELECT stage, notes FROM auto_chase_log WHERE followup_id=?", (followup_id,)).fetchall()
+        for lr in lrows:
+            l_stg = int(lr[0] or 0)
+            m_oid = re.search(r"\boutbound_id=(\d+)\b", str(lr[1] or ""))
+            if m_oid and int(m_oid.group(1)) == int(text_id):
+                return l_stg
+    except Exception:
+        pass
+    return 0
+
+
+def _is_superseded_stage(conn, followup_id: str, chase_stage: int, text_id: int = 0) -> bool:
+    """Return True if a newer stage (> chase_stage) already exists in auto_chase_attempts or auto_chase_log."""
+    fid = str(followup_id or "").strip()
+    stg = int(chase_stage or 0)
+    if not fid:
+        return False
+    if stg == 0 and text_id:
+        stg = _resolve_legacy_stage(conn, fid, int(text_id))
+    try:
+        row = conn.execute("SELECT MAX(stage) FROM auto_chase_attempts WHERE followup_id=?", (fid,)).fetchone()
+        max_stg = int(row[0] or 0) if row and row[0] is not None else 0
+        if max_stg > stg:
+            return True
+    except Exception:
+        pass
+    try:
+        lrow = conn.execute("SELECT MAX(stage) FROM auto_chase_log WHERE followup_id=?", (fid,)).fetchone()
+        log_stg = int(lrow[0] or 0) if lrow and lrow[0] is not None else 0
+        if log_stg > stg:
+            return True
+    except Exception:
+        pass
+    return False
+
+
 def _sync_chase_terminal_state(conn, followup_id: str, chase_stage: int, text_id: int, term_status: str) -> None:
-    """Propagate terminal SMS status (`delivered` or `failed`) strictly to the matching `(followup_id, stage)` records."""
+    """Propagate terminal SMS status (`delivered` or `failed`) strictly to exact matching `(followup_id, stage)` records."""
     fid = str(followup_id or "").strip()
     if not fid:
         return
@@ -325,27 +375,41 @@ def _sync_chase_terminal_state(conn, followup_id: str, chase_stage: int, text_id
     card_word = "entregado" if st_low == "delivered" else "entrega fallida"
     note_val = f"status={attempt_st};outbound_id={text_id}"
     stg = int(chase_stage or 0)
-    try:
-        if stg > 0:
-            conn.execute(
-                "UPDATE auto_chase_attempts SET status=?, updated_at=? WHERE followup_id=? AND stage=?",
-                (attempt_st, time.time(), fid, stg),
-            )
-    except Exception:
-        pass
+    matched_legacy_stages: list[int] = []
     try:
         if stg > 0:
             conn.execute(
                 "UPDATE auto_chase_log SET notes=? WHERE followup_id=? AND stage=?",
                 (note_val, fid, stg),
             )
-        elif st_low == "failed":
-            conn.execute(
-                "UPDATE auto_chase_log SET notes=? WHERE followup_id=? AND notes LIKE ?",
-                (note_val, fid, f"%outbound_id={text_id}%"),
-            )
+        else:
+            # Legacy upgraded receipt (chase_stage == 0): parse exact `outbound_id=<int>` — NEVER substring LIKE!
+            lrows = conn.execute("SELECT stage, notes FROM auto_chase_log WHERE followup_id=?", (fid,)).fetchall()
+            for lr in lrows:
+                l_stg = int(lr[0] or 0)
+                l_notes = str(lr[1] or "")
+                m_oid = re.search(r"\boutbound_id=(\d+)\b", l_notes)
+                if m_oid and int(m_oid.group(1)) == int(text_id):
+                    conn.execute(
+                        "UPDATE auto_chase_log SET notes=? WHERE followup_id=? AND stage=?",
+                        (note_val, fid, l_stg),
+                    )
+                    matched_legacy_stages.append(l_stg)
+                    if stg == 0:
+                        stg = l_stg
     except Exception:
         pass
+    target_stages = [stg] if int(chase_stage or 0) > 0 else matched_legacy_stages
+    for ts in target_stages:
+        if ts <= 0:
+            continue
+        try:
+            conn.execute(
+                "UPDATE auto_chase_attempts SET status=?, updated_at=? WHERE followup_id=? AND stage=?",
+                (attempt_st, time.time(), fid, ts),
+            )
+        except Exception:
+            pass
     if stg > 0:
         fp = f"autochase:{fid}:s{stg}"
         try:
@@ -401,15 +465,16 @@ def link_sms_followup(text_id: int, followup_id: str, reminder_id: str = "", cha
         reconciled_delivered = False
         if rec_st == "failed":
             reconciled_failed = True
-            try:
-                c.execute("UPDATE followups SET status='failed_delivery' WHERE id=? AND status IN ('pending','open','awaiting_dispatch')", (fid,))
-            except Exception:
-                pass
-            if rid:
+            if not _is_superseded_stage(c, fid, stg, int(text_id)):
                 try:
-                    c.execute("UPDATE reminders SET status='cancelled' WHERE id=? AND status='active'", (rid,))
+                    c.execute("UPDATE followups SET status='failed_delivery' WHERE id=? AND status IN ('pending','open','awaiting_dispatch')", (fid,))
                 except Exception:
                     pass
+                if rid:
+                    try:
+                        c.execute("UPDATE reminders SET status='cancelled' WHERE id=? AND status='active'", (rid,))
+                    except Exception:
+                        pass
             _sync_chase_terminal_state(c, fid, stg, int(text_id), "failed")
         elif rec_st == "delivered":
             reconciled_delivered = True
@@ -1046,16 +1111,16 @@ def reconcile_telnyx_sms_status(provider_msg_id: str, event_status: str, event_i
             c.execute("UPDATE text_messages SET status=? WHERE id=?", (cur_st, tid))
             if cur_st == "failed" and reply_to_id is not None:
                 c.execute("UPDATE text_messages SET status='failed' WHERE id=? AND status='replied'", (int(reply_to_id),))
-            if cur_st == "failed" and linked_fid:
+            if cur_st == "failed" and linked_fid and not _is_superseded_stage(c, linked_fid, linked_stage, tid):
                 try:
                     c.execute("UPDATE followups SET status='failed_delivery' WHERE id=? AND status IN ('pending','open','awaiting_dispatch')", (linked_fid,))
                 except Exception:
                     pass
-            if cur_st == "failed" and linked_rid:
-                try:
-                    c.execute("UPDATE reminders SET status='cancelled' WHERE id=? AND status='active'", (linked_rid,))
-                except Exception:
-                    pass
+                if linked_rid:
+                    try:
+                        c.execute("UPDATE reminders SET status='cancelled' WHERE id=? AND status='active'", (linked_rid,))
+                    except Exception:
+                        pass
             if cur_st in ("delivered", "failed") and linked_fid:
                 _sync_chase_terminal_state(c, linked_fid, linked_stage, tid, cur_st)
             c.commit()
@@ -1065,16 +1130,16 @@ def reconcile_telnyx_sms_status(provider_msg_id: str, event_status: str, event_i
         if term_status == "failed":
             if reply_to_id is not None:
                 c.execute("UPDATE text_messages SET status='failed' WHERE id=? AND status='replied'", (int(reply_to_id),))
-            if linked_fid:
+            if linked_fid and not _is_superseded_stage(c, linked_fid, linked_stage, tid):
                 try:
                     c.execute("UPDATE followups SET status='failed_delivery' WHERE id=? AND status IN ('pending','open','awaiting_dispatch')", (linked_fid,))
                 except Exception:
                     pass
-            if linked_rid:
-                try:
-                    c.execute("UPDATE reminders SET status='cancelled' WHERE id=? AND status='active'", (linked_rid,))
-                except Exception:
-                    pass
+                if linked_rid:
+                    try:
+                        c.execute("UPDATE reminders SET status='cancelled' WHERE id=? AND status='active'", (linked_rid,))
+                    except Exception:
+                        pass
             if linked_fid:
                 _sync_chase_terminal_state(c, linked_fid, linked_stage, tid, "failed")
         elif term_status == "delivered" and linked_fid:

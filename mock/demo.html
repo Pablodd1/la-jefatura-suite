@@ -2783,7 +2783,7 @@
   <a href="/website" target="_blank" rel="noopener" class="btn ghost sm" id="footerWebsiteBtn" style="text-decoration:none" title="Abrir Sitio Web Oficial de La Jefatura">🌐 Sitio Web</a>
 </div>
 
-<script src="/widgets/lajefatura-widget.js?v=20261220g"></script>
+<script src="/widgets/lajefatura-widget.js?v=20261220h"></script>
 <script>
 /* ── 100% Real Audited Multi-Company Dataset (Zero Mock Data — We Are Live) ── */
 const COMPANIES = [
@@ -8813,24 +8813,34 @@ setTimeout(() => {
 
   /* ── Live Hydration Across Cockpit, Sidebar Badges & Legacy Panels ── */
   window.loadCsuiteCockpit = function(force) {
+    const clearAllObs = (msg) => {
+      window._ljCsuiteData = null;
+      _boardroomData = null;
+      setText('csSyncTs', msg);
+      setText('csHealthBadge', 'SALUD EJECUTIVA: N/D');
+      setText('csHeadline', 'Salud Ejecutiva N/D — telemetría no disponible');
+      setText('csRouterBadge', 'IA: N/D');
+      ['sbBadgeUnitec','sbBadgeBuilding','sbBadgeCameras','sbBadgeEspacios','sbBadgeNexus','sbNetWorthVal','ardSimMonthlyHero','csKpiCamVal','csKpiCamBadge','csKpiCfoVal','csKpiCrmVal','csKpiCmoVal','csKpiAiVal'].forEach(id => setText(id, 'N/D'));
+      setText('sbNetWorthSub', msg);
+      setText('csKpiCamSub', 'Sin datos observados');
+      ['csSparkCfo','csSparkCrm','csSparkCmo','csSparkAi','csSparkCam'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.innerHTML = '<span class="muted" style="font-size:10px">N/D</span>';
+      });
+      const svgEl = document.getElementById('csSvgContainer');
+      if (svgEl) svgEl.innerHTML = '<div class="muted" style="font-size:12px;padding:14px">N/D — telemetría no disponible.</div>';
+      const secEl = document.getElementById('csSecondaryChart');
+      if (secEl) secEl.innerHTML = '';
+      setText('csChartTitle', 'Índice de Salud Ejecutiva (N/D)');
+      setText('csChartSub', msg);
+      const lmEl = document.getElementById('csLensMetrics');
+      if (lmEl) lmEl.innerHTML = '<div class="muted" style="font-size:11px">N/D — telemetría no disponible.</div>';
+      if (typeof renderAllCompaniesSummaryCards === 'function') renderAllCompaniesSummaryCards();
+    };
     setText('csSyncTs', 'Sincronizando datos reales en vivo…');
     fetch('/api/ceo/csuite_intelligence?ai=1' + (force ? '&refresh=1' : ''))
       .then(r => r.json())
       .then(d => {
-        const clearAllObs = (msg) => {
-          window._ljCsuiteData = null;
-          _boardroomData = null;
-          setText('csSyncTs', msg);
-          setText('csHealthBadge', 'SALUD EJECUTIVA: N/D');
-          ['sbBadgeUnitec','sbBadgeBuilding','sbBadgeCameras','sbBadgeEspacios','sbBadgeNexus','sbNetWorthVal','ardSimMonthlyHero','csKpiCamVal','csKpiCamBadge','csKpiCfoVal','csKpiCrmVal','csKpiCmoVal','csKpiAiVal'].forEach(id => setText(id, 'N/D'));
-          setText('sbNetWorthSub', msg);
-          setText('csKpiCamSub', 'Sin datos observados');
-          const spCam0 = document.getElementById('csSparkCam');
-          if (spCam0) spCam0.innerHTML = '<span class="muted" style="font-size:10px">N/D</span>';
-          const lmEl = document.getElementById('csLensMetrics');
-          if (lmEl) lmEl.innerHTML = '<div class="muted" style="font-size:11px">N/D — telemetría no disponible.</div>';
-          if (typeof renderAllCompaniesSummaryCards === 'function') renderAllCompaniesSummaryCards();
-        };
         if (!d || !d.ok) { clearAllObs('Telemetría no disponible (N/D)'); return; }
         _boardroomData = d;
         window._ljCsuiteData = d;
@@ -8911,18 +8921,7 @@ setTimeout(() => {
         if (typeof renderAllCompaniesSummaryCards === 'function') renderAllCompaniesSummaryCards();
       })
       .catch(() => {
-        window._ljCsuiteData = null;
-        _boardroomData = null;
-        setText('csSyncTs', 'Error temporal consultando /api/ceo/csuite_intelligence');
-        setText('csHealthBadge', 'SALUD EJECUTIVA: N/D');
-        ['sbBadgeUnitec','sbBadgeBuilding','sbBadgeCameras','sbBadgeEspacios','sbBadgeNexus','sbNetWorthVal','ardSimMonthlyHero','csKpiCamVal','csKpiCamBadge','csKpiCfoVal','csKpiCrmVal','csKpiCmoVal','csKpiAiVal'].forEach(id => setText(id, 'N/D'));
-        setText('csKpiCamSub', 'Error consultando telemetría');
-        setText('sbNetWorthSub', 'Error consultando telemetría');
-        const spCamE = document.getElementById('csSparkCam');
-        if (spCamE) spCamE.innerHTML = '<span class="muted" style="font-size:10px">N/D</span>';
-        const lmElE = document.getElementById('csLensMetrics');
-        if (lmElE) lmElE.innerHTML = '<div class="muted" style="font-size:11px">N/D — error de red.</div>';
-        if (typeof renderAllCompaniesSummaryCards === 'function') renderAllCompaniesSummaryCards();
+        clearAllObs('Error temporal consultando /api/ceo/csuite_intelligence');
       });
   };
 
@@ -8933,7 +8932,7 @@ setTimeout(() => {
   }
 })();
 </script>
-<script src="/widgets/ceo-splash-3d.js?v=20261220g"></script>
+<script src="/widgets/ceo-splash-3d.js?v=20261220h"></script>
 <script src="/widgets/live-review-beacon.js?v=1"></script>
 <style id="lj5themes">
 html[data-theme="swiss"]:root,html[data-theme="swiss"] body,html[data-theme="swiss"] body.ardena-light-glass{--bg:#f5f6f8 !important;--panel:#ffffff !important;--panel2:#f8f9fb !important;--panel3:#eef1f5 !important;--inset:#eef1f5 !important;--hair:rgba(15,23,42,.12) !important;--txt:#0f172a !important;--txt2:#334155 !important;--dim:#475569 !important;--acc:#0284c7 !important;--ok:#059669 !important;--warn:#d97706 !important;--crit:#dc2626 !important;--onacc:#ffffff !important;--hdr:rgba(255,255,255,.96) !important;--acc2:#0284c7 !important;--nav:rgba(255,255,255,.96) !important;--vio:#eef1f5 !important;}
@@ -9471,12 +9470,12 @@ code,pre,.lj-kbd{font-family:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,
   else window.loadCameraCvDeepPanel();
 })();
 </script>
-<script src="/widgets/spark-copilot.js?v=20261220g"></script>
-<script src="/widgets/clean-workspace-ui.js?v=20261220g"></script>
+<script src="/widgets/spark-copilot.js?v=20261220h"></script>
+<script src="/widgets/clean-workspace-ui.js?v=20261220h"></script>
 <script src="/widgets/yellow-note-and-web-skill.js?v=20261216a"></script>
 <script>
 (function(){
-  var CUR_VER = '20261220g';
+  var CUR_VER = '20261220h';
   window.__LJ_BUILD_VER = CUR_VER;
   function _checkPortalBuild(){
     try {

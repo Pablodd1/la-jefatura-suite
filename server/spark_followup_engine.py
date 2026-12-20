@@ -469,25 +469,38 @@ def build_unified_audit_log(limit: int = 40) -> list[dict]:
 # ─────────────────────────────────────────────────────────────────────────────
 # 60-Second Autonomous "Spark / Dot" Background Sweeper
 # ─────────────────────────────────────────────────────────────────────────────
-def _upsert_spark(fingerprint: str, kind: str, company: str, title: str, summary: str,
-                  channel: str, target: str, draft_text: str, due_at: str = "") -> bool:
-    """Insert a Spark card once per fingerprint (idempotent — never duplicates)."""
-    c = _con()
-    existing = c.execute("SELECT id, status FROM spark_items WHERE fingerprint=?", (fingerprint,)).fetchone()
+def _upsert_spark_conn(conn, fingerprint: str, kind: str, company: str, title: str, summary: str,
+                       channel: str, target: str, draft_text: str, due_at: str = "", update_title: bool = True) -> bool:
+    """Transaction-aware Spark card upsert using caller's open SQLite connection."""
+    now_ts = time.time()
+    existing = conn.execute("SELECT id FROM spark_items WHERE fingerprint=?", (fingerprint,)).fetchone()
     if existing:
-        c.close()
+        if update_title:
+            conn.execute(
+                "UPDATE spark_items SET title=?, updated_at=? WHERE fingerprint=?",
+                (title[:220], now_ts, fingerprint),
+            )
         return False
     sid = "SPK-" + uuid.uuid4().hex[:8]
-    now_ts = time.time()
-    c.execute(
+    conn.execute(
         """INSERT INTO spark_items
            (id, fingerprint, kind, company, title, summary, channel, target, draft_text, due_at, status, source, created_at, updated_at)
            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (sid, fingerprint, kind, company, title[:220], summary[:420], channel, target[:180], draft_text[:600], due_at, "pending", "spark_auto", now_ts, now_ts),
     )
-    c.commit()
-    c.close()
     return True
+
+
+def _upsert_spark(fingerprint: str, kind: str, company: str, title: str, summary: str,
+                  channel: str, target: str, draft_text: str, due_at: str = "") -> bool:
+    """Insert a Spark card once per fingerprint (idempotent — never duplicates)."""
+    c = _con()
+    try:
+        inserted = _upsert_spark_conn(c, fingerprint, kind, company, title, summary, channel, target, draft_text, due_at=due_at, update_title=False)
+        c.commit()
+        return inserted
+    finally:
+        c.close()
 
 
 def run_sweep() -> dict:
@@ -920,6 +933,22 @@ def run_auto_chase_ladder(now_ts: float | None = None, dry_run: bool = False) ->
                     "UPDATE followups SET status='review_required', notes=REPLACE(notes, 'AUTO-CHASE=ON', 'AUTO-CHASE=OFF') WHERE id=? AND status IN ('open','pending')",
                     (fid,),
                 )
+            # Upsert Spark card INSIDE the SAME transaction so callbacks cannot land between commit & card creation!
+            if accepted or delivery_status == "failed_delivery":
+                card_word = "entrega fallida" if delivery_status == "failed_delivery" else ("entregado" if delivered else ("aceptado (pendiente entrega)" if delivery_status == "accepted" else "enviado"))
+                _upsert_spark_conn(
+                    c,
+                    fingerprint=f"autochase:{fid}:s{target_stage}",
+                    kind="auto_chase_escalation" if target_stage == 3 else "auto_chase_nudge",
+                    company=company,
+                    title=f"{card_title_base} · {card_word}",
+                    summary=msg[:220],
+                    channel="call" if target_stage == 3 else dispatch_ch,
+                    target=contact_target or who,
+                    draft_text=msg,
+                    due_at=datetime.fromtimestamp(now).strftime("%Y-%m-%d"),
+                    update_title=True,
+                )
             c.commit()
         except Exception:
             try:
@@ -927,33 +956,9 @@ def run_auto_chase_ladder(now_ts: float | None = None, dry_run: bool = False) ->
             except Exception:
                 pass
         if not accepted:
-            if delivery_status == "failed_delivery":
-                _upsert_spark(
-                    fingerprint=f"autochase:{fid}:s{target_stage}",
-                    kind="auto_chase_escalation" if target_stage == 3 else "auto_chase_nudge",
-                    company=company,
-                    title=f"{card_title_base} · entrega fallida",
-                    summary=msg[:220],
-                    channel="call" if target_stage == 3 else dispatch_ch,
-                    target=contact_target or who,
-                    draft_text=msg,
-                    due_at=datetime.fromtimestamp(now).strftime("%Y-%m-%d"),
-                )
             actions.append({"followup_id": fid, "stage": target_stage, "channel": dispatch_ch, "accepted": False, "delivered": False, "delivery_status": delivery_status, "reason": "dispatch_failed" if not link_failed_review else "suspended_link_error"})
             continue
 
-        status_word = "entregado" if delivered else ("aceptado (pendiente entrega)" if delivery_status == "accepted" else "enviado")
-        _upsert_spark(
-            fingerprint=f"autochase:{fid}:s{target_stage}",
-            kind="auto_chase_escalation" if target_stage == 3 else "auto_chase_nudge",
-            company=company,
-            title=f"{card_title_base} · {status_word}",
-            summary=msg[:220],
-            channel="call" if target_stage == 3 else dispatch_ch,
-            target=contact_target or who,
-            draft_text=msg,
-            due_at=datetime.fromtimestamp(now).strftime("%Y-%m-%d"),
-        )
         actions.append({"followup_id": fid, "stage": target_stage, "channel": dispatch_ch, "accepted": accepted, "delivered": delivered, "delivery_status": delivery_status, "outbound_id": outbound_id})
     c.close()
     return {"ok": True, "chased": len(actions), "actions": actions}
