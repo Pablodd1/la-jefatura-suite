@@ -1765,7 +1765,8 @@ def _execute_single_clause(
     import outbound_auth as _oa
     msg_head_clean, msg_body_verbatim = _oa.split_instruction_and_body(msg)
     tc = extracted_json.get("target_contact") or {}
-    tc_hint = " ".join(x for x in (msg_head_clean, str(tc.get("name") or ""), str(tc.get("email") or "")) if x)
+    # Resolve contact strictly from the user's original header — never let classifier replace unknown names!
+    tc_hint = msg_head_clean
 
     if intent == "schedule_calendar":
         c_args = extracted_json.get("calendar") or {}
@@ -1895,7 +1896,8 @@ def _execute_single_clause(
                         else f"💬 Ready to message {c_disp}. What message would you like to send?"
                     )
             else:
-                final_text = raw_t_msg or extracted_body or msg_body_verbatim or msg
+                # Prefer supplied verbatim body so classifier output can NEVER replace dictated text!
+                final_text = msg_body_verbatim or extracted_body or raw_t_msg or msg
                 if ch_raw == "whatsapp":
                     try:
                         import meta_whatsapp

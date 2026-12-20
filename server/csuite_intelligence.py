@@ -345,20 +345,42 @@ def _build_cto_lens(
     watchdog: dict[str, Any],
 ) -> dict[str, Any]:
     """Compile CTO infrastructure, CCTV health, floor break metrics, LLM router & telephony."""
-    hc = (cam.get("hikconnect") or {}).get("summary") or {}
-    total_ch = _int(hc.get("total_channels"))
-    live_ch = _int(hc.get("live_signal_channels"))
-    offline_ch = _int(hc.get("offline_channels"))
-    uptime_pct = _pct(live_ch, total_ch, 1)
+    hik_root = cam.get("hikconnect") or {}
+    hc = hik_root.get("summary") or {}
+    prov = cam.get("data_provenance") or {}
+    def _opt_int(val: Any) -> int | None:
+        if val is None or isinstance(val, bool) or val == "":
+            return None
+        try:
+            return int(val)
+        except (TypeError, ValueError):
+            return None
+
+    prov_src = str(prov.get("source") or hik_root.get("source") or ("unavailable" if _opt_int(hc.get("total_channels")) is None else ("hik_cached_fallback" if hik_root.get("cached_fallback") else "live_nvr_telemetry")))
+    if prov_src == "unavailable":
+        total_ch = live_ch = offline_ch = total_dev = online_dev = None
+        uptime_pct = None
+    else:
+        total_ch = _opt_int(hc.get("total_channels"))
+        live_ch = _opt_int(hc.get("live_signal_channels"))
+        offline_ch = _opt_int(hc.get("offline_channels"))
+        if offline_ch is None and total_ch is not None and live_ch is not None:
+            offline_ch = max(0, total_ch - live_ch)
+        uptime_pct = round(100.0 * live_ch / total_ch, 1) if (total_ch is not None and total_ch > 0 and live_ch is not None) else None
+        total_dev = _opt_int(hc.get("total_devices"))
+        online_dev = _opt_int(hc.get("online_devices"))
+    is_live_cam = (prov_src == "live_nvr_telemetry") and not bool(prov.get("cached_fallback") or hik_root.get("cached_fallback"))
 
     offline_names: list[str] = []
-    for dev in (cam.get("hikconnect") or {}).get("devices") or []:
+    for dev in hik_root.get("devices") or []:
         st = str(dev.get("status_label") or dev.get("status") or "").lower()
         if dev.get("online") is False or "offline" in st or "desconect" in st:
             offline_names.append(f"{dev.get('name') or 'NVR'} ({dev.get('serial') or '?'})")
 
     br_totals = breaks.get("totals") or {}
     wd_alerts = watchdog.get("alerts") or []
+    cam_ratio_txt = f"{live_ch}/{total_ch}" if (live_ch is not None and total_ch is not None) else "N/D"
+    uptime_txt = f"{uptime_pct}%" if uptime_pct is not None else "N/D"
 
     return {
         "cameras": {
@@ -366,10 +388,15 @@ def _build_cto_lens(
             "live_signal_channels": live_ch,
             "offline_channels": offline_ch,
             "uptime_pct": uptime_pct,
-            "total_devices": _int(hc.get("total_devices")),
-            "online_devices": _int(hc.get("online_devices")),
+            "total_devices": total_dev,
+            "online_devices": online_dev,
             "offline_devices": offline_names,
-            "synced_at": (cam.get("hikconnect") or {}).get("synced_at") or "",
+            "synced_at": hik_root.get("synced_at") or prov.get("synced_at") or "",
+            "source": prov_src,
+            "is_live": is_live_cam,
+            "cached_fallback": bool(prov.get("cached_fallback") or hik_root.get("cached_fallback") or prov_src == "hik_cached_fallback"),
+            "last_sync_error": prov.get("last_sync_error") or hik_root.get("last_sync_error"),
+            "data_provenance": prov,
         },
         "breaks": {
             "day": breaks.get("day") or "",
@@ -395,8 +422,9 @@ def _build_cto_lens(
         "watchdog_count": len(wd_alerts),
         "watchdog_top": wd_alerts[:5],
         "deterministic_takeaway": (
-            f"Red CCTV: {live_ch}/{total_ch} canales activos ({uptime_pct}%), con {offline_ch} fuera de línea "
-            f"({', '.join(offline_names) or 'revisar NVR'}). Hoy en piso: {_int(br_totals.get('individuals_tracked'))} "
+            f"Red CCTV ({'EN VIVO' if is_live_cam else ('CACHÉ' if prov_src == 'hik_cached_fallback' else 'N/D')}): {cam_ratio_txt} canales ({uptime_txt}), "
+            f"con {offline_ch if offline_ch is not None else 'N/D'} fuera de línea "
+            f"({', '.join(offline_names) or 'sin detalle NVR'}). Hoy en piso: {_int(br_totals.get('individuals_tracked'))} "
             f"personas rastreadas ({_int(br_totals.get('pending_id_count'))} sin nombre), "
             f"{_int(br_totals.get('all_break_minutes_total'))} min totales en pausas. "
             f"Router IA activo: {llm_health.get('primary_chain', ['gemini-3-flash-preview'])[0]} + Ollama "

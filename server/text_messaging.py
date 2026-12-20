@@ -334,7 +334,7 @@ def link_sms_followup(text_id: int, followup_id: str, reminder_id: str = "", db_
         if row and str(row[0] or "").strip().lower() == "failed":
             reconciled_failed = True
             try:
-                c.execute("UPDATE followups SET status='failed_delivery' WHERE id=? AND status='pending'", (fid,))
+                c.execute("UPDATE followups SET status='failed_delivery' WHERE id=? AND status IN ('pending','open','awaiting_dispatch')", (fid,))
             except Exception:
                 pass
             if rid:
@@ -965,7 +965,7 @@ def reconcile_telnyx_sms_status(provider_msg_id: str, event_status: str, event_i
                 c.execute("UPDATE text_messages SET status='failed' WHERE id=? AND status='replied'", (int(reply_to_id),))
             if cur_st == "failed" and linked_fid:
                 try:
-                    c.execute("UPDATE followups SET status='failed_delivery' WHERE id=? AND status IN ('pending','open')", (linked_fid,))
+                    c.execute("UPDATE followups SET status='failed_delivery' WHERE id=? AND status IN ('pending','open','awaiting_dispatch')", (linked_fid,))
                 except Exception:
                     pass
             if cur_st == "failed" and linked_rid:
@@ -982,7 +982,7 @@ def reconcile_telnyx_sms_status(provider_msg_id: str, event_status: str, event_i
                 c.execute("UPDATE text_messages SET status='failed' WHERE id=? AND status='replied'", (int(reply_to_id),))
             if linked_fid:
                 try:
-                    c.execute("UPDATE followups SET status='failed_delivery' WHERE id=? AND status IN ('pending','open')", (linked_fid,))
+                    c.execute("UPDATE followups SET status='failed_delivery' WHERE id=? AND status IN ('pending','open','awaiting_dispatch')", (linked_fid,))
                 except Exception:
                     pass
             if linked_rid:

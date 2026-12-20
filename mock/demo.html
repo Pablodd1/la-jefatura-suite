@@ -1531,7 +1531,7 @@
     <!-- Connected Daily Channels Strip (Telegram, Gmail, Google Calendar, GA4, Hik-Connect, Firestore) -->
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));gap:8px;margin-bottom:14px" id="ctoConnectedToolsBar">
       <div style="background:var(--inset);border:1px solid rgba(255,255,255,.10);border-left:2.5px solid #34a866;border-radius:12px;padding:9px 12px;display:flex;justify-content:space-between;align-items:center">
-        <div><div style="font-size:10.5px;font-weight:800;color:#52b788">✈️ TELEGRAM BOTS</div><div style="font-size:11.5px;font-weight:700">@Pegantebot &amp; @ceojefesitobot</div><div class="muted" style="font-size:10px">155/157 alertas (98.3%) · 2x/Día PDF</div></div>
+        <div><div style="font-size:10.5px;font-weight:800;color:#52b788">✈️ TELEGRAM BOTS</div><div style="font-size:11.5px;font-weight:700">@Pegantebot &amp; @ceojefesitobot</div><div class="muted" style="font-size:10px">Estado dinámico · 2x/Día PDF</div></div>
         <button class="btn ghost sm" onclick="switchTab('setup')">Ver</button>
       </div>
       <div style="background:var(--inset);border:1px solid rgba(255,255,255,.10);border-left:2.5px solid #34a866;border-radius:12px;padding:9px 12px;display:flex;justify-content:space-between;align-items:center">
@@ -2783,7 +2783,7 @@
   <a href="/website" target="_blank" rel="noopener" class="btn ghost sm" id="footerWebsiteBtn" style="text-decoration:none" title="Abrir Sitio Web Oficial de La Jefatura">🌐 Sitio Web</a>
 </div>
 
-<script src="/widgets/lajefatura-widget.js?v=20261220d"></script>
+<script src="/widgets/lajefatura-widget.js?v=20261220e"></script>
 <script>
 /* ── 100% Real Audited Multi-Company Dataset (Zero Mock Data — We Are Live) ── */
 const COMPANIES = [
@@ -2829,8 +2829,8 @@ const CAMS = [
   ["BF4860946-CH01 · SALÓN IDEO (Wi-Fi UNITECUSA · OFFLINE)"]
 ];
 
-const CAMNARR_ES = "Conexión en vivo activa con Hik-Connect Cloud (apiisa.hik-connect.com · cuenta il6usm): 5 equipos descubiertos y 55 canales en total (53 transmitiendo señal en vivo ahora mismo): 1) NVR «USA» (DS-7608NI-I2/8P · Serial GC5348382 · ONLINE · 8/8 cámaras IP activas · Disco 1.00 TB); 2) DVR «Planta Pick-In» (iDS-7216HUHI-M2/S · Serial E47896245 · ONLINE · 16/16 cámaras activas · Disco 3.64 TB); 3) DVR «ESPACIOS IMPORTADOS» (iDS-7232HQHI-M2/S · Serial L37524903 · ONLINE · 29/29 cámaras: Muelles 1-4, Despachos 1-2, Logística · Disco 6.40 TB); 4) ERROR ACTIVO: 2 Cámaras Wi-Fi «SALÓN IDEO» (BF4860946) y «OFICINA IDEO» (BF4862037) en red UNITECUSA, ambas OFFLINE desde el 2026-10-26 22:59:32.";
-const CAMNARR_EN = "Live Hik-Connect Cloud connection active (apiisa.hik-connect.com · user il6usm): 5 devices and 55 camera channels discovered (53 live online right now): 1) NVR 'USA' (GC5348382 · 8/8 IP cameras · 1.00 TB HDD); 2) DVR 'Pick-In Plant' (E47896245 · 16/16 cameras · 3.64 TB HDD); 3) DVR 'ESPACIOS IMPORTADOS' (L37524903 · 29/29 cameras: Docks 1-4, Dispatch 1-2 · 6.40 TB HDD); 4) ACTIVE ERROR: 2 Wi-Fi IPCs 'SALON IDEO' (BF4860946) & 'OFICINA IDEO' (BF4862037) on SSID UNITECUSA, both OFFLINE since 2026-10-26 22:59:32.";
+const CAMNARR_ES = "N/D — sin telemetría Hik-Connect observada todavía. Pulsa Sincronizar Hik-Connect para consultar el estado real.";
+const CAMNARR_EN = "N/D — no Hik-Connect telemetry observed yet. Click Sync Hik-Connect to query live status.";
 
 const ALERTS = [
   ["08:00","info","Reporte Matutino (08:00 AM) y Vespertino (06:00 PM) activos hacia Telegram (@Pegantebot y @ceojefesitobot) y correo."],
@@ -5735,6 +5735,8 @@ function renderHikConnectCameras() {
     if (camsBoxEl) camsBoxEl.innerHTML = '';
     const sbCam = document.getElementById('sbBadgeCameras');
     if (sbCam) sbCam.textContent = 'N/D';
+    const narrEl0 = document.getElementById('camNarr');
+    if (narrEl0) narrEl0.textContent = lang === 'es' ? CAMNARR_ES : CAMNARR_EN;
     if (typeof renderAllCompaniesSummaryCards === 'function') renderAllCompaniesSummaryCards();
     return;
   }
@@ -5743,9 +5745,26 @@ function renderHikConnectCameras() {
   const chs = HIKCONNECT_DATA.channels || [];
   const devRatio = _fmtRatio(sum.online_devices, sum.total_devices);
   const chRatio = _fmtRatio(sum.live_signal_channels, sum.total_channels);
-  const isFreshLive = (HIKCONNECT_DATA.source === 'live' || HIKCONNECT_DATA.is_live === true) && !HIKCONNECT_DATA.is_stale && !HIKCONNECT_DATA.cached;
-  const syncStamp = HIKCONNECT_DATA.synced_at || HIKCONNECT_DATA.observed_at || '';
-
+  const _prov = HIKCONNECT_DATA.data_provenance || {};
+  const _provSrc = String(_prov.source || HIKCONNECT_DATA.source || '').toLowerCase();
+  const _isCached = Boolean(_prov.cached_fallback || HIKCONNECT_DATA.cached_fallback || HIKCONNECT_DATA.cached || _prov.is_stale || _provSrc === 'hik_cached_fallback');
+  const isFreshLive = !_isCached && (_provSrc === 'live_nvr_telemetry' || _provSrc === 'live' || _prov.is_live === true || HIKCONNECT_DATA.is_live === true);
+  const syncStamp = _prov.synced_at || HIKCONNECT_DATA.synced_at || HIKCONNECT_DATA.observed_at || '';
+  if (_provSrc === 'unavailable' || (devRatio === 'N/D' && chRatio === 'N/D')) {
+    if (badgeEl) {
+      badgeEl.className = 'tag critical';
+      badgeEl.textContent = lang === 'es' ? 'HIK-CONNECT · NO DISPONIBLE (N/D)' : 'HIK-CONNECT · UNAVAILABLE (N/D)';
+    }
+    if (stripEl) stripEl.innerHTML = '<div class="muted" style="grid-column:1/-1;font-size:11.5px;padding:6px">N/D — sin telemetría Hik-Connect disponible.</div>';
+    if (tblEl) tblEl.innerHTML = '<div class="muted" style="font-size:11.5px;padding:6px">N/D — sin inventario de canales observado.</div>';
+    if (camsBoxEl) camsBoxEl.innerHTML = '';
+    const sbCamU = document.getElementById('sbBadgeCameras');
+    if (sbCamU) sbCamU.textContent = 'N/D';
+    const narrU = document.getElementById('camNarr');
+    if (narrU) narrU.textContent = lang === 'es' ? CAMNARR_ES : CAMNARR_EN;
+    if (typeof renderAllCompaniesSummaryCards === 'function') renderAllCompaniesSummaryCards();
+    return;
+  }
   if (badgeEl) {
     badgeEl.className = isFreshLive ? 'tag ok' : 'tag medium';
     const modeLbl = isFreshLive
@@ -5755,6 +5774,9 @@ function renderHikConnectCameras() {
       ? `HIK-CONNECT ${modeLbl} · ${devRatio} EQUIPOS · ${chRatio} CANALES ONLINE`
       : `HIK-CONNECT ${modeLbl} · ${devRatio} DEVICES · ${chRatio} CHANNELS ONLINE`;
   }
+  const _sbCamSync = document.getElementById('sbBadgeCameras');
+  if (_sbCamSync) _sbCamSync.textContent = chRatio;
+  if (typeof renderAllCompaniesSummaryCards === 'function') renderAllCompaniesSummaryCards();
 
   if (stripEl) {
     stripEl.innerHTML = devs.map(d => `
@@ -5818,9 +5840,13 @@ function renderHikConnectCameras() {
 
   const narrEl = document.getElementById('camNarr');
   if (narrEl) {
+    const modeTxt = isFreshLive ? (lang === 'es' ? 'EN VIVO' : 'LIVE') : (lang === 'es' ? `CACHÉ${syncStamp ? ' · ' + syncStamp : ''}` : `CACHED${syncStamp ? ' · ' + syncStamp : ''}`);
+    const autoSummary = lang === 'es'
+      ? `Hik-Connect (${modeTxt}): ${devRatio} equipos · ${chRatio} canales en línea.`
+      : `Hik-Connect (${modeTxt}): ${devRatio} devices · ${chRatio} channels online.`;
     narrEl.textContent = lang === 'es'
-      ? (HIKCONNECT_DATA.expert_diagnosis_es || CAMNARR_ES)
-      : (HIKCONNECT_DATA.expert_diagnosis_en || CAMNARR_EN);
+      ? (HIKCONNECT_DATA.expert_diagnosis_es || autoSummary)
+      : (HIKCONNECT_DATA.expert_diagnosis_en || autoSummary);
   }
 }
 
@@ -6370,15 +6396,39 @@ function renderCameraDailyReportBox() {
 
 function syncHikConnectLive(force = false) {
   fetch('/api/cameras/status' + (force ? '?refresh=1' : ''))
-    .then(r => r.json())
+    .then(r => r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status)))
     .then(d => {
-      if (d && d.hikconnect && d.hikconnect.ok) {
-        HIKCONNECT_DATA = d.hikconnect;
+      const prov = (d && d.data_provenance) || {};
+      const hk = (d && d.hikconnect) || null;
+      if (hk && hk.ok && prov.source !== 'unavailable') {
+        HIKCONNECT_DATA = Object.assign({}, hk, {
+          data_provenance: prov,
+          source: prov.source || hk.source || '',
+          is_live: prov.is_live === true || prov.source === 'live_nvr_telemetry',
+          cached_fallback: Boolean(prov.cached_fallback || d.cached_fallback || hk.cached_fallback || prov.source === 'hik_cached_fallback'),
+          synced_at: prov.synced_at || hk.synced_at || '',
+        });
         renderHikConnectCameras();
-        if (force) showToast('Hik-Connect Cloud sincronizado en vivo: 5 equipos y 55 canales verificados.');
+        if (force) {
+          const sum = HIKCONNECT_DATA.summary || {};
+          const dr = _fmtRatio(sum.online_devices, sum.total_devices);
+          const cr = _fmtRatio(sum.live_signal_channels, sum.total_channels);
+          const liveNow = !HIKCONNECT_DATA.cached_fallback && HIKCONNECT_DATA.source === 'live_nvr_telemetry';
+          showToast(liveNow
+            ? `Hik-Connect EN VIVO: ${dr} equipos y ${cr} canales observados.`
+            : `Hik-Connect en CACHÉ (${HIKCONNECT_DATA.synced_at || 'fecha N/D'}): ${dr} equipos y ${cr} canales. Sin verificación en vivo actual.`);
+        }
+      } else {
+        HIKCONNECT_DATA = { ok: false, data_provenance: { source: 'unavailable', is_live: false } };
+        renderHikConnectCameras();
+        if (force) showToast('Hik-Connect no disponible (N/D) — no se verificó señal en vivo.');
       }
     })
-    .catch(() => {});
+    .catch(() => {
+      HIKCONNECT_DATA = { ok: false, data_provenance: { source: 'unavailable', is_live: false } };
+      renderHikConnectCameras();
+      if (force) showToast('Error de red consultando Hik-Connect (N/D).');
+    });
   fetch('/api/cameras/report')
     .then(r => r.json())
     .then(rep => {
@@ -6909,12 +6959,16 @@ function renderAllCompaniesSummaryCards() {
   const lenses = (bd && bd.lenses) || {};
   const cfo = lenses.cfo || {}, crm = lenses.crm || {}, cmo = lenses.cmo || {}, cto = lenses.cto || {};
   const ba = cfo.buildingapp || {}, uf = cmo.unitec_funnel || {}, cams = cto.cameras || {};
-  const hikSum = (HIKCONNECT_DATA && HIKCONNECT_DATA.ok && HIKCONNECT_DATA.summary) ? HIKCONNECT_DATA.summary : null;
-  const cOnline = _obsNum(hikSum ? hikSum.live_signal_channels : cams.live_signal_channels);
-  const cTotal = _obsNum(hikSum ? hikSum.total_channels : cams.total_channels);
-  const cPct = _obsNum(cams.uptime_pct);
-  const cIsLive = (HIKCONNECT_DATA && HIKCONNECT_DATA.ok && (HIKCONNECT_DATA.source === 'live' || HIKCONNECT_DATA.is_live === true) && !HIKCONNECT_DATA.is_stale && !HIKCONNECT_DATA.cached) || (cams.is_live === true && !cams.is_stale);
-  const cMode = (cOnline === null || cTotal === null) ? 'N/D' : (cIsLive ? 'EN VIVO' : 'CACHÉ');
+  const useHik = Boolean(HIKCONNECT_DATA && HIKCONNECT_DATA.ok && HIKCONNECT_DATA.summary && String((HIKCONNECT_DATA.data_provenance || {}).source || HIKCONNECT_DATA.source || '') !== 'unavailable');
+  const camObs = useHik ? HIKCONNECT_DATA.summary : (cams && String(cams.source || '') !== 'unavailable' ? cams : null);
+  const camProv = useHik ? (HIKCONNECT_DATA.data_provenance || {}) : ((cams && cams.data_provenance) || cams || {});
+  const cOnline = camObs ? _obsNum(camObs.live_signal_channels) : null;
+  const cTotal = camObs ? _obsNum(camObs.total_channels) : null;
+  const cPct = (cOnline !== null && cTotal !== null && cTotal > 0) ? Math.round((cOnline / cTotal) * 1000) / 10 : null;
+  const cProvSrc = String(camProv.source || (useHik ? HIKCONNECT_DATA.source : (cams && cams.source)) || '').toLowerCase();
+  const cIsCached = Boolean(camProv.cached_fallback || (useHik ? HIKCONNECT_DATA.cached_fallback : (cams && cams.cached_fallback)) || cProvSrc === 'hik_cached_fallback');
+  const cIsLive = !cIsCached && (cProvSrc === 'live_nvr_telemetry' || cProvSrc === 'live' || camProv.is_live === true);
+  const cMode = (cOnline === null || cTotal === null || cProvSrc === 'unavailable') ? 'N/D' : (cIsLive ? 'EN VIVO' : 'CACHÉ');
   const uSes = _obsNum(uf.total_raw !== undefined ? uf.total_raw : uf.total_sessions);
   const uTel = _obsNum(uf.contacts_phone_all_time);
   const bUsers = _obsNum(ba.members_total);
@@ -6953,8 +7007,8 @@ function renderAllCompaniesSummaryCards() {
       badge: (cOnline !== null && cTotal !== null) ? `${cOnline}/${cTotal} ${cMode}${cPct !== null ? ' (' + cPct + '%)' : ''}` : 'N/D',
       tagCls: cMode === 'EN VIVO' ? 'ok' : 'medium',
       color: '#2e8b57',
-      rev: _obsNum(cams.storage_tb) !== null ? `${cams.storage_tb} TB HDD` : 'N/D',
-      pipe: _obsNum(hikSum ? hikSum.total_devices : cams.total_devices) !== null ? `${hikSum ? hikSum.total_devices : cams.total_devices} Grabadores` : 'N/D',
+      rev: _obsNum(camObs && camObs.total_storage_tb !== undefined ? camObs.total_storage_tb : cams.storage_tb) !== null ? `${camObs && camObs.total_storage_tb !== undefined ? camObs.total_storage_tb : cams.storage_tb} TB HDD` : 'N/D',
+      pipe: _obsNum(camObs ? camObs.total_devices : null) !== null ? `${camObs.total_devices} Grabadores` : 'N/D',
       summary: cMode === 'N/D' ? 'Sin telemetría de cámaras observada en este momento.' : `Estado reportado como ${cMode} desde Hik-Connect; abrir Cámaras para ver detalle.`,
       pdfUrl: '/api/cameras/report.pdf?lang=es'
     },
@@ -8753,11 +8807,16 @@ setTimeout(() => {
       .then(d => {
         const clearAllObs = (msg) => {
           window._ljCsuiteData = null;
+          _boardroomData = null;
           setText('csSyncTs', msg);
-          ['sbBadgeUnitec','sbBadgeBuilding','sbBadgeCameras','sbBadgeEspacios','sbBadgeNexus','sbNetWorthVal','ardSimMonthlyHero','csKpiCamVal'].forEach(id => setText(id, 'N/D'));
+          setText('csHealthBadge', 'SALUD EJECUTIVA: N/D');
+          ['sbBadgeUnitec','sbBadgeBuilding','sbBadgeCameras','sbBadgeEspacios','sbBadgeNexus','sbNetWorthVal','ardSimMonthlyHero','csKpiCamVal','csKpiCamBadge','csKpiCfoVal','csKpiCrmVal','csKpiCmoVal','csKpiAiVal'].forEach(id => setText(id, 'N/D'));
           setText('sbNetWorthSub', msg);
-          setText('csKpiCamBadge', 'N/D');
           setText('csKpiCamSub', 'Sin datos observados');
+          const spCam0 = document.getElementById('csSparkCam');
+          if (spCam0) spCam0.innerHTML = '<span class="muted" style="font-size:10px">N/D</span>';
+          const lmEl = document.getElementById('csLensMetrics');
+          if (lmEl) lmEl.innerHTML = '<div class="muted" style="font-size:11px">N/D — telemetría no disponible.</div>';
           if (typeof renderAllCompaniesSummaryCards === 'function') renderAllCompaniesSummaryCards();
         };
         if (!d || !d.ok) { clearAllObs('Telemetría no disponible (N/D)'); return; }
@@ -8769,8 +8828,13 @@ setTimeout(() => {
         const obs = (v) => (typeof v === 'number' && Number.isFinite(v)) ? v : ((v !== null && v !== undefined && v !== '' && typeof v !== 'boolean' && Number.isFinite(Number(v))) ? Number(v) : null);
         const obsStr = (v, suffix = '') => { const n = obs(v); return n === null ? 'N/D' : `${n}${suffix}`; };
         const obsRatio = (a, b) => { const x = obs(a), y = obs(b); return (x === null || y === null) ? 'N/D' : `${x}/${y}`; };
-        const camIsLive = (cams.is_live === true || cams.source === 'live') && !cams.is_stale && !cams.cached;
-        const camTag = obs(cams.live_signal_channels) === null ? 'N/D' : (camIsLive ? 'en vivo' : 'caché');
+        const camProvSrc = String(cams.source || (cams.data_provenance || {}).source || '').toLowerCase();
+        const camIsCached = Boolean(cams.cached_fallback || (cams.data_provenance || {}).cached_fallback || cams.is_stale || cams.cached || camProvSrc === 'hik_cached_fallback');
+        const camLiveN = obs(cams.live_signal_channels);
+        const camTotN = obs(cams.total_channels);
+        const camPctDerived = (camLiveN !== null && camTotN !== null && camTotN > 0 && camProvSrc !== 'unavailable') ? Math.round((camLiveN / camTotN) * 1000) / 10 : null;
+        const camIsLive = !camIsCached && camLiveN !== null && camTotN !== null && (camProvSrc === 'live_nvr_telemetry' || camProvSrc === 'live' || cams.is_live === true);
+        const camTag = (camLiveN === null || camTotN === null || camProvSrc === 'unavailable') ? 'N/D' : (camIsLive ? 'en vivo' : 'caché');
 
         setText('csHealthBadge', obs(d.health_score) !== null ? `SALUD EJECUTIVA: ${d.health_score}/100` : 'SALUD EJECUTIVA: N/D');
         setText('csHeadline', `👑 ${d.narratives?.headline || d.ceo_name || 'CEO'}`);
@@ -8810,8 +8874,8 @@ setTimeout(() => {
         const aiSeries = Array.isArray(ba.trend_points) ? ba.trend_points.map(obs).filter(v => v !== null) : [];
         if (spAi) spAi.innerHTML = aiSeries.length > 1 ? svgSparkline(aiSeries, '#f59e0b') : '<span class="muted" style="font-size:10px">N/D</span>';
 
-        const camRatio = obsRatio(cams.live_signal_channels, cams.total_channels);
-        setText('csKpiCamBadge', obs(cams.uptime_pct) !== null ? `${cams.uptime_pct}% (${camTag.toUpperCase()})` : 'N/D');
+        const camRatio = (camProvSrc === 'unavailable') ? 'N/D' : obsRatio(camLiveN, camTotN);
+        setText('csKpiCamBadge', camPctDerived !== null ? `${camPctDerived}% (${camTag.toUpperCase()})` : 'N/D');
         setText('csKpiCamVal', camRatio !== 'N/D' ? `${camRatio} Cámaras` : 'N/D');
         setText('csKpiCamSub', `${obsStr(cams.offline_channels)} offline · ${obsStr(br.all_break_minutes_total, 'm')} pausas hoy`);
         const spCam = document.getElementById('csSparkCam');
@@ -8836,9 +8900,17 @@ setTimeout(() => {
       })
       .catch(() => {
         window._ljCsuiteData = null;
+        _boardroomData = null;
         setText('csSyncTs', 'Error temporal consultando /api/ceo/csuite_intelligence');
-        ['sbBadgeUnitec','sbBadgeBuilding','sbBadgeCameras','sbBadgeEspacios','sbBadgeNexus','sbNetWorthVal','ardSimMonthlyHero','csKpiCamVal'].forEach(id => setText(id, 'N/D'));
+        setText('csHealthBadge', 'SALUD EJECUTIVA: N/D');
+        ['sbBadgeUnitec','sbBadgeBuilding','sbBadgeCameras','sbBadgeEspacios','sbBadgeNexus','sbNetWorthVal','ardSimMonthlyHero','csKpiCamVal','csKpiCamBadge','csKpiCfoVal','csKpiCrmVal','csKpiCmoVal','csKpiAiVal'].forEach(id => setText(id, 'N/D'));
+        setText('csKpiCamSub', 'Error consultando telemetría');
         setText('sbNetWorthSub', 'Error consultando telemetría');
+        const spCamE = document.getElementById('csSparkCam');
+        if (spCamE) spCamE.innerHTML = '<span class="muted" style="font-size:10px">N/D</span>';
+        const lmElE = document.getElementById('csLensMetrics');
+        if (lmElE) lmElE.innerHTML = '<div class="muted" style="font-size:11px">N/D — error de red.</div>';
+        if (typeof renderAllCompaniesSummaryCards === 'function') renderAllCompaniesSummaryCards();
       });
   };
 
@@ -8849,7 +8921,7 @@ setTimeout(() => {
   }
 })();
 </script>
-<script src="/widgets/ceo-splash-3d.js?v=20261220d"></script>
+<script src="/widgets/ceo-splash-3d.js?v=20261220e"></script>
 <script src="/widgets/live-review-beacon.js?v=1"></script>
 <style id="lj5themes">
 html[data-theme="swiss"]:root,html[data-theme="swiss"] body,html[data-theme="swiss"] body.ardena-light-glass{--bg:#f5f6f8 !important;--panel:#ffffff !important;--panel2:#f8f9fb !important;--panel3:#eef1f5 !important;--inset:#eef1f5 !important;--hair:rgba(15,23,42,.12) !important;--txt:#0f172a !important;--txt2:#334155 !important;--dim:#475569 !important;--acc:#0284c7 !important;--ok:#059669 !important;--warn:#d97706 !important;--crit:#dc2626 !important;--onacc:#ffffff !important;--hdr:rgba(255,255,255,.96) !important;--acc2:#0284c7 !important;--nav:rgba(255,255,255,.96) !important;--vio:#eef1f5 !important;}
@@ -9374,12 +9446,12 @@ code,pre,.lj-kbd{font-family:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,
   else window.loadCameraCvDeepPanel();
 })();
 </script>
-<script src="/widgets/spark-copilot.js?v=20261220d"></script>
-<script src="/widgets/clean-workspace-ui.js?v=20261220d"></script>
+<script src="/widgets/spark-copilot.js?v=20261220e"></script>
+<script src="/widgets/clean-workspace-ui.js?v=20261220e"></script>
 <script src="/widgets/yellow-note-and-web-skill.js?v=20261216a"></script>
 <script>
 (function(){
-  var CUR_VER = '20261220d';
+  var CUR_VER = '20261220e';
   window.__LJ_BUILD_VER = CUR_VER;
   function _checkPortalBuild(){
     try {

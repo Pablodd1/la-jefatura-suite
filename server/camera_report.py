@@ -599,22 +599,37 @@ def enrich_status_payload(st: dict) -> dict:
     prov_src = "unavailable" if is_unavailable else ("hik_cached_fallback" if cached else "live_nvr_telemetry")
 
     enriched_summary = dict(hik.get("summary") or {})
-    enriched_summary.setdefault("total_devices", fleet["devices_total"])
-    enriched_summary.setdefault("online_devices", fleet["devices_online"])
-    enriched_summary.setdefault("total_channels", fleet["channels_total"])
-    enriched_summary.setdefault("live_signal_channels", fleet["channels_online"])
-    enriched_summary["total_storage_tb"] = fleet["total_storage_tb"]
-    enriched_summary["channel_availability_pct"] = fleet["channel_availability_pct"]
-    enriched_summary["device_availability_pct"] = fleet["device_availability_pct"]
+    if is_unavailable:
+        enriched_summary.setdefault("total_devices", None)
+        enriched_summary.setdefault("online_devices", None)
+        enriched_summary.setdefault("total_channels", None)
+        enriched_summary.setdefault("live_signal_channels", None)
+        enriched_summary["total_storage_tb"] = None
+        enriched_summary["channel_availability_pct"] = None
+        enriched_summary["device_availability_pct"] = None
+    else:
+        enriched_summary.setdefault("total_devices", fleet["devices_total"])
+        enriched_summary.setdefault("online_devices", fleet["devices_online"])
+        enriched_summary.setdefault("total_channels", fleet["channels_total"])
+        enriched_summary.setdefault("live_signal_channels", fleet["channels_online"])
+        enriched_summary["total_storage_tb"] = fleet["total_storage_tb"]
+        enriched_summary["channel_availability_pct"] = fleet["channel_availability_pct"]
+        enriched_summary["device_availability_pct"] = fleet["device_availability_pct"]
 
     out["cached_fallback"] = cached
     out["summary"] = enriched_summary
     out["devices"] = hik.get("devices") or []
     out["data_provenance"] = {
         "source": prov_src,
+        "is_live": prov_src == "live_nvr_telemetry",
+        "is_stale": cached,
         "cached_fallback": cached,
         "synced_at": fleet["synced_at"],
         "last_sync_error": fleet["last_sync_error"],
+        "total_devices": None if is_unavailable else fleet["devices_total"],
+        "online_devices": None if is_unavailable else fleet["devices_online"],
+        "total_channels": None if is_unavailable else fleet["channels_total"],
+        "live_signal_channels": None if is_unavailable else fleet["channels_online"],
         "sections": {
             "hikconnect": {"telemetry_source": prov_src, "cached_fallback": cached},
             "devices": {"telemetry_source": prov_src},

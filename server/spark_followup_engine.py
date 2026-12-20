@@ -700,7 +700,8 @@ def run_auto_chase_ladder(now_ts: float | None = None, dry_run: bool = False) ->
     )
     rows = c.execute(
         "SELECT id, who, what, deadline, company, status, notes FROM followups "
-        "WHERE status IN ('open', 'pending') AND notes LIKE '%AUTO-CHASE=ON%'"
+        "WHERE status IN ('open', 'pending') AND notes LIKE '%AUTO-CHASE=ON%' "
+        "AND notes NOT LIKE '%AUTO-CHASE=OFF%'"
     ).fetchall()
     actions = []
     for r in rows:
@@ -722,10 +723,14 @@ def run_auto_chase_ladder(now_ts: float | None = None, dry_run: bool = False) ->
             continue
 
         m_ch = re.search(r"Canal=([A-Z]+)", notes)
-        ch_raw = (m_ch.group(1).lower() if m_ch else "telegram")
+        ch_raw = (m_ch.group(1).lower() if m_ch else "")
         m_ct = re.search(r"Contacto=([^\]]+)", notes)
         contact_target = (m_ct.group(1).strip() if m_ct else "").strip()
-        dispatch_ch = "sms" if ch_raw == "sms" and contact_target.startswith("+") else "telegram"
+        if ch_raw not in ("sms", "whatsapp", "telegram"):
+            actions.append({"followup_id": fid, "stage": target_stage, "channel": ch_raw, "delivered": False, "suppressed": True, "reason": "invalid_channel"})
+            continue
+        # Strictly preserve approved channel — NEVER silently reroute WhatsApp to Telegram!
+        dispatch_ch = ch_raw
 
         if target_stage == 1:
             msg = f"⚡ Seguimiento automático ({fid}) para {who}: ¿cómo avanzamos con «{what[:120]}»?"
@@ -739,32 +744,49 @@ def run_auto_chase_ladder(now_ts: float | None = None, dry_run: bool = False) ->
             dispatch_ch = "telegram"
             contact_target = "7838956683"
 
-        delivered = False
+        # Fail-closed pause guard: ANY exception reading pause state suppresses outbound dispatch!
         try:
             import alerts_pause as _ap
-            _push_paused = _ap.is_auto_push_paused()
+            _push_paused = bool(_ap.is_auto_push_paused())
         except Exception:
-            _push_paused = False
-        if not dry_run and not _push_paused:
-            try:
+            _push_paused = True
+
+        if dry_run:
+            actions.append({"followup_id": fid, "stage": target_stage, "channel": dispatch_ch, "delivered": False, "dry_run": True, "suppressed": bool(_push_paused)})
+            continue
+        if _push_paused:
+            actions.append({"followup_id": fid, "stage": target_stage, "channel": dispatch_ch, "delivered": False, "suppressed": True, "reason": "auto_push_paused"})
+            continue
+
+        delivered = False
+        try:
+            if dispatch_ch == "whatsapp":
+                import meta_whatsapp
+                wa_res = meta_whatsapp.approve_and_send_reply(target=contact_target, reply_text=msg, human_delay_sec=0)
+                delivered = bool(wa_res and wa_res.get("ok"))
+            else:
                 import text_messaging
                 res = text_messaging.send_text_message(
-                    to_phone=contact_target or "7838956683",
+                    to_phone=contact_target,
                     message=msg,
                     company=company if company != "all" else "espacios_importados",
                     channel=dispatch_ch,
                     contact_name=who,
                 )
                 delivered = bool(res.get("ok"))
-            except Exception:
-                delivered = False
+        except Exception:
+            delivered = False
+
+        if not delivered:
+            actions.append({"followup_id": fid, "stage": target_stage, "channel": dispatch_ch, "delivered": False, "suppressed": False, "reason": "dispatch_failed"})
+            continue
 
         c.execute(
             """INSERT INTO auto_chase_log(followup_id, stage, last_chased_at, last_channel, notes)
                VALUES(?,?,?,?,?)
                ON CONFLICT(followup_id) DO UPDATE SET stage=excluded.stage, last_chased_at=excluded.last_chased_at,
                last_channel=excluded.last_channel, notes=excluded.notes""",
-            (fid, target_stage, now, dispatch_ch, f"delivered={delivered}"),
+            (fid, target_stage, now, dispatch_ch, "delivered=True"),
         )
         c.commit()
         _upsert_spark(
@@ -778,7 +800,7 @@ def run_auto_chase_ladder(now_ts: float | None = None, dry_run: bool = False) ->
             draft_text=msg,
             due_at=datetime.fromtimestamp(now).strftime("%Y-%m-%d"),
         )
-        actions.append({"followup_id": fid, "stage": target_stage, "channel": dispatch_ch, "delivered": delivered})
+        actions.append({"followup_id": fid, "stage": target_stage, "channel": dispatch_ch, "delivered": True})
     c.close()
     return {"ok": True, "chased": len(actions), "actions": actions}
 
@@ -833,25 +855,34 @@ def push_upcoming_meeting_dossiers(now_dt: datetime | None = None, dry_run: bool
             if rel_emails:
                 msg_lines.append(f"• Correos recientes vinculados: {len(rel_emails)}")
             msg_txt = "\n".join(msg_lines)
-            delivered = False
+            # Fail-closed pause guard: ANY exception reading pause state suppresses push!
             try:
                 import alerts_pause as _ap2
-                _dossier_paused = _ap2.is_auto_push_paused()
+                _dossier_paused = bool(_ap2.is_auto_push_paused())
             except Exception:
-                _dossier_paused = False
-            if not dry_run and not _dossier_paused:
-                try:
-                    import text_messaging
-                    res = text_messaging.send_text_message(
-                        to_phone="7838956683",
-                        message=msg_txt,
-                        company=str(ev.get("company") or "espacios_importados"),
-                        channel="telegram",
-                        contact_name="Juan David García (CEO)",
-                    )
-                    delivered = bool(res.get("ok"))
-                except Exception:
-                    delivered = False
+                _dossier_paused = True
+            if dry_run:
+                pushed.append({"event_key": ekey, "title": ev_title, "mins_until": round(mins_until, 1), "delivered": False, "dry_run": True, "suppressed": bool(_dossier_paused)})
+                continue
+            if _dossier_paused:
+                pushed.append({"event_key": ekey, "title": ev_title, "mins_until": round(mins_until, 1), "delivered": False, "suppressed": True, "reason": "auto_push_paused"})
+                continue
+            delivered = False
+            try:
+                import text_messaging
+                res = text_messaging.send_text_message(
+                    to_phone="7838956683",
+                    message=msg_txt,
+                    company=str(ev.get("company") or "espacios_importados"),
+                    channel="telegram",
+                    contact_name="Juan David García (CEO)",
+                )
+                delivered = bool(res.get("ok"))
+            except Exception:
+                delivered = False
+            if not delivered:
+                pushed.append({"event_key": ekey, "title": ev_title, "mins_until": round(mins_until, 1), "delivered": False, "suppressed": False, "reason": "dispatch_failed"})
+                continue
             c.execute("INSERT OR IGNORE INTO meeting_dossier_sent(event_key, sent_at, title) VALUES(?,?,?)", (ekey, time.time(), ev_title))
             c.commit()
             _upsert_spark(
@@ -865,7 +896,7 @@ def push_upcoming_meeting_dossiers(now_dt: datetime | None = None, dry_run: bool
                 draft_text=msg_txt,
                 due_at=today_s,
             )
-            pushed.append({"event_key": ekey, "title": ev_title, "mins_until": round(mins_until, 1), "delivered": delivered})
+            pushed.append({"event_key": ekey, "title": ev_title, "mins_until": round(mins_until, 1), "delivered": True})
     finally:
         c.close()
     return {"ok": True, "pushed": len(pushed), "items": pushed}
@@ -2354,8 +2385,8 @@ def handle_live_turn(command: str, channel: str = "chat", lang: str = "es", samp
     import outbound_auth as _oa
     cmd_head_clean, cmd_body_verbatim = _oa.split_instruction_and_body(cmd)
     tc = classified.get("target_contact") or {}
-    tc_clean_name = str(tc.get("name") or "").split("(")[0].strip()
-    tc_hint = " ".join(x for x in (cmd_head_clean, tc_clean_name, str(tc.get("email") or "")) if x)
+    # Resolve contact strictly from the user's original header — never mix model-suggested names/emails!
+    tc_hint = cmd_head_clean
 
     if intent == "autofill_calendar":
         import unified_life_os
@@ -2675,7 +2706,8 @@ def handle_live_turn(command: str, channel: str = "chat", lang: str = "es", samp
                 )
                 action = "needs_message_body"
             else:
-                msg_body = raw_t_msg or extracted_body or cmd_body_verbatim or cmd
+                # Prefer supplied verbatim body so classifier output can NEVER replace dictated text!
+                msg_body = cmd_body_verbatim or extracted_body or raw_t_msg or cmd
                 is_draft_only = bool(auth["is_draft"])
                 req_ch = str(auth["channel"])
                 disp = _dispatch_to_channel(

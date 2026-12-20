@@ -1169,7 +1169,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, {
                 "ok": True,
                 "service": "la-jefatura-suite",
-                "version": "20261220d",
+                "version": "20261220e",
                 "commit_sha": commit_sha,
                 "deployment_id": os.environ.get("RAILWAY_DEPLOYMENT_ID", ""),
                 "port": PORT,
@@ -1183,7 +1183,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, {
                 "ok": True,
                 "service": "la-jefatura-suite",
-                "version": "20261220d",
+                "version": "20261220e",
                 "commit_sha": commit_sha,
                 "deployment_id": os.environ.get("RAILWAY_DEPLOYMENT_ID", ""),
                 "ts": time.time(),
@@ -2381,7 +2381,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             who = str(body.get("who") or "Equipo").strip()
             raw_contact = str(body.get("contact") or "").strip()
             raw_msg = str(body.get("message") or "").strip()
-            raw_ch = str(body.get("channel") or "telegram").strip().lower()
+            raw_ch = str(body.get("channel") or "").strip().lower()
             auto_chase = bool(body.get("auto_chase", True))
             val = outbound_auth.validate_delegation_request(raw_ch, raw_contact, raw_msg)
             if not val["ok"]:
@@ -2400,18 +2400,19 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             now_s = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             due_s = (datetime.datetime.now() + datetime.timedelta(hours=2)).strftime("%Y-%m-%d %H:%M")
             fid = "F-" + uuid.uuid4().hex[:8]
-            chase_note = f"[AUTO-CHASE={'ON' if auto_chase else 'OFF'} · Canal={ch.upper()} · Contacto={contact}] {msg_txt[:220]}"
+            # Store non-actionable initial state (AUTO-CHASE=OFF); enable ONLY after confirmed dispatch + receipt link!
+            init_note = f"[AUTO-CHASE=OFF · Canal={ch.upper()} · Contacto={contact}] {msg_txt[:220]}"
+            db_p = os.environ.get("MC_DB_PATH") or os.path.join(ROOT, "data", "mc.db")
             try:
-                knowledge_store.add_task(f"[{co.upper()}] {who}: {msg_txt[:110]}", company=co, owner=who, due=due_s[:10], severity="high", notes=chase_note)
+                knowledge_store.add_task(f"[{co.upper()}] {who}: {msg_txt[:110]}", company=co, owner=who, due=due_s[:10], severity="high", notes=init_note)
             except Exception:
                 pass
             try:
                 import sqlite3
-                db_p = os.environ.get("MC_DB_PATH") or os.path.join(ROOT, "data", "mc.db")
                 with sqlite3.connect(db_p, timeout=20.0) as conn:
                     conn.execute("CREATE TABLE IF NOT EXISTS followups (id TEXT PRIMARY KEY, who TEXT, what TEXT, deadline TEXT, company TEXT, status TEXT, notes TEXT, created_at TEXT)")
                     conn.execute("INSERT OR IGNORE INTO followups (id, who, what, deadline, company, status, notes, created_at) VALUES (?,?,?,?,?,?,?,?)",
-                                 (fid, f"{who} ({contact})", msg_txt[:220], due_s, co, "open", chase_note, now_s))
+                                 (fid, f"{who} ({contact})", msg_txt[:220], due_s, co, "awaiting_dispatch", init_note, now_s))
                     conn.commit()
             except Exception:
                 pass
@@ -2420,6 +2421,8 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             dispatch_detail = ""
             dispatch_err = ""
             outbound_id = None
+            final_fu_status = "failed_delivery"
+            link_ok = True
             if ch == "call":
                 c_res = voice_calls_engine.initiate_ai_phone_call(contact_name=who, to_phone=contact, objective=msg_txt, company=co, auto_execute=True)
                 dispatch_ok = bool(c_res.get("ok"))
@@ -2435,10 +2438,25 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                 dispatch_err = "" if dispatch_ok else str((s_res.get("gateway") or {}).get("error") or s_res.get("error") or "sms_failed")
                 if dispatch_ok and outbound_id:
                     try:
-                        text_messaging.link_sms_followup(int(outbound_id), fid)
-                    except Exception:
-                        pass
-                dispatch_detail = f"SMS {dispatch_status} a {contact}" if dispatch_ok else f"SMS no entregado ({dispatch_err}); seguimiento {fid} guardado (sin reenvío automático)"
+                        link_res = text_messaging.link_sms_followup(int(outbound_id), fid)
+                    except Exception as _lnk_exc:
+                        link_res = {"ok": False, "error": str(_lnk_exc)}
+                    if not link_res.get("ok"):
+                        link_ok = False
+                        dispatch_ok = False
+                        dispatch_status = "suspended_link_error"
+                        dispatch_err = str(link_res.get("error") or "receipt_link_failed")
+                        final_fu_status = "suspended_link_error"
+                    elif link_res.get("reconciled_failed"):
+                        dispatch_ok = False
+                        dispatch_status = "failed"
+                        dispatch_err = "carrier_failed_before_link"
+                        final_fu_status = "failed_delivery"
+                dispatch_detail = (
+                    f"SMS {dispatch_status} a {contact}"
+                    if dispatch_ok
+                    else f"SMS no entregado ({dispatch_err}); seguimiento {fid} detenido ({final_fu_status}, sin reenvío automático)"
+                )
             elif ch == "whatsapp":
                 try:
                     import meta_whatsapp
@@ -2456,7 +2474,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                 dispatch_ok = bool(e_id)
                 dispatch_status = "sent" if dispatch_ok else "failed"
                 dispatch_err = "" if dispatch_ok else "email_send_failed"
-                dispatch_detail = f"Correo enviado a {contact}" if dispatch_ok else f"Correo no enviado a {contact}; seguimiento {fid} guardado"
+                dispatch_detail = f"Correo enviado a {contact}" if dispatch_ok else f"Correo no enviado a {contact}; seguimiento {fid} detenido"
             else:  # telegram ONLY
                 t_res = text_messaging.send_text_message(to_phone=contact, message=f"⚡ [{co.upper()}] Para {who}:\n{msg_txt}", contact_name=who, company=co, channel="telegram")
                 t_st = str(t_res.get("status") or "").strip().lower()
@@ -2464,7 +2482,25 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                 dispatch_status = t_st if t_st else ("sent" if dispatch_ok else "failed")
                 outbound_id = t_res.get("id")
                 dispatch_err = "" if dispatch_ok else str((t_res.get("gateway") or {}).get("error") or t_res.get("error") or "telegram_failed")
-                dispatch_detail = f"Telegram enviado a {contact}" if dispatch_ok else f"Telegram no entregado ({dispatch_err}); seguimiento {fid} guardado"
+                dispatch_detail = f"Telegram enviado a {contact}" if dispatch_ok else f"Telegram no entregado ({dispatch_err}); seguimiento {fid} detenido"
+            final_auto_chase = bool(dispatch_ok and link_ok and auto_chase)
+            final_note = f"[AUTO-CHASE={'ON' if final_auto_chase else 'OFF'} · Canal={ch.upper()} · Contacto={contact}] {msg_txt[:220]}"
+            try:
+                import sqlite3
+                with sqlite3.connect(db_p, timeout=20.0) as conn:
+                    if dispatch_ok and link_ok:
+                        conn.execute(
+                            "UPDATE followups SET status='open', notes=? WHERE id=? AND status='awaiting_dispatch'",
+                            (final_note, fid),
+                        )
+                    else:
+                        conn.execute(
+                            "UPDATE followups SET status=?, notes=? WHERE id=? AND status IN ('awaiting_dispatch','open','pending')",
+                            (final_fu_status, final_note, fid),
+                        )
+                    conn.commit()
+            except Exception:
+                pass
             try:
                 import audit_ledger
                 aud_cat = ("call" if ch == "call" else "sent") if dispatch_ok else "change"
@@ -2491,10 +2527,10 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                 "to": contact,
                 "outbound_id": outbound_id,
                 "followup_id": fid,
-                "auto_chase": False if not dispatch_ok else auto_chase,
+                "auto_chase": final_auto_chase,
                 "error": dispatch_err,
                 "summary": (
-                    f"✅ {dispatch_detail} · Seguimiento {fid} registrado ({'Auto-reenvío ON' if auto_chase else 'Manual'})."
+                    f"✅ {dispatch_detail} · Seguimiento {fid} registrado ({'Auto-reenvío ON' if final_auto_chase else 'Manual'})."
                     if dispatch_ok
                     else f"❌ {dispatch_detail}."
                 ),
