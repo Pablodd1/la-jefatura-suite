@@ -1614,7 +1614,14 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             hints = body.get("style_hints", "")
             self._send(200, comms_brain.create_draft(tid, channel=ch, style_hints=hints))
         elif path == "/api/comms/revise":
-            did = int(body.get("draft_id", 0))
+            try:
+                did = int(body.get("draft_id") or 0)
+            except (TypeError, ValueError):
+                self._send(400, {"ok": False, "error": "invalid_draft_id"})
+                return
+            if did <= 0:
+                self._send(400, {"ok": False, "error": "invalid_draft_id"})
+                return
             new_body = body.get("body", "")
             behavior_brain.record_event("typing", f"draft_edit_{did}", {"len": len(new_body)})
             self._send(200, comms_brain.revise(did, new_body, actor="jasmel", reason="owner_edit"))
@@ -1737,29 +1744,37 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                 to_email=body.get("to_email", ""),
             ))
         elif path == "/api/comms/approve_send":
-            did = int(body.get("draft_id", 0))
+            try:
+                did = int(body.get("draft_id") or 0)
+            except (TypeError, ValueError):
+                self._send(400, {"ok": False, "error": "invalid_draft_id"})
+                return
+            if did <= 0:
+                self._send(400, {"ok": False, "error": "invalid_draft_id"})
+                return
             edited_body = body.get("body")
-            if edited_body and did:
+            if edited_body:
                 try:
                     comms_brain.revise(did, str(edited_body), actor="juan_ceo", reason="owner_edit_before_send")
                 except Exception:
                     pass
             behavior_brain.record_event("click", f"approve_send_draft_{did}", {"draft_id": did})
             c_out = comms_brain.approve_and_send(did, approver="juan_ceo")
-            try:
-                import spark_followup_engine
-                mon = spark_followup_engine.log_and_arm_followup(
-                    channel=str(c_out.get("channel") or "email"),
-                    target=str(c_out.get("to") or body.get("target") or f"Draft #{did}"),
-                    message=str(edited_body or c_out.get("body") or c_out.get("summary") or f"Borrador #{did}"),
-                    summary=str(c_out.get("status") or "enviado"),
-                    kind="comms_draft",
-                    entity_id=str(did),
-                )
-                c_out.update(mon)
-            except Exception:
-                pass
-            self._send(200, c_out)
+            if c_out.get("ok") and str(c_out.get("status") or "").lower() in ("sent", "accepted", "delivered"):
+                try:
+                    import spark_followup_engine
+                    mon = spark_followup_engine.log_and_arm_followup(
+                        channel=str(c_out.get("channel") or "email"),
+                        target=str(c_out.get("to") or body.get("target") or f"Draft #{did}"),
+                        message=str(edited_body or c_out.get("body") or c_out.get("summary") or f"Borrador #{did}"),
+                        summary=str(c_out.get("status") or "enviado"),
+                        kind="comms_draft",
+                        entity_id=str(did),
+                    )
+                    c_out.update(mon)
+                except Exception:
+                    pass
+            self._send(200 if c_out.get("ok") else 400, c_out)
         elif path in ("/api/texts/draft", "/api/telegram/draft"):
             self._send(200, text_messaging.create_outgoing_text_draft(
                 contact_name=body.get("contact_name", "Contacto"),
@@ -1770,10 +1785,24 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                 auto_send=bool(body.get("auto_send", False)),
             ))
         elif path in ("/api/texts/edit", "/api/telegram/edit"):
-            mid = int(body.get("id") or body.get("message_id") or 0)
+            try:
+                mid = int(body.get("id") or body.get("message_id") or 0)
+            except (TypeError, ValueError):
+                self._send(400, {"ok": False, "error": "invalid_message_id"})
+                return
+            if mid <= 0:
+                self._send(400, {"ok": False, "error": "invalid_message_id"})
+                return
             self._send(200, text_messaging.update_text_draft(mid, body.get("body") or body.get("ai_draft_reply") or ""))
         elif path in ("/api/texts/approve_send", "/api/telegram/approve_send"):
-            mid = int(body.get("id") or body.get("message_id") or 0)
+            try:
+                mid = int(body.get("id") or body.get("message_id") or 0)
+            except (TypeError, ValueError):
+                self._send(400, {"ok": False, "error": "invalid_message_id"})
+                return
+            if mid <= 0:
+                self._send(400, {"ok": False, "error": "invalid_message_id"})
+                return
             edited = body.get("body") if "body" in body else None
             t_out = text_messaging.approve_text_draft(mid, edited_text=edited)
             if t_out.get("ok") and str(t_out.get("status") or "").lower() in ("sent", "accepted", "delivered"):
