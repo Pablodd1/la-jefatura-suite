@@ -2883,7 +2883,7 @@
                   <h4 style="margin:0">⚡ Bienestar Personal Minimalista · Macros, HRV, Readiness &amp; Descanso</h4>
                   <div class="muted" style="font-size:11.5px;margin-top:2px">${well.has_baseline ? `Baselines activos (${esc((wProf.wearable_source || "manual").toUpperCase())}) · Meta Sueño ${esc(fmtNum(wProf.sleep_target_h, "h"))} · Quiet ${esc(fmtNum(wProf.quiet_time_target_min, "m"))} · Leer ${esc(fmtNum(wProf.read_target_min, "m"))} · Relax ${esc(fmtNum(wProf.relax_target_min, "m"))}` : "Aún sin baselines guardados — configúralos en Conexiones para personalizar tu Readiness."}</div>
                 </div>
-                <a class="lj-mini-btn" href="/conectar.html#wellnessBaselines" target="_blank" style="text-decoration:none">⚙️ Baselines en Conexiones ↗</a>
+                <a class="lj-mini-btn" href="/conectar#wellnessBaselines" target="_blank" style="text-decoration:none">⚙️ Baselines en Conexiones ↗</a>
               </div>
               <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:6px">
                 <input id="ljWlProt" type="number" step="1" min="0" class="lj-search-in" value="${wToday.protein_g ?? ""}" placeholder="Proteína (g)">
