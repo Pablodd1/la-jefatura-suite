@@ -1204,7 +1204,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, {
                 "ok": True,
                 "service": "la-jefatura-suite",
-                "version": "20261220j",
+                "version": "20261220k",
                 "commit_sha": commit_sha,
                 "deployment_id": os.environ.get("RAILWAY_DEPLOYMENT_ID", ""),
                 "port": PORT,
@@ -1218,7 +1218,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, {
                 "ok": True,
                 "service": "la-jefatura-suite",
-                "version": "20261220j",
+                "version": "20261220k",
                 "commit_sha": commit_sha,
                 "deployment_id": os.environ.get("RAILWAY_DEPLOYMENT_ID", ""),
                 "ts": time.time(),

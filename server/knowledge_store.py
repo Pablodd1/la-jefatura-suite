@@ -88,14 +88,16 @@ def add_note(text: str, source: str = "voice", company: str = "all") -> dict:
 
 
 def add_task(title: str, company: str = "all", owner: str = "CEO", due: str = "",
-             severity: str = "medium", source: str = "voice") -> dict:
+             severity: str = "medium", source: str = "voice", notes: str = "") -> dict:
     title = _clean(title, 500)
     if not title:
         return {"ok": False, "error": "empty task"}
+    clean_notes = _clean(notes, 600)
+    meta_notes = f"source:{source} | {clean_notes}" if clean_notes else f"source:{source}"
     tid = "T-" + uuid.uuid4().hex[:8]
     c = _db()
     c.execute("INSERT INTO tasks VALUES(?,?,?,?,?,?,?,?,?)",
-              (tid, title, company, owner, due, "pending", severity, f"source:{source}", None))
+              (tid, title, company, owner, due, "pending", severity, meta_notes, None))
     c.commit(); c.close()
     return {"ok": True, "id": tid, "title": title}
 

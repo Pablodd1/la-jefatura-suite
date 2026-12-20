@@ -126,6 +126,7 @@
   /* Comms Draft Cards */
   .draft-card{background:rgba(7,11,20,.55);border:1px solid var(--hair);border-radius:12px;padding:14px;margin-bottom:12px}
   .draft-card.sent{border-color:rgba(61,220,132,.35);background:rgba(61,220,132,.04)}
+.draft-card.held{border-color:rgba(245,158,11,.45);background:rgba(245,158,11,.08)}
   .draft-in{font-size:12.5px;color:#cfd8ea;background:rgba(255,255,255,.04);padding:10px 12px;border-radius:8px;margin:8px 0;border-left:3px solid var(--acc2)}
   .draft-area{width:100%;min-height:86px;background:#070b14;color:var(--txt);border:1px solid rgba(255,255,255,.14);border-radius:8px;padding:10px;font-family:inherit;font-size:12.5px;line-height:1.45;resize:vertical;margin-top:6px}
   .draft-actions{display:flex;justify-content:space-between;align-items:center;margin-top:10px;flex-wrap:wrap;gap:8px}
@@ -2783,7 +2784,7 @@
   <a href="/website" target="_blank" rel="noopener" class="btn ghost sm" id="footerWebsiteBtn" style="text-decoration:none" title="Abrir Sitio Web Oficial de La Jefatura">🌐 Sitio Web</a>
 </div>
 
-<script src="/widgets/lajefatura-widget.js?v=20261220j"></script>
+<script src="/widgets/lajefatura-widget.js?v=20261220k"></script>
 <script>
 /* ── 100% Real Audited Multi-Company Dataset (Zero Mock Data — We Are Live) ── */
 const COMPANIES = [
@@ -2841,14 +2842,22 @@ const ALERTS = [
 
 let DRAFTS_QUEUE = [];
 let _draftsSyncAttempted = false;
+function _isDraftSucceeded(d) {
+  return d && (d.status === 'SENT' || d.status === 'ACCEPTED' || d.status === 'DELIVERED');
+}
+function _isDraftHeld(d) {
+  return d && (d.status === 'SENDING' || d.status === 'NEEDS_RECONCILIATION');
+}
 function _isDraftFinalized(d) {
-  return d && (d.status === 'SENT' || d.status === 'ACCEPTED' || d.status === 'DELIVERED' || d.status === 'SENDING' || d.status === 'NEEDS_RECONCILIATION');
+  return _isDraftSucceeded(d) || _isDraftHeld(d);
 }
 function _draftStatusLabel(d, isEn) {
   if (!d) return '';
   if (d.status === 'DELIVERED') return isEn ? 'DELIVERED' : 'ENTREGADO';
   if (d.status === 'ACCEPTED') return isEn ? 'ACCEPTED (delivery pending)' : 'ACEPTADO (pendiente entrega)';
   if (d.status === 'SENT') return isEn ? 'SENT' : 'ENVIADO';
+  if (d.status === 'SENDING') return isEn ? 'SENDING' : 'ENVIANDO';
+  if (d.status === 'NEEDS_RECONCILIATION') return isEn ? 'REVIEW REQUIRED (reconcile)' : 'REVISIÓN REQUERIDA (reconciliar)';
   return d.status;
 }
 function loadServerCommsDrafts(force = false) {
@@ -4290,8 +4299,11 @@ function renderCommsTab() {
     const incTxt = isEn ? (d.incoming_en || d.incoming) : d.incoming;
     const bodyTxt = isEn ? (d.body_en || d.body) : d.body;
     const isFinal = _isDraftFinalized(d);
+    const isSuccess = _isDraftSucceeded(d);
+    const isHeld = _isDraftHeld(d);
+    const heldTagStyle = isHeld ? ' style="background:rgba(245,158,11,.16);color:#b45309;border:1px solid rgba(245,158,11,.35)"' : '';
     return `
-    <div class="draft-card ${isFinal ? 'sent' : ''}" id="draft-card-${d.draft_id}">
+    <div class="draft-card ${isSuccess ? 'sent' : (isHeld ? 'held' : '')}" id="draft-card-${d.draft_id}">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
         <div>
           <span class="tag medium">${escDraft(d.channel)}</span>
@@ -4300,7 +4312,7 @@ function renderCommsTab() {
         </div>
         <div style="display:flex;gap:6px;align-items:center">
           <span class="tag low">${isEn ? 'Version' : 'Versión'} v${d.version}</span>
-          <span class="tag ${isFinal ? 'ok' : 'high'}">${escDraft(_draftStatusLabel(d, isEn))}</span>
+          <span class="tag ${isSuccess ? 'ok' : (isHeld ? 'medium' : 'high')}"${heldTagStyle}>${escDraft(_draftStatusLabel(d, isEn))}</span>
         </div>
       </div>
       <div class="draft-in"><b>${isEn ? 'Incoming message:' : 'Mensaje recibido:'}</b> ${escDraft(incTxt)}</div>
@@ -4313,7 +4325,7 @@ function renderCommsTab() {
           ${!isFinal && d.server_backed ? `
             <button class="btn ghost sm" onclick="saveDraftEdit(${d.draft_id})">${isEn ? 'Save Edit (Train Voice)' : 'Guardar Edición (Entrenar Voz)'}</button>
             <button class="btn sm" id="approve-btn-${d.draft_id}" onclick="approveAndSendDraft(${d.draft_id})">${isEn ? 'Approve & Send Directly' : 'Aprobar y Enviar Directo'}</button>
-          ` : (isFinal ? `<span class="tag ok">${escDraft(_draftStatusLabel(d, isEn))}</span>` : `<span class="tag medium">${isEn ? 'Preview only' : 'Solo vista previa'}</span>`)}
+          ` : (isFinal ? `<span class="tag ${isSuccess ? 'ok' : 'medium'}"${heldTagStyle}>${escDraft(_draftStatusLabel(d, isEn))}</span>` : `<span class="tag medium">${isEn ? 'Preview only' : 'Solo vista previa'}</span>`)}
         </div>
       </div>
     </div>
@@ -9057,7 +9069,7 @@ setTimeout(() => {
   }
 })();
 </script>
-<script src="/widgets/ceo-splash-3d.js?v=20261220j"></script>
+<script src="/widgets/ceo-splash-3d.js?v=20261220k"></script>
 <script src="/widgets/live-review-beacon.js?v=1"></script>
 <style id="lj5themes">
 html[data-theme="swiss"]:root,html[data-theme="swiss"] body,html[data-theme="swiss"] body.ardena-light-glass{--bg:#f5f6f8 !important;--panel:#ffffff !important;--panel2:#f8f9fb !important;--panel3:#eef1f5 !important;--inset:#eef1f5 !important;--hair:rgba(15,23,42,.12) !important;--txt:#0f172a !important;--txt2:#334155 !important;--dim:#475569 !important;--acc:#0284c7 !important;--ok:#059669 !important;--warn:#d97706 !important;--crit:#dc2626 !important;--onacc:#ffffff !important;--hdr:rgba(255,255,255,.96) !important;--acc2:#0284c7 !important;--nav:rgba(255,255,255,.96) !important;--vio:#eef1f5 !important;}
@@ -9595,12 +9607,12 @@ code,pre,.lj-kbd{font-family:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,
   else window.loadCameraCvDeepPanel();
 })();
 </script>
-<script src="/widgets/spark-copilot.js?v=20261220j"></script>
-<script src="/widgets/clean-workspace-ui.js?v=20261220j"></script>
+<script src="/widgets/spark-copilot.js?v=20261220k"></script>
+<script src="/widgets/clean-workspace-ui.js?v=20261220k"></script>
 <script src="/widgets/yellow-note-and-web-skill.js?v=20261216a"></script>
 <script>
 (function(){
-  var CUR_VER = '20261220j';
+  var CUR_VER = '20261220k';
   window.__LJ_BUILD_VER = CUR_VER;
   function _checkPortalBuild(){
     try {

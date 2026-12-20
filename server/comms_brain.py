@@ -106,7 +106,8 @@ def _migrate(c):
     cols = {r[1] for r in c.execute("PRAGMA table_info(drafts)")}
     for col, ddl in [("version", "ALTER TABLE drafts ADD COLUMN version INT DEFAULT 1"),
                      ("approved_by", "ALTER TABLE drafts ADD COLUMN approved_by TEXT"),
-                     ("approval_ts", "ALTER TABLE drafts ADD COLUMN approval_ts REAL")]:
+                     ("approval_ts", "ALTER TABLE drafts ADD COLUMN approval_ts REAL"),
+                     ("destination_id", "ALTER TABLE drafts ADD COLUMN destination_id TEXT DEFAULT ''")]:
         if col not in cols:
             c.execute(ddl)
             c.commit()
@@ -354,9 +355,54 @@ def _compose(incoming, thread_msgs, prof, hints):
     return body
 
 
-def create_draft(thread_id, channel="gmail", tenant="default", style_hints=""):
+def _read_mode_conn(conn, tenant="default"):
+    """Read operating mode strictly inside caller's write transaction; fail closed on unreadable/missing."""
+    try:
+        row = conn.execute("SELECT mode FROM org_settings WHERE tenant=?", (tenant,)).fetchone()
+    except Exception:
+        return None
+    if not row or not row[0]:
+        return "B"
+    m = str(row[0]).strip().upper()
+    return m if m in MODES else None
+
+
+_EMAIL_CHANNELS = {"gmail", "email", "hotmail", "outlook", "hostinger"}
+_SUPPORTED_CHANNELS = _EMAIL_CHANNELS | {"telegram", "whatsapp"}
+
+
+def _resolve_verified_destination(channel: str, to_addr: str, destination_id: str = ""):
+    """Validate channel and exact transport destination BEFORE creating an operation or calling any provider.
+    Never substitutes a default chat ID or routes unknown channels to Telegram."""
+    ch = str(channel or "").strip().lower()
+    if ch not in _SUPPORTED_CHANNELS:
+        return None, f"unsupported_channel:{ch or 'empty'}"
+    dest = str(destination_id or "").strip() or str(to_addr or "").strip()
+    if ch in _EMAIL_CHANNELS:
+        m = re.search(r"([a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+)", str(to_addr or "").strip() or dest)
+        if not m:
+            return None, "invalid_email_destination"
+        return m.group(1), ""
+    if ch == "telegram":
+        if not re.fullmatch(r"-?\d+", dest):
+            return None, "invalid_telegram_chat_id"
+        return dest, ""
+    if ch == "whatsapp":
+        if not dest:
+            return None, "missing_whatsapp_chat_id"
+        # Reject display-only labels (must be a real JID containing '@' or >=7 phone digits)
+        if "@" in dest:
+            return dest, ""
+        digits_only = re.sub(r"[\s+\-()]", "", dest)
+        if digits_only.isdigit() and len(digits_only) >= 7:
+            return dest, ""
+        return None, "unresolved_whatsapp_destination"
+    return None, f"unsupported_channel:{ch}"
+
+
+def create_draft(thread_id, channel="gmail", tenant="default", style_hints="", destination_id=""):
     """§7 lifecycle: DRAFT_CREATED → PENDING_REVIEW, version 1, revision row.
-    Mode A (observe) blocks drafting entirely."""
+    Mode A (observe) blocks drafting entirely. Persists verified destination_id separately from contact label."""
     if get_mode(tenant) == "A":
         audit("system", "draft_blocked_mode_A", "thread", thread_id)
         return {"ok": False, "error": "mode A (observe): drafting disabled"}
@@ -376,8 +422,8 @@ def create_draft(thread_id, channel="gmail", tenant="default", style_hints=""):
     c = _db()
     cur = c.execute(
         "INSERT INTO drafts(reply_to, channel, to_addr, body_original, status, "
-        "created_ts, version) VALUES(?,?,?,?,?,?,1)",
-        (thread_id, channel, last_in[1], body, "PENDING_REVIEW", time.time()))
+        "created_ts, version, destination_id) VALUES(?,?,?,?,?,?,1,?)",
+        (thread_id, channel, last_in[1], body, "PENDING_REVIEW", time.time(), str(destination_id or "").strip()))
     did = cur.lastrowid
     c.execute("INSERT INTO draft_revisions VALUES(NULL,?,1,?,?,?,?)",
               (did, body, "system", "draft_created", time.time()))
@@ -388,15 +434,33 @@ def create_draft(thread_id, channel="gmail", tenant="default", style_hints=""):
 
 
 def _is_ambiguous_send_error(exc: Exception) -> bool:
-    """Return True when a transport failure may have occurred after dispatch (hold for reconciliation)."""
+    """Return True when a transport failure may have occurred after dispatch (hold for reconciliation).
+    Inspects exception chain (__cause__ / __context__) and SMTP disconnect/response types."""
+    import smtplib
     import urllib.error
-    if isinstance(exc, urllib.error.HTTPError):
-        return int(getattr(exc, "code", 0) or 0) >= 500
-    if isinstance(exc, (TimeoutError, ConnectionError, urllib.error.URLError)):
-        return True
-    msg = str(exc or "").lower()
-    if any(k in msg for k in ("timed out", "timeout", "connection reset", "broken pipe", "remote end closed", "eof occurred")):
-        return True
+    cur = exc
+    for _ in range(4):
+        if cur is None:
+            break
+        if getattr(cur, "submission_attempted", False) is True:
+            return True
+        if isinstance(cur, (TimeoutError, ConnectionError, smtplib.SMTPServerDisconnected)):
+            return True
+        if isinstance(cur, smtplib.SMTPResponseException):
+            return True
+        if isinstance(cur, urllib.error.HTTPError):
+            if int(getattr(cur, "code", 0) or 0) >= 500:
+                return True
+        elif isinstance(cur, urllib.error.URLError):
+            return True
+        msg = str(cur or "").lower()
+        if any(k in msg for k in (
+            "timed out", "timeout", "connection reset", "broken pipe", "remote end closed",
+            "eof occurred", "smtpserverdisconnected", "connection unexpectedly closed",
+            "server disconnected", "uncertain outcome", "ambiguous",
+        )):
+            return True
+        cur = getattr(cur, "__cause__", None) or getattr(cur, "__context__", None)
     return False
 
 
@@ -496,22 +560,51 @@ def approve(draft_id, approver, expected_version=None):
     return {"ok": True, "version": v, "note": "approval binds to this version; any edit voids it"}
 
 
-def reject(draft_id, approver, reason=""):
+def _transition_draft_status(draft_id, approver, target_status, success_action, refused_action, meta):
+    """Conditionally transition draft status inside BEGIN IMMEDIATE; log success ONLY if rowcount == 1."""
     c = _db()
-    c.execute("UPDATE drafts SET status='REJECTED' WHERE id=? AND status NOT IN ('SENT','FAILED','SENDING','NEEDS_RECONCILIATION')",
-              (draft_id,))
-    c.commit(); c.close()
-    audit(approver, "draft_rejected", "draft", draft_id, {"reason": reason})
-    return {"ok": True, "status": "REJECTED"}
+    try:
+        c.execute("BEGIN IMMEDIATE")
+        row = c.execute("SELECT status FROM drafts WHERE id=?", (draft_id,)).fetchone()
+        if not row:
+            c.rollback()
+            return {"ok": False, "error": "draft not found", "conflict": False}
+        cur_st = str(row[0] or "")
+        cur = c.execute(
+            "UPDATE drafts SET status=? WHERE id=? AND status NOT IN ('SENT','FAILED','SENDING','NEEDS_RECONCILIATION')",
+            (target_status, draft_id),
+        )
+        now = time.time()
+        if cur.rowcount != 1:
+            c.execute(
+                "INSERT INTO audit_events VALUES(NULL,?,?,?,?,?,?)",
+                (approver, refused_action, "draft", str(draft_id),
+                 json.dumps({**meta, "current_status": cur_st}, ensure_ascii=False), now),
+            )
+            c.commit()
+            return {"ok": False, "conflict": True, "error": f"cannot_{target_status.lower()}_status_{cur_st}", "status": cur_st}
+        c.execute(
+            "INSERT INTO audit_events VALUES(NULL,?,?,?,?,?,?)",
+            (approver, success_action, "draft", str(draft_id), json.dumps(meta, ensure_ascii=False), now),
+        )
+        c.commit()
+        return {"ok": True, "status": target_status}
+    except Exception as exc:
+        try:
+            c.rollback()
+        except Exception:
+            pass
+        return {"ok": False, "error": f"transition_failed: {exc}"}
+    finally:
+        c.close()
+
+
+def reject(draft_id, approver, reason=""):
+    return _transition_draft_status(draft_id, approver, "REJECTED", "draft_rejected", "draft_reject_refused", {"reason": reason})
 
 
 def defer(draft_id, approver, until_ts=None):
-    c = _db()
-    c.execute("UPDATE drafts SET status='DEFERRED' WHERE id=? AND status NOT IN ('SENT','FAILED','SENDING','NEEDS_RECONCILIATION')",
-              (draft_id,))
-    c.commit(); c.close()
-    audit(approver, "draft_deferred", "draft", draft_id, {"until": until_ts})
-    return {"ok": True, "status": "DEFERRED"}
+    return _transition_draft_status(draft_id, approver, "DEFERRED", "draft_deferred", "draft_defer_refused", {"until": until_ts})
 
 
 def _dispatch_frozen_and_finalize(draft_id, op_id, thread_id, channel_snap, to_snap, subj_snap, body_snap, claimed_ver, test_label=False):
@@ -520,13 +613,20 @@ def _dispatch_frozen_and_finalize(draft_id, op_id, thread_id, channel_snap, to_s
     send_body = body_snap
     if test_label and "[TEST" not in send_body:
         send_body = send_body + "\n\n[TEST — La Jefatura e2e pipeline]"
+    ch_low = str(channel_snap or "").strip().lower()
     try:
-        if channel_snap in ("gmail", "email", "hotmail", "outlook", "hostinger"):
-            provider_id = _send_email_transport(to_snap, subj_snap, send_body, provider=channel_snap)
-        elif channel_snap == "telegram":
+        if ch_low in _EMAIL_CHANNELS:
+            provider_id = _send_email_transport(to_snap, subj_snap, send_body, provider=ch_low)
+        elif ch_low == "telegram":
             provider_id = _send_telegram(to_snap, send_body)
+        elif ch_low == "whatsapp":
+            import meta_whatsapp
+            wa_res = meta_whatsapp.approve_and_send_reply(chat_id=to_snap, reply_text=send_body, draft_id=draft_id)
+            if not isinstance(wa_res, dict) or not wa_res.get("ok"):
+                raise RuntimeError((wa_res or {}).get("error") or "whatsapp_send_failed")
+            provider_id = wa_res.get("message_id") or "wa-accepted"
         else:
-            provider_id = _send_telegram(to_snap, send_body)
+            raise RuntimeError(f"unsupported_channel:{ch_low}")
         new_status = "SENT"
         action_state = "provider_accepted"
         err = None
@@ -584,26 +684,29 @@ def _dispatch_frozen_and_finalize(draft_id, op_id, thread_id, channel_snap, to_s
 
 
 def reserve_and_send(draft_id, approver="juan_ceo", tenant="default", edited_body=None, expected_version=None, test_label=False):
-    """Single atomic BEGIN IMMEDIATE transaction: validate mode+version, optionally revise, approve immutable snapshot,
-    claim status='SENDING' with rowcount==1, insert durable op_id, commit BEFORE provider I/O."""
-    mode = get_mode(tenant)
-    if mode != "C":
-        return {"ok": False, "error": f"mode_{mode}_disallows_send", "status": "blocked_by_mode", "mode": mode}
+    """Single atomic BEGIN IMMEDIATE transaction: read mode INSIDE write lock, validate channel/destination+version,
+    optionally revise, approve immutable snapshot, claim status='SENDING' with rowcount==1, insert durable op_id,
+    commit BEFORE provider I/O."""
     if edited_body is not None and (not isinstance(edited_body, str) or not edited_body.strip()):
         return {"ok": False, "error": "empty_body"}
     op_id = "OP-" + uuid.uuid4().hex[:12]
     c = _db()
     try:
         c.execute("BEGIN IMMEDIATE")
+        mode = _read_mode_conn(c, tenant)
+        if mode != "C":
+            c.rollback()
+            m_lbl = mode if mode else "unreadable"
+            return {"ok": False, "error": f"mode_{m_lbl}_disallows_send", "status": "blocked_by_mode", "mode": mode}
         row = c.execute(
-            "SELECT reply_to, channel, to_addr, body_final, body_original, version, status FROM drafts WHERE id=?",
+            "SELECT reply_to, channel, to_addr, body_final, body_original, version, status, destination_id FROM drafts WHERE id=?",
             (draft_id,),
         ).fetchone()
         if not row:
             c.rollback()
             return {"ok": False, "error": "draft not found"}
-        thread_id, ch, to_addr, b_final, b_orig, cur_ver, cur_st = (
-            str(row[0] or ""), str(row[1] or ""), str(row[2] or ""), row[3], row[4], int(row[5] or 0), str(row[6] or "")
+        thread_id, ch, to_addr, b_final, b_orig, cur_ver, cur_st, dest_id = (
+            str(row[0] or ""), str(row[1] or ""), str(row[2] or ""), row[3], row[4], int(row[5] or 0), str(row[6] or ""), str(row[7] or "")
         )
         if cur_st == "SENT":
             c.rollback()
@@ -618,6 +721,11 @@ def reserve_and_send(draft_id, approver="juan_ceo", tenant="default", edited_bod
         if expected_version is not None and cur_ver != int(expected_version):
             c.rollback()
             return {"ok": False, "conflict": True, "error": "version_conflict", "current_version": cur_ver}
+        verified_to, dest_err = _resolve_verified_destination(ch, to_addr, destination_id=dest_id)
+        if dest_err:
+            c.rollback()
+            return {"ok": False, "error": dest_err, "status": "rejected", "channel": ch}
+        ch_norm = ch.strip().lower()
         now = time.time()
         if edited_body is not None:
             claimed_ver = cur_ver + 1
@@ -647,17 +755,17 @@ def reserve_and_send(draft_id, approver="juan_ceo", tenant="default", edited_bod
             if cur.rowcount != 1:
                 c.rollback()
                 return {"ok": False, "conflict": True, "error": "send_in_flight"}
-        subj_snap = _extract_thread_subject(thread_id, conn=c) if ch in ("gmail", "email", "hotmail", "outlook", "hostinger") else ""
+        subj_snap = _extract_thread_subject(thread_id, conn=c) if ch_norm in _EMAIL_CHANNELS else ""
         c.execute("UPDATE approvals SET valid=0 WHERE draft_id=?", (draft_id,))
         c.execute(
             """INSERT INTO approvals(draft_id, draft_version, approver, ts, valid, op_id, channel_snapshot, to_addr_snapshot, body_snapshot)
                VALUES(?,?,?,?,1,?,?,?,?)""",
-            (draft_id, claimed_ver, approver, now, op_id, ch, to_addr, body_snap),
+            (draft_id, claimed_ver, approver, now, op_id, ch_norm, verified_to, body_snap),
         )
         c.execute(
             """INSERT INTO draft_send_ops(op_id, draft_id, draft_version, channel, to_addr, body_snapshot, subject_snapshot, approver, state, provider_msg_id, error, created_ts, updated_ts)
                VALUES(?,?,?,?,?,?,?,?,?,'','',?,?)""",
-            (op_id, draft_id, claimed_ver, ch, to_addr, body_snap, subj_snap, approver, "SENDING", now, now),
+            (op_id, draft_id, claimed_ver, ch_norm, verified_to, body_snap, subj_snap, approver, "SENDING", now, now),
         )
         c.commit()
     except Exception as exc:
@@ -670,40 +778,36 @@ def reserve_and_send(draft_id, approver="juan_ceo", tenant="default", edited_bod
         c.close()
     if edited_body is not None:
         learn(owner=approver if approver != "system" else "jasmel")
-    return _dispatch_frozen_and_finalize(draft_id, op_id, thread_id, ch, to_addr, subj_snap, body_snap, claimed_ver, test_label=test_label)
+    return _dispatch_frozen_and_finalize(draft_id, op_id, thread_id, ch_norm, verified_to, subj_snap, body_snap, claimed_ver, test_label=test_label)
 
 
 # ── sending: mode-gated, idempotent, verified (§7/§11/§18) ───────────────────
 def send_draft(draft_id, tenant="default", channel_override=None, test_label=True):
-    """C: send approved drafts. B: blocked (draft-only). D: refuses loudly.
-    Atomic conditional claim (status='READY_TO_SEND' & matching version) prevents duplicate concurrent sends."""
-    mode = get_mode(tenant)
-    if mode == "B":
-        return {"ok": False, "error": "mode B (draft): CEO sends manually. Switch to C to enable."}
-    if mode == "A":
-        return {"ok": False, "error": "mode A (observe): no external writes."}
-    if mode == "D":
-        c_inv = _db()
-        try:
-            c_inv.execute("UPDATE approvals SET valid=0 WHERE draft_id=?", (draft_id,))
-            c_inv.execute("UPDATE drafts SET status='DRAFT' WHERE id=? AND status='READY_TO_SEND'", (draft_id,))
-            c_inv.commit()
-        finally:
-            c_inv.close()
-        return {"ok": False, "error": "mode D requires an automation policy row (named scope, limits, expiry) — none exists.", "status": "blocked_by_mode"}
+    """C: send approved drafts. Mode read INSIDE BEGIN IMMEDIATE lock (never stale).
+    Rejects mismatched channel_override, unsupported channels, and unverified destinations."""
     op_id = "OP-" + uuid.uuid4().hex[:12]
     c = _db()
     try:
         c.execute("BEGIN IMMEDIATE")
+        mode = _read_mode_conn(c, tenant)
+        if mode == "D":
+            c.execute("UPDATE approvals SET valid=0 WHERE draft_id=?", (draft_id,))
+            c.execute("UPDATE drafts SET status='DRAFT' WHERE id=? AND status='READY_TO_SEND'", (draft_id,))
+            c.commit()
+            return {"ok": False, "error": "mode D requires an automation policy row (named scope, limits, expiry) — none exists.", "status": "blocked_by_mode"}
+        if mode != "C":
+            c.rollback()
+            m_lbl = mode if mode else "unreadable"
+            return {"ok": False, "error": f"mode_{m_lbl}_disallows_send", "status": "blocked_by_mode", "mode": mode}
         row = c.execute(
-            "SELECT reply_to, channel, to_addr, body_final, body_original, version, status FROM drafts WHERE id=?",
+            "SELECT reply_to, channel, to_addr, body_final, body_original, version, status, destination_id FROM drafts WHERE id=?",
             (draft_id,),
         ).fetchone()
         if not row:
             c.rollback()
             return {"ok": False, "error": "draft not found"}
-        thread_id, ch, to_addr, b_final, b_orig, version, status = (
-            str(row[0] or ""), str(row[1] or ""), str(row[2] or ""), row[3], row[4], int(row[5] or 0), str(row[6] or "")
+        thread_id, ch, to_addr, b_final, b_orig, version, status, dest_id = (
+            str(row[0] or ""), str(row[1] or ""), str(row[2] or ""), row[3], row[4], int(row[5] or 0), str(row[6] or ""), str(row[7] or "")
         )
         if status == "SENT":
             c.rollback()
@@ -721,6 +825,14 @@ def send_draft(draft_id, tenant="default", channel_override=None, test_label=Tru
         if not ap_row:
             c.rollback()
             return {"ok": False, "error": "no valid approval for this version"}
+        ch_snap = str(ap_row[1] or ch).strip().lower()
+        if channel_override is not None and str(channel_override).strip() and str(channel_override).strip().lower() != ch_snap:
+            c.rollback()
+            return {"ok": False, "conflict": True, "error": "channel_override_mismatch", "approved_channel": ch_snap}
+        verified_to, dest_err = _resolve_verified_destination(ch_snap, str(ap_row[2] or to_addr), destination_id=dest_id)
+        if dest_err:
+            c.rollback()
+            return {"ok": False, "error": dest_err, "status": "rejected", "channel": ch_snap}
         cur = c.execute(
             "UPDATE drafts SET status='SENDING' WHERE id=? AND version=? AND status='READY_TO_SEND'",
             (draft_id, version),
@@ -728,16 +840,14 @@ def send_draft(draft_id, tenant="default", channel_override=None, test_label=Tru
         if cur.rowcount != 1:
             c.rollback()
             return {"ok": False, "conflict": True, "error": "send_in_flight"}
-        ch_snap = str(channel_override or ap_row[1] or ch)
-        to_snap = str(ap_row[2] or to_addr)
         body_snap = str(ap_row[3] if ap_row[3] is not None else (b_final or b_orig or ""))
-        subj_snap = _extract_thread_subject(thread_id, conn=c) if ch_snap in ("gmail", "email", "hotmail", "outlook", "hostinger") else ""
+        subj_snap = _extract_thread_subject(thread_id, conn=c) if ch_snap in _EMAIL_CHANNELS else ""
         now = time.time()
         c.execute("UPDATE approvals SET op_id=? WHERE id=?", (op_id, ap_row[0]))
         c.execute(
             """INSERT INTO draft_send_ops(op_id, draft_id, draft_version, channel, to_addr, body_snapshot, subject_snapshot, approver, state, provider_msg_id, error, created_ts, updated_ts)
                VALUES(?,?,?,?,?,?,?,?,?,'','',?,?)""",
-            (op_id, draft_id, version, ch_snap, to_snap, body_snap, subj_snap, "approved", "SENDING", now, now),
+            (op_id, draft_id, version, ch_snap, verified_to, body_snap, subj_snap, "approved", "SENDING", now, now),
         )
         c.commit()
     except Exception as exc:
@@ -748,7 +858,7 @@ def send_draft(draft_id, tenant="default", channel_override=None, test_label=Tru
         return {"ok": False, "error": f"send_claim_failed: {exc}"}
     finally:
         c.close()
-    return _dispatch_frozen_and_finalize(draft_id, op_id, thread_id, ch_snap, to_snap, subj_snap, body_snap, version, test_label=test_label)
+    return _dispatch_frozen_and_finalize(draft_id, op_id, thread_id, ch_snap, verified_to, subj_snap, body_snap, version, test_label=test_label)
 
 
 def _extract_thread_subject(thread_id: str, conn=None) -> str:
@@ -828,9 +938,12 @@ def _send_email_transport(to, subject, body, provider="gmail"):
                 return res.get("provider_msg_id", "gmail-smtp-sent")
             if isinstance(res, str) and res.strip():
                 return res.strip()
+            # Gmail was selected as configured provider — NEVER silently jump to Resend/Brevo!
+            raise RuntimeError("gmail_smtp_no_provider_confirmation")
     except Exception as exc:
-        if not (BREVO_API_KEY or _load_env_secret("BREVO_API_KEY")):
-            raise RuntimeError(f"Gmail SMTP send failed: {exc}") from exc
+        # Provider already chosen; preserve exact cause/type (e.g. SmtpAmbiguousError / TimeoutError / SMTPServerDisconnected)
+        # so caller holds NEEDS_RECONCILIATION and NEVER attempts a second provider!
+        raise
 
     api_key = os.environ.get("RESEND_API_KEY") or _load_env_secret("RESEND_API_KEY")
     if api_key:
@@ -871,8 +984,9 @@ def _send_telegram(chat_id, body):
     tg_token = _load_env_secret("TELEGRAM_BOT_TOKEN") or _load_env_secret("TG_BOT_TOKEN")
     if not tg_token:
         raise RuntimeError("TG_BOT_TOKEN / TELEGRAM_BOT_TOKEN not configured in environment or .env")
-    default_chat = _load_env_secret("TG_CHAT_ID") or "7838956683"
-    target_chat = str(chat_id).strip() if str(chat_id).strip().lstrip("-").isdigit() else default_chat
+    target_chat = str(chat_id or "").strip()
+    if not re.fullmatch(r"-?\d+", target_chat):
+        raise RuntimeError("invalid_telegram_chat_id")
     req = urllib.request.Request(
         f"https://api.telegram.org/bot{tg_token}/sendMessage",
         data=json.dumps({"chat_id": target_chat, "text": body}).encode("utf-8"),

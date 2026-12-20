@@ -477,6 +477,18 @@ def sync_gmail_and_calendar(limit: int = 25, include_sent: bool = True, timeout:
     }
 
 
+class SmtpAmbiguousError(RuntimeError):
+    """Raised when SMTP submission failed after sendmail() started — outcome unknown, do NOT fall back."""
+    submission_attempted = True
+
+
+def _sendmail_strict(s, addr: str, rcpt: str, msg_str: str, label: str):
+    try:
+        s.sendmail(addr, [rcpt], msg_str)
+    except Exception as exc:
+        raise SmtpAmbiguousError(f"{label} sendmail uncertain outcome: {exc}") from exc
+
+
 def send_provider_smtp(provider: str, to_addr: str, subject: str, body: str) -> str | None:
     """Send an email via Hotmail/Outlook (STARTTLS 587) or Hostinger (SSL 465)."""
     try:
@@ -508,11 +520,11 @@ def send_provider_smtp(provider: str, to_addr: str, subject: str, body: str) -> 
         with smtplib.SMTP(smtp_host, smtp_port, timeout=20) as s:
             s.starttls(context=ctx)
             s.login(addr, pw)
-            s.sendmail(addr, [rcpt], msg.as_string())
+            _sendmail_strict(s, addr, rcpt, msg.as_string(), f"{prov}-smtp")
     else:
         with smtplib.SMTP_SSL(smtp_host, smtp_port, context=ctx, timeout=20) as s:
             s.login(addr, pw)
-            s.sendmail(addr, [rcpt], msg.as_string())
+            _sendmail_strict(s, addr, rcpt, msg.as_string(), f"{prov}-smtp")
     return f"{prov}-smtp-{int(time.time() * 1000)}"
 
 
@@ -538,7 +550,7 @@ def send_gmail_smtp(to_addr: str, subject: str, body: str) -> str | None:
     ctx = ssl.create_default_context()
     with smtplib.SMTP_SSL("smtp.gmail.com", 465, context=ctx, timeout=20) as s:
         s.login(addr, app_pw)
-        s.sendmail(addr, [rcpt], msg.as_string())
+        _sendmail_strict(s, addr, rcpt, msg.as_string(), "gmail-smtp")
     return f"gmail-smtp-{int(time.time() * 1000)}"
 
 

@@ -171,6 +171,14 @@ def is_multidevice_connected() -> bool:
 def ensure_seeded():
     c = _db()
     c.executescript(SCHEMA)
+    wcols = {r[1] for r in c.execute("PRAGMA table_info(wa_webhook_log)")}
+    for col, ddl in [
+        ("msg_id", "ALTER TABLE wa_webhook_log ADD COLUMN msg_id TEXT DEFAULT ''"),
+        ("followup_id", "ALTER TABLE wa_webhook_log ADD COLUMN followup_id TEXT DEFAULT ''"),
+    ]:
+        if col not in wcols:
+            c.execute(ddl)
+            c.commit()
     n = c.execute("SELECT COUNT(*) FROM wa_watchlist").fetchone()[0]
     if n == 0:
         now = time.time()
@@ -313,11 +321,35 @@ def ingest_message(chat_id: str, sender: str, text: str, kind: str = "direct",
     draft_id = None
     task_id = None
     followup_id = None
+    errors = []
+    raw_msg_id = str((raw_payload or {}).get("id") or (raw_payload or {}).get("message_id") or "").strip()
+    if raw_msg_id:
+        c_chk = _db()
+        try:
+            prev = c_chk.execute(
+                "SELECT matched_watchlist, draft_id, task_id, followup_id FROM wa_webhook_log WHERE chat_id=? AND msg_id=? LIMIT 1",
+                (chat_id, raw_msg_id),
+            ).fetchone()
+            if prev:
+                return {
+                    "ok": True,
+                    "duplicate": True,
+                    "monitored": bool(prev[0]),
+                    "chat_id": watch["chat_id"] if watch else chat_id,
+                    "chat_name": watch["name"] if watch else sender,
+                    "kind": watch["kind"] if watch else kind,
+                    "draft_id": prev[1],
+                    "task_id": prev[2] or None,
+                    "followup_id": prev[3] or None,
+                }
+        finally:
+            c_chk.close()
 
     if matched:
         co = watch.get("company") or company or "all"
         contact_label = f"{watch['name']} ({sender})" if watch["kind"] == "group" and sender and sender not in watch["name"] else watch["name"]
         thread_id = f"wa-{re.sub(r'[^a-zA-Z0-9_-]', '', chat_id)[:32]}"
+        verified_wa_id = str(watch["chat_id"] or chat_id).strip()
         comms_brain.ingest("whatsapp", "in", contact_label, text, thread_id=thread_id, auto_flag=True)
 
         ai_extracted = {}
@@ -343,13 +375,13 @@ def ingest_message(chat_id: str, sender: str, text: str, kind: str = "direct",
             ai_extracted = {}
 
         if watch.get("auto_draft"):
-            dr = comms_brain.create_draft(thread_id, channel="whatsapp", tenant="default")
+            dr = comms_brain.create_draft(thread_id, channel="whatsapp", tenant="default", destination_id=verified_wa_id)
             draft_id = dr.get("draft_id")
             if draft_id and ai_extracted.get("reply_draft"):
                 try:
                     comms_brain.revise(int(draft_id), str(ai_extracted["reply_draft"]).strip(), actor="el_jefesito_va", reason="whatsapp_group_va")
-                except Exception:
-                    pass
+                except Exception as exc:
+                    errors.append(f"draft_revise:{exc}")
 
         if watch.get("auto_task") and (ai_extracted.get("has_job") or _should_extract_task(text)):
             short_txt = str(ai_extracted.get("job_title") or text).strip().replace("\n", " ")
@@ -358,26 +390,32 @@ def ingest_message(chat_id: str, sender: str, text: str, kind: str = "direct",
             prefix = "[WA Grupo]" if watch["kind"] == "group" else "[WA Directo]"
             assignee = str(ai_extracted.get("assignee") or "CEO / Equipo").strip()
             due_dt = str(ai_extracted.get("due_date") or time.strftime("%Y-%m-%d")).strip()
-            tk = knowledge_store.add_task(
-                title=f"{prefix} {watch['name'].split('·')[0].strip()}: {short_txt}",
-                company=co,
-                owner=assignee,
-                due=due_dt,
-                severity="high",
-                notes=f"Capturado de WhatsApp ({sender}): {text[:240]}",
-            )
-            task_id = tk.get("id")
+            try:
+                tk = knowledge_store.add_task(
+                    title=f"{prefix} {watch['name'].split('·')[0].strip()}: {short_txt}",
+                    company=co,
+                    owner=assignee,
+                    due=due_dt,
+                    severity="high",
+                    source="whatsapp",
+                    notes=f"Capturado de WhatsApp ({sender}): {text[:240]}",
+                )
+                task_id = tk.get("id")
+            except Exception as exc:
+                errors.append(f"task_create:{exc}")
             fw_what = str(ai_extracted.get("followup_what") or f"Confirmar cierre de: {short_txt}").strip()
             try:
-                fw = knowledge_store.add_followup(
+                import ceo_action_brain
+                fw = ceo_action_brain.add_followup(
                     who=assignee,
                     what=f"[WhatsApp {watch['name'].split('—')[0].strip()}] {fw_what}",
                     deadline=due_dt,
                     company=co,
+                    notes=f"whatsapp_chat_id={verified_wa_id};task_id={task_id or ''}",
                 )
-                followup_id = fw.get("id")
-            except Exception:
-                pass
+                followup_id = fw.get("followup_id")
+            except Exception as exc:
+                errors.append(f"followup_create:{exc}")
 
         c = _db()
         c.execute(
@@ -389,14 +427,14 @@ def ingest_message(chat_id: str, sender: str, text: str, kind: str = "direct",
 
     c = _db()
     c.execute(
-        "INSERT INTO wa_webhook_log(ts,chat_id,sender,text,matched_watchlist,draft_id,task_id,raw_json) "
-        "VALUES(?,?,?,?,?,?,?,?)",
-        (now, chat_id, sender, text, int(matched), draft_id, task_id or "", json.dumps(raw_payload or {}, ensure_ascii=False)[:1000]),
+        "INSERT INTO wa_webhook_log(ts,chat_id,sender,text,matched_watchlist,draft_id,task_id,raw_json,msg_id,followup_id) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?)",
+        (now, chat_id, sender, text, int(matched), draft_id, task_id or "", json.dumps(raw_payload or {}, ensure_ascii=False)[:1000], raw_msg_id, followup_id or ""),
     )
     c.commit()
     c.close()
 
-    return {
+    out = {
         "ok": True,
         "monitored": matched,
         "chat_id": watch["chat_id"] if watch else chat_id,
@@ -406,6 +444,9 @@ def ingest_message(chat_id: str, sender: str, text: str, kind: str = "direct",
         "task_id": task_id,
         "followup_id": followup_id,
     }
+    if errors:
+        out["errors"] = errors
+    return out
 
 
 def transcribe_audio_bytes(
