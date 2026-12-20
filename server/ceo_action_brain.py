@@ -234,9 +234,13 @@ def send_text_or_whatsapp(
 ) -> dict:
     import text_messaging
 
-    clean_ch = "sms" if str(channel).lower() == "sms" else "telegram"
-    target = to_phone or "8897658040"
-    c_label = contact_name or ("Grupo General Telegram (@Pegantebot)" if target == "8897658040" else target)
+    clean_ch = str(channel or "").strip().lower()
+    if clean_ch not in ("sms", "telegram"):
+        return {"ok": False, "status": "failed", "channel": clean_ch, "error": f"unsupported_channel:{clean_ch}"}
+    target = str(to_phone or "").strip()
+    if not target:
+        return {"ok": False, "status": "failed", "channel": clean_ch, "error": "missing_recipient"}
+    c_label = contact_name or target
 
     if draft_only:
         res = text_messaging.create_outgoing_text_draft(
@@ -268,14 +272,16 @@ def send_text_or_whatsapp(
         channel=clean_ch,
         contact_name=c_label,
     )
+    ok_send = bool(res.get("ok", False))
+    st_send = str(res.get("status") or ("sent" if ok_send else "failed")).lower()
     return {
-        "ok": res.get("ok", True),
+        "ok": ok_send,
         "channel": clean_ch,
         "to": target,
         "contact_name": c_label,
         "company": company,
         "message_id": res.get("id"),
-        "status": res.get("status", "sent"),
+        "status": st_send,
         "draft_only": False,
         "draft_body": message_text,
         "message": f"{clean_ch.upper()} enviado a {c_label} ({target}): «{message_text[:70]}».",

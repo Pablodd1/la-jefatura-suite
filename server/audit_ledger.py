@@ -303,11 +303,13 @@ def restore_event(event_id: str, db_path: str | None = None) -> dict[str, Any]:
                     if not ciid:
                         continue
                     conn.execute(
-                        "UPDATE task_checklists SET archived=?, checked=?, resolution_status=?, updated_at=? WHERE item_id=? AND task_id=?",
+                        "UPDATE task_checklists SET archived=?, checked=?, resolution_status=?, approved_at=?, approved_by=?, updated_at=? WHERE item_id=? AND task_id=?",
                         (
                             int(ch.get("archived") or 0),
                             int(ch.get("checked") or 0),
                             str(ch.get("resolution_status") or "pending"),
+                            ch.get("approved_at"),
+                            str(ch.get("approved_by") or ""),
                             now,
                             ciid,
                             tid,

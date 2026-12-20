@@ -565,7 +565,19 @@ def test_r4_camera_non_gated_and_provenance():
             rep_live = camera_report.build_report(save=False, include_demo=False)
             assert rep_live.get("example_report") is None and "cv_quantification" in rep_live
 
-            rep = camera_report.build_report(save=False, include_demo=True)
+            from unittest import mock as _r4m
+            synth_report_hik = {
+                "ok": True,
+                "devices": [
+                    {"serial": f"DEV-{i}", "name": f"NVR {i}", "site": f"Sede {i}", "online": i < 4, "active_channels_count": cnt,
+                     "disks_summary": f"{tb_i} TB", "hdd_total_tb": tb_i,
+                     "channels": [{"signal_status": "OK" if i < 4 else "OFFLINE"} for _ in range(cnt)]}
+                    for i, (cnt, tb_i) in enumerate(((8, 2.0), (16, 4.0), (29, 5.0), (1, 0.0), (1, 0.0)))
+                ],
+                "summary": {"total_devices": 5, "online_devices": 4, "total_channels": 55, "live_signal_channels": 54, "total_storage_tb": 11.0},
+            }
+            with _r4m.patch.object(cameras, "sync_hikconnect", return_value=synth_report_hik):
+                rep = camera_report.build_report(save=False, include_demo=True)
             ex = rep.get("example_report") or {}
             tb = float((ex.get("kpis") or {}).get("total_storage_tb") or 0)
             assert tb > 0 and abs(tb - 12.92) > 0.1, f"Storage TB still hardcoded: {tb}"

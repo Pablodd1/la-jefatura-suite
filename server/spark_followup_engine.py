@@ -1201,24 +1201,53 @@ def _dispatch_to_channel(channel: str, target: str, message: str, company: str =
                 "unresolved_contact": True,
                 "summary": f"No tengo el teléfono o contacto de {disp_target} registrado. Compárteme su número para enviarle el mensaje.",
             }
-        # WhatsApp Anti-Ban / Telegram
-        sent_wa = False
+        # Strict explicit channel routing — ZERO cross-channel fallback; draft_only NEVER calls send adapters
+        if not immediate:
+            try:
+                import text_messaging
+                draft_ch = "telegram" if ch == "telegram" else ("sms" if ch == "sms" else "whatsapp")
+                r_dr = text_messaging.create_outgoing_text_draft(
+                    contact_name=target_name,
+                    message_text=message,
+                    to_phone=phone_val or target_name,
+                    company=company,
+                    channel=draft_ch,
+                    auto_send=False,
+                )
+                return {
+                    "ok": bool(r_dr.get("ok", True)),
+                    "status": "draft",
+                    "draft_only": True,
+                    "channel": draft_ch,
+                    "target": target_name,
+                    "draft_id": r_dr.get("id"),
+                    "summary": f"Borrador guardado en {draft_ch.upper()} para {target_name} (no enviado; pendiente aprobación).",
+                }
+            except Exception as e:
+                return {"ok": False, "status": "failed", "channel": ch, "target": target_name, "summary": f"Error guardando borrador ({e})."}
+
         dispatch_status = "failed"
-        try:
-            import meta_whatsapp
-            r_wa = meta_whatsapp.approve_and_send_reply(
-                target=target_name,
-                reply_text=message,
-                human_delay_sec=5,
-            )
-            if r_wa and r_wa.get("ok"):
-                sent_wa = True
-                ok = True
-                dispatch_status = "sent"
-                summary = f"WhatsApp Anti-Baneo enviado a {target_name}."
-        except Exception:
-            pass
-        if not sent_wa:
+        ok = False
+        if ch == "whatsapp":
+            try:
+                import meta_whatsapp
+                r_wa = meta_whatsapp.approve_and_send_reply(
+                    target=target_name,
+                    reply_text=message,
+                    human_delay_sec=5,
+                )
+                ok = bool(r_wa and r_wa.get("ok"))
+                dispatch_status = "sent" if ok else "failed"
+                summary = (
+                    f"WhatsApp enviado a {target_name}."
+                    if ok
+                    else f"WhatsApp no enviado a {target_name}: {(r_wa or {}).get('error', 'canal no disponible')}."
+                )
+            except Exception as e:
+                ok = False
+                dispatch_status = "failed"
+                summary = f"Error enviando WhatsApp a {target_name} ({e})."
+        elif ch == "telegram":
             try:
                 import ceo_action_brain
                 r_tx = ceo_action_brain.send_text_or_whatsapp(
@@ -1227,15 +1256,17 @@ def _dispatch_to_channel(channel: str, target: str, message: str, company: str =
                     channel="telegram",
                     company=company,
                     contact_name=target_name,
-                    draft_only=not immediate,
+                    draft_only=False,
                 )
                 ok = bool(r_tx.get("ok", False))
-                dispatch_status = str(r_tx.get("status") or ("draft" if not immediate and ok else ("sent" if ok else "failed")))
-                summary = r_tx.get("message") or (f"Mensaje enviado a {target_name}." if ok else f"Mensaje fallido para {target_name}.")
+                dispatch_status = str(r_tx.get("status") or ("sent" if ok else "failed")).lower()
+                summary = r_tx.get("message") or (f"Telegram enviado a {target_name}." if ok else f"Telegram fallido para {target_name}.")
             except Exception as e:
                 ok = False
                 dispatch_status = "failed"
-                summary = f"Error enviando mensaje a {target_name} ({e})."
+                summary = f"Error enviando Telegram a {target_name} ({e})."
+        else:
+            return {"ok": False, "status": "failed", "channel": ch, "target": target_name, "summary": f"Canal no soportado: {ch}"}
 
     final_status = locals().get("dispatch_status") or ("sent" if ok else "failed")
     if ok and final_status in ("sent", "accepted", "delivered"):
@@ -1507,23 +1538,78 @@ def handle_item_action(body: dict) -> dict:
         return {"ok": True, "action": "snoozed", "kind": kind, "id": item_id, "new_time": new_dt}
 
     if action == "approve_send":
+        import hashlib as _hl
+        import json as _json
         c = _con()
-        row = c.execute("SELECT * FROM spark_items WHERE id=?", (item_id,)).fetchone()
-        c.close()
-        channel = body.get("channel") or (row["channel"] if row else "whatsapp")
-        target = body.get("target") or (row["target"] if row else "Equipo")
-        if "draft_text" in body:
-            draft = str(body.get("draft_text") or "").strip()
-        else:
-            draft = str(row["draft_text"] if row else "").strip()
-        company = body.get("company") or (row["company"] if row else "all")
-        if not draft:
-            return {"ok": False, "action": "rejected", "status": "draft", "error": "empty draft", "kind": kind or "spark", "id": item_id}
+        try:
+            c.execute(
+                """CREATE TABLE IF NOT EXISTS approval_idempotency (
+                    idem_key TEXT PRIMARY KEY,
+                    item_id TEXT,
+                    channel TEXT,
+                    target TEXT,
+                    status TEXT,
+                    response_json TEXT DEFAULT '',
+                    created_at REAL,
+                    updated_at REAL
+                )"""
+            )
+            c.commit()
+            c.execute("BEGIN IMMEDIATE")
+            row = c.execute("SELECT * FROM spark_items WHERE id=?", (item_id,)).fetchone()
+            channel = str(body.get("channel") or (row["channel"] if row else "whatsapp")).strip().lower()
+            target = str(body.get("target") or (row["target"] if row else "")).strip()
+            if "draft_text" in body:
+                draft = str(body.get("draft_text") or "").strip()
+            else:
+                draft = str(row["draft_text"] if row else "").strip()
+            company = str(body.get("company") or (row["company"] if row else "all")).strip()
+            if not draft:
+                c.rollback()
+                return {"ok": False, "action": "rejected", "status": "draft", "error": "empty draft", "kind": kind or "spark", "id": item_id}
+            if not target:
+                c.rollback()
+                return {"ok": False, "action": "rejected", "status": "draft", "error": "missing recipient", "kind": kind or "spark", "id": item_id}
+            draft_hash = _hl.sha256(f"{channel}|{target}|{draft}".encode("utf-8")).hexdigest()[:16]
+            idem_key = str(body.get("idempotency_key") or f"appr:{item_id}:{draft_hash}").strip()
+            existing_idem = c.execute(
+                "SELECT status, response_json FROM approval_idempotency WHERE idem_key=?",
+                (idem_key,),
+            ).fetchone()
+            if existing_idem and str(existing_idem[0] or "").lower() in ("in_flight", "sent", "accepted", "delivered"):
+                stored_raw = existing_idem[1] or ""
+                c.rollback()
+                if stored_raw:
+                    try:
+                        prev_resp = _json.loads(stored_raw)
+                        return {**prev_resp, "duplicate": True, "idempotency_key": idem_key}
+                    except Exception:
+                        pass
+                return {"ok": False, "duplicate": True, "action": "already_claimed", "status": str(existing_idem[0]), "idempotency_key": idem_key}
+            if row and str(row["status"] or "").lower() == "done":
+                c.rollback()
+                return {"ok": False, "duplicate": True, "action": "already_sent", "status": "done", "kind": kind or "spark", "id": item_id}
+            now_idem = time.time()
+            c.execute(
+                "INSERT OR REPLACE INTO approval_idempotency (idem_key, item_id, channel, target, status, response_json, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, 'in_flight', '', ?, ?)",
+                (idem_key, item_id, channel, target, now_idem, now_idem),
+            )
+            c.commit()
+        except Exception as exc:
+            try:
+                c.rollback()
+            except Exception:
+                pass
+            return {"ok": False, "action": "failed", "status": "failed", "error": f"idempotency_guard_error:{exc}"}
+        finally:
+            c.close()
+
         res = _dispatch_to_channel(channel, target, draft, company=company, immediate=True)
         disp_ok = bool(res.get("ok", False))
         disp_status = str(res.get("status") or ("sent" if disp_ok else "failed")).strip().lower()
         if not disp_ok or disp_status not in ("sent", "accepted", "delivered"):
-            return {
+            fail_payload = {
                 "ok": False,
                 "action": "failed",
                 "status": disp_status if disp_status != "sent" else "failed",
@@ -1531,14 +1617,20 @@ def handle_item_action(body: dict) -> dict:
                 "kind": kind or "spark",
                 "id": item_id,
                 "dispatch": res,
+                "idempotency_key": idem_key,
             }
-        if row:
-            c = _con()
-            c.execute("UPDATE spark_items SET status='done', draft_text=?, updated_at=? WHERE id=?", (draft, time.time(), item_id))
-            c.commit()
-            c.close()
-        _mark_turn_cards(item_id, "completed", undoable=False)
-        return {
+            c_upd = _con()
+            try:
+                c_upd.execute(
+                    "UPDATE approval_idempotency SET status='failed', response_json=?, updated_at=? WHERE idem_key=?",
+                    (_json.dumps(fail_payload, ensure_ascii=False), time.time(), idem_key),
+                )
+                c_upd.commit()
+            finally:
+                c_upd.close()
+            return fail_payload
+
+        ok_payload = {
             "ok": True,
             "action": disp_status,
             "status": disp_status,
@@ -1548,7 +1640,22 @@ def handle_item_action(body: dict) -> dict:
             "followup_id": res.get("followup_id"),
             "reminder_id": res.get("reminder_id"),
             "followup_task_id": res.get("followup_task_id"),
+            "idempotency_key": idem_key,
         }
+        c = _con()
+        try:
+            c.execute("BEGIN IMMEDIATE")
+            if row:
+                c.execute("UPDATE spark_items SET status='done', draft_text=?, updated_at=? WHERE id=?", (draft, time.time(), item_id))
+            c.execute(
+                "UPDATE approval_idempotency SET status=?, response_json=?, updated_at=? WHERE idem_key=?",
+                (disp_status, _json.dumps(ok_payload, ensure_ascii=False), time.time(), idem_key),
+            )
+            c.commit()
+        finally:
+            c.close()
+        _mark_turn_cards(item_id, "completed", undoable=False)
+        return ok_payload
 
     if action == "quick_add":
         title = str(body.get("title") or "").strip()
@@ -2413,13 +2520,32 @@ def handle_live_turn(command: str, channel: str = "chat", lang: str = "es", samp
             reply = disp["summary"]
             action = "needs_contact_info"
         else:
-            reply = (
-                f"✉️ {disp['summary']} Seguimiento automático registrado."
-                if lang == "es"
-                else f"✉️ Email staged/sent to {disp['target']}. Automatic follow-up logged."
-            )
-            cards = [{"kind": "followup", "id": disp.get("followup_id"), "title": f"Email → {disp['target']}", "summary": disp["summary"], "status": "sent" if immediate else "draft", "can_complete": True, "can_remove": True}]
-            action = "send_email"
+            d_ok = bool(disp.get("ok", False))
+            d_st = str(disp.get("status") or ("sent" if d_ok else "failed")).lower()
+            if not d_ok or d_st == "failed":
+                reply = (
+                    f"❌ No se pudo enviar el correo a {disp['target']}: {disp.get('summary') or 'error de envío'}."
+                    if lang == "es"
+                    else f"❌ Could not send email to {disp['target']}: {disp.get('summary') or 'dispatch failed'}."
+                )
+                cards = [{"kind": "email", "id": disp.get("draft_id"), "title": f"Email fallido → {disp['target']}", "summary": disp.get("summary", ""), "status": "failed", "can_complete": False, "can_remove": True}]
+                action = "send_email_failed"
+            elif d_st == "draft" or not immediate:
+                reply = (
+                    f"📝 Borrador de correo guardado para {disp['target']} (no enviado; pendiente aprobación)."
+                    if lang == "es"
+                    else f"📝 Email draft saved for {disp['target']} (not sent; awaiting approval)."
+                )
+                cards = [{"kind": "email", "id": disp.get("draft_id"), "title": f"Borrador → {disp['target']}", "summary": disp.get("summary", ""), "status": "draft", "can_complete": False, "can_remove": True}]
+                action = "draft_email"
+            else:
+                reply = (
+                    f"✉️ {disp['summary']} Seguimiento automático registrado."
+                    if lang == "es"
+                    else f"✉️ Email sent to {disp['target']}. Automatic follow-up logged."
+                )
+                cards = [{"kind": "followup", "id": disp.get("followup_id"), "title": f"Email → {disp['target']}", "summary": disp["summary"], "status": d_st, "can_complete": True, "can_remove": True}]
+                action = "send_email"
 
     elif intent == "make_voice_call":
         v_args = classified.get("voice_call") or {}
@@ -2480,26 +2606,49 @@ def handle_live_turn(command: str, channel: str = "chat", lang: str = "es", samp
             action = "needs_message_body"
         else:
             msg_body = raw_t_msg or extracted_body or cmd
+            is_draft_only = bool(t_args.get("draft_only", False)) or bool(re.search(r"\b(borrador|draft|prepara|preparar)\b", low))
+            req_ch = str(t_args.get("channel") or "").strip().lower()
+            if req_ch not in ("whatsapp", "telegram", "sms"):
+                req_ch = "telegram" if "telegram" in low else ("sms" if "sms" in low else "whatsapp")
             disp = _dispatch_to_channel(
-                "whatsapp",
+                req_ch,
                 c_disp,
                 msg_body,
                 company=contact.get("company") or target_co,
                 contact=contact,
-                immediate=not bool(t_args.get("draft_only", False)),
+                immediate=not is_draft_only,
                 is_group_target=explicit_group,
             )
             if disp.get("unresolved_contact"):
                 reply = disp["summary"]
                 action = "needs_contact_info"
             else:
-                reply = (
-                    f"💬 {disp['summary']} Seguimiento programado en tu cola."
-                    if lang == "es"
-                    else f"💬 Sent to {disp['target']} via messaging. Follow-up logged."
-                )
-                cards = [{"kind": "followup", "id": disp.get("followup_id"), "title": f"Mensaje → {disp['target']}", "summary": msg_body, "status": "sent", "can_complete": True, "can_remove": True}]
-                action = "send_text_company"
+                d_ok = bool(disp.get("ok", False))
+                d_st = str(disp.get("status") or ("sent" if d_ok else "failed")).lower()
+                if is_draft_only or d_st == "draft":
+                    reply = (
+                        f"📝 Borrador guardado ({req_ch.upper()}) para {disp['target']} (no enviado)."
+                        if lang == "es"
+                        else f"📝 Draft saved ({req_ch.upper()}) for {disp['target']} (not sent)."
+                    )
+                    cards = [{"kind": "text_draft", "id": disp.get("draft_id"), "title": f"Borrador {req_ch.upper()} → {disp['target']}", "summary": msg_body, "status": "draft", "can_complete": False, "can_remove": True}]
+                    action = "draft_text"
+                elif not d_ok or d_st == "failed":
+                    reply = (
+                        f"❌ No se pudo enviar por {req_ch.upper()} a {disp['target']}: {disp.get('summary') or 'error'}."
+                        if lang == "es"
+                        else f"❌ Could not send via {req_ch.upper()} to {disp['target']}: {disp.get('summary') or 'failed'}."
+                    )
+                    cards = [{"kind": "text", "id": disp.get("draft_id"), "title": f"Envío fallido {req_ch.upper()} → {disp['target']}", "summary": disp.get("summary", ""), "status": "failed", "can_complete": False, "can_remove": True}]
+                    action = "send_text_failed"
+                else:
+                    reply = (
+                        f"💬 {disp['summary']} Seguimiento programado en tu cola."
+                        if lang == "es"
+                        else f"💬 Sent to {disp['target']} via {req_ch.upper()}. Follow-up logged."
+                    )
+                    cards = [{"kind": "followup", "id": disp.get("followup_id"), "title": f"Mensaje → {disp['target']}", "summary": msg_body, "status": d_st, "can_complete": True, "can_remove": True}]
+                    action = "send_text_company"
 
     elif intent == "list_queue":
         reply, cards, extra_ui = _build_all_pending_roll_up(lang=lang)

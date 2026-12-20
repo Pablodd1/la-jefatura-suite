@@ -293,8 +293,12 @@ _SMS_STATUS_RANK = {
 
 def _ensure_sms_tables(conn) -> None:
     conn.execute(
-        "CREATE TABLE IF NOT EXISTS sms_provider_receipts (provider_msg_id TEXT PRIMARY KEY, text_id INTEGER, status TEXT, updated_at REAL)"
+        "CREATE TABLE IF NOT EXISTS sms_provider_receipts (provider_msg_id TEXT PRIMARY KEY, text_id INTEGER, status TEXT, updated_at REAL, reply_to_id INTEGER DEFAULT NULL)"
     )
+    try:
+        conn.execute("ALTER TABLE sms_provider_receipts ADD COLUMN reply_to_id INTEGER DEFAULT NULL")
+    except Exception:
+        pass
     conn.execute(
         "CREATE TABLE IF NOT EXISTS sms_pending_webhook_events (provider_msg_id TEXT, event_id TEXT PRIMARY KEY, status TEXT, created_at REAL)"
     )
@@ -324,7 +328,7 @@ def _drain_pending_sms_events(conn, provider_msg_id: str, text_id: int, base_sta
     return effective_status
 
 
-def _record_sms_receipt(conn, provider_msg_id: str, text_id: int, status: str) -> str:
+def _record_sms_receipt(conn, provider_msg_id: str, text_id: int, status: str, reply_to_id: int | None = None) -> str:
     """Persist provider_msg_id receipt AND reconcile any early-arriving webhook events atomically."""
     mid = str(provider_msg_id or "").strip()
     if not mid:
@@ -334,8 +338,8 @@ def _record_sms_receipt(conn, provider_msg_id: str, text_id: int, status: str) -
         conn.execute("BEGIN IMMEDIATE")
     effective_status = _drain_pending_sms_events(conn, mid, int(text_id), str(status))
     conn.execute(
-        "INSERT OR REPLACE INTO sms_provider_receipts (provider_msg_id, text_id, status, updated_at) VALUES (?, ?, ?, ?)",
-        (mid, int(text_id), effective_status, time.time()),
+        "INSERT OR REPLACE INTO sms_provider_receipts (provider_msg_id, text_id, status, updated_at, reply_to_id) VALUES (?, ?, ?, ?, ?)",
+        (mid, int(text_id), effective_status, time.time(), int(reply_to_id) if reply_to_id is not None else None),
     )
     return effective_status
 
@@ -893,7 +897,7 @@ def reconcile_telnyx_sms_status(provider_msg_id: str, event_status: str, event_i
         if ev_id and c.execute("SELECT 1 FROM sms_webhook_events WHERE event_id=?", (ev_id,)).fetchone():
             c.rollback()
             return {"ok": True, "duplicate": True, "message_id": mid, "status": term_status}
-        row = c.execute("SELECT text_id, status FROM sms_provider_receipts WHERE provider_msg_id=?", (mid,)).fetchone()
+        row = c.execute("SELECT text_id, status, reply_to_id FROM sms_provider_receipts WHERE provider_msg_id=?", (mid,)).fetchone()
         if not row:
             p_key = ev_id or f"early:{mid}:{term_status}"
             c.execute(
@@ -903,6 +907,7 @@ def reconcile_telnyx_sms_status(provider_msg_id: str, event_status: str, event_i
             c.commit()
             return {"ok": False, "queued_pending_receipt": True, "error": "receipt_not_found", "message_id": mid, "status": term_status}
         tid = int(row[0])
+        reply_to_id = row[2]
         cur_st = _drain_pending_sms_events(c, mid, tid, str(row[1] or "pending").strip().lower())
         if ev_id:
             c.execute(
@@ -912,12 +917,41 @@ def reconcile_telnyx_sms_status(provider_msg_id: str, event_status: str, event_i
         if _SMS_STATUS_RANK.get(term_status, 0) < _SMS_STATUS_RANK.get(cur_st, 0) or cur_st in ("delivered", "failed"):
             c.execute("UPDATE sms_provider_receipts SET status=?, updated_at=? WHERE provider_msg_id=?", (cur_st, time.time(), mid))
             c.execute("UPDATE text_messages SET status=? WHERE id=?", (cur_st, tid))
+            if cur_st == "failed" and reply_to_id is not None:
+                c.execute("UPDATE text_messages SET status='failed' WHERE id=? AND status='replied'", (int(reply_to_id),))
             c.commit()
             return {"ok": True, "ignored_stale": True, "text_id": tid, "message_id": mid, "status": cur_st}
         c.execute("UPDATE sms_provider_receipts SET status=?, updated_at=? WHERE provider_msg_id=?", (term_status, time.time(), mid))
         c.execute("UPDATE text_messages SET status=? WHERE id=?", (term_status, tid))
+        if term_status == "failed" and reply_to_id is not None:
+            c.execute("UPDATE text_messages SET status='failed' WHERE id=? AND status='replied'", (int(reply_to_id),))
+            try:
+                c.execute(
+                    "UPDATE followups SET status='failed_delivery', notes='Entrega SMS fallida (webhook tardío)' "
+                    "WHERE status='pending' AND (what LIKE ? OR notes LIKE ?)",
+                    (f"%{mid}%", f"%{reply_to_id}%"),
+                )
+            except Exception:
+                pass
         c.commit()
-        return {"ok": True, "text_id": tid, "message_id": mid, "status": term_status}
+        if term_status == "failed":
+            try:
+                import audit_ledger
+                audit_ledger.log_event(
+                    "change",
+                    "sms_delivery_failed_final",
+                    f"Entrega SMS fallida (recibo tardío {mid})",
+                    f"Outbound #{tid}, inbound #{reply_to_id}",
+                    "text_message",
+                    str(tid),
+                    actor="carrier_webhook",
+                    channel="sms",
+                    status="failed",
+                    db_path=db_path,
+                )
+            except Exception:
+                pass
+        return {"ok": True, "text_id": tid, "reply_to_id": reply_to_id, "message_id": mid, "status": term_status}
     except Exception as exc:
         try:
             c.rollback()
@@ -1013,7 +1047,13 @@ def approve_text_draft(message_id, edited_text: str | None = None, db_path: str 
     try:
         _ensure_sms_tables(c2)
         c2.execute("BEGIN IMMEDIATE")
-        final_status = _record_sms_receipt(c2, gw.get("message_id") or "", out_row_id, final_status)
+        final_status = _record_sms_receipt(
+            c2,
+            gw.get("message_id") or "",
+            out_row_id,
+            final_status,
+            reply_to_id=(None if is_outgoing_draft else int(message_id)),
+        )
         if raw_ch == "sms":
             delivered_ok = final_status in ("accepted", "delivered")
             deliv_conf = final_status == "delivered"

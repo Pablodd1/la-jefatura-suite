@@ -380,6 +380,9 @@ def _compose_day(f, prof, prefs, lang, day, hour) -> dict:
     apps = f.get("apps", {})
     hik = f.get("hik") or {}
 
+    def _nd(val):
+        return "N/D" if val is None or val == "" else val
+
     def _nv(val, default=0):
         return default if val is None else val
 
@@ -387,12 +390,22 @@ def _compose_day(f, prof, prefs, lang, day, hour) -> dict:
     lines = []
     if b:
         fk, _, meta = b
-        m, ai = fk.get("members", {}), fk.get("ai_usage", {})
-        lines.append((f"{_nv(m.get('total'))} miembros (+{_nv(m.get('new_today'))} hoy) · "
-                      f"{_nv(ai.get('generations_total'))} renders IA (+{_nv(ai.get('generations_today'))} hoy).")
-                     if es else
-                     (f"{_nv(m.get('total'))} members (+{_nv(m.get('new_today'))} today) · "
-                      f"{_nv(ai.get('generations_total'))} AI renders (+{_nv(ai.get('generations_today'))} today)."))
+        m, ai = fk.get("members") or {}, fk.get("ai_usage") or {}
+        b_day = str((meta or {}).get("as_of") or (meta or {}).get("observed_at") or "")[:10]
+        is_b_today = bool(b_day and b_day == str(day))
+        if m.get("total") is None and ai.get("generations_total") is None:
+            lines.append("Sin datos verificados." if es else "No verified data.")
+        elif is_b_today:
+            lines.append((f"{_nd(m.get('total'))} miembros (+{_nd(m.get('new_today'))} hoy) · "
+                          f"{_nd(ai.get('generations_total'))} renders IA (+{_nd(ai.get('generations_today'))} hoy).")
+                         if es else
+                         (f"{_nd(m.get('total'))} members (+{_nd(m.get('new_today'))} today) · "
+                          f"{_nd(ai.get('generations_total'))} AI renders (+{_nd(ai.get('generations_today'))} today)."))
+        else:
+            b_tag = b_day or "fecha N/D"
+            lines.append((f"Caché ({b_tag}): {_nd(m.get('total'))} miembros · {_nd(ai.get('generations_total'))} renders IA (sin conteo de hoy).")
+                         if es else
+                         (f"Cache ({b_tag}): {_nd(m.get('total'))} members · {_nd(ai.get('generations_total'))} AI renders (no today count)."))
         sources.append(f"Building AI · {_asof(meta)}")
     else:
         lines.append("Sin datos conectados." if es else "No connected data.")
@@ -402,14 +415,24 @@ def _compose_day(f, prof, prefs, lang, day, hour) -> dict:
     lines = []
     if u:
         fk, _, meta = u
-        cp, ad = fk.get("contacts_captured_phone", {}), fk.get("alert_delivery", {})
-        ad_ok = _nv(ad.get("any_delivered_ok"))
-        ad_tot = _nv(ad.get("total_escalations"))
-        sla_txt = f" ({round(100.0 * ad_ok / ad_tot, 1)}% SLA)" if ad_tot > 0 else ""
-        lines.append((f"{_nv(cp.get('all_time'))} teléfonos (+{_nv(cp.get('today'))} hoy) · "
-                      f"Alertas TG {ad_ok}/{ad_tot}{sla_txt}.") if es else
-                     (f"{_nv(cp.get('all_time'))} phones (+{_nv(cp.get('today'))} today) · "
-                      f"TG alerts {ad_ok}/{ad_tot}{sla_txt}."))
+        cp, ad = fk.get("contacts_captured_phone") or {}, fk.get("alert_delivery") or {}
+        u_day = str((meta or {}).get("as_of") or (meta or {}).get("observed_at") or "")[:10]
+        is_u_today = bool(u_day and u_day == str(day))
+        ad_ok = ad.get("any_delivered_ok")
+        ad_tot = ad.get("total_escalations")
+        sla_txt = f" ({round(100.0 * int(ad_ok) / int(ad_tot), 1)}% SLA)" if (ad_ok is not None and ad_tot and int(ad_tot) > 0) else ""
+        if cp.get("all_time") is None and ad_tot is None:
+            lines.append("Sin datos verificados." if es else "No verified data.")
+        elif is_u_today:
+            lines.append((f"{_nd(cp.get('all_time'))} teléfonos (+{_nd(cp.get('today'))} hoy) · "
+                          f"Alertas TG {_nd(ad_ok)}/{_nd(ad_tot)}{sla_txt}.") if es else
+                         (f"{_nd(cp.get('all_time'))} phones (+{_nd(cp.get('today'))} today) · "
+                          f"TG alerts {_nd(ad_ok)}/{_nd(ad_tot)}{sla_txt}."))
+        else:
+            u_tag = u_day or "fecha N/D"
+            lines.append((f"Caché ({u_tag}): {_nd(cp.get('all_time'))} teléfonos · Alertas TG {_nd(ad_ok)}/{_nd(ad_tot)}{sla_txt} (sin conteo de hoy).")
+                         if es else
+                         (f"Cache ({u_tag}): {_nd(cp.get('all_time'))} phones · TG alerts {_nd(ad_ok)}/{_nd(ad_tot)}{sla_txt} (no today count)."))
         sources.append(f"UNITEC chatbot · {_asof(meta)}")
     else:
         lines.append("Sin datos conectados." if es else "No connected data.")

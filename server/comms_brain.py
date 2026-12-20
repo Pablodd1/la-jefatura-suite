@@ -566,8 +566,8 @@ def _send_email_transport(to, subject, body, provider="gmail"):
             raise RuntimeError("Alertas y envíos por correo PAUSADOS por Jasmel (2026-12-11). Reactivar en /api/alerts/pause.")
     except RuntimeError:
         raise
-    except Exception:
-        pass
+    except Exception as exc:
+        raise RuntimeError(f"email_pause_state_unreadable: {exc}") from exc
     import urllib.request
     prov = (provider or "gmail").strip().lower()
     if prov in ("hotmail", "outlook", "hostinger"):
@@ -677,10 +677,9 @@ def approve_and_send(draft_id, approver="jasmel", tenant="default"):
 
 
 def ensure_demo_inbox_seeded():
+    if os.environ.get("SEED_DEMO_DATA", "").strip().lower() not in ("1", "true", "yes"):
+        return
     c = _db()
-    c.execute("UPDATE comms_log SET channel='telegram' WHERE channel='whatsapp'")
-    c.execute("UPDATE drafts SET channel='telegram' WHERE channel='whatsapp'")
-    c.commit()
     cnt = c.execute("SELECT COUNT(*) FROM comms_log WHERE direction='in'").fetchone()[0]
     c.close()
     if cnt >= 4:
@@ -715,7 +714,6 @@ def ensure_demo_inbox_seeded():
 
 
 def list_inbox_with_drafts(channel_filter=None, include_noise=False):
-    ensure_demo_inbox_seeded()
     c = _db()
     if channel_filter == "email":
         rows = c.execute(

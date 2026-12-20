@@ -152,15 +152,17 @@ def _start_sync_job(owner: str) -> str:
 
 
 def _extra_sync_ok(extra_res: object) -> bool:
-    """Only treat extra provider sync as success when >=1 configured provider actually completed OK (never empty {})."""
+    """Only treat extra provider sync as success when >=1 non-forwarding mailbox actually polled OK."""
     if not isinstance(extra_res, dict) or not extra_res or extra_res.get("error"):
         return False
     ran_ok = 0
     for prov_info in extra_res.values():
         if not isinstance(prov_info, dict):
             continue
+        if prov_info.get("forwarding_to_gmail") or prov_info.get("is_live_poll") is False:
+            continue
         st = str(prov_info.get("status") or "").strip().lower()
-        if prov_info.get("connected") and not prov_info.get("auth_blocked") and not prov_info.get("errors") and st.startswith("ok"):
+        if prov_info.get("connected") and not prov_info.get("auth_blocked") and not prov_info.get("errors") and st == "ok":
             ran_ok += 1
     return ran_ok > 0
 
@@ -1167,7 +1169,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, {
                 "ok": True,
                 "service": "la-jefatura-suite",
-                "version": "20261220a",
+                "version": "20261220b",
                 "commit_sha": commit_sha,
                 "deployment_id": os.environ.get("RAILWAY_DEPLOYMENT_ID", ""),
                 "port": PORT,
@@ -1181,7 +1183,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, {
                 "ok": True,
                 "service": "la-jefatura-suite",
-                "version": "20261220a",
+                "version": "20261220b",
                 "commit_sha": commit_sha,
                 "deployment_id": os.environ.get("RAILWAY_DEPLOYMENT_ID", ""),
                 "ts": time.time(),

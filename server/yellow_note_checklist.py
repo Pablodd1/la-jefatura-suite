@@ -921,7 +921,7 @@ def approve_and_close_task(
         if cur_t.rowcount == 0:
             return {"ok": True, "already_closed": True, "closed_task_id": tid}
         prev_child_rows = conn.execute(
-            "SELECT item_id, archived, checked, resolution_status FROM task_checklists WHERE task_id=?",
+            "SELECT item_id, archived, checked, resolution_status, approved_at, approved_by FROM task_checklists WHERE task_id=?",
             (tid,),
         ).fetchall()
         child_prev_states = [
@@ -930,6 +930,8 @@ def approve_and_close_task(
                 "archived": int(cr["archived"] or 0),
                 "checked": int(cr["checked"] or 0),
                 "resolution_status": str(cr["resolution_status"] or "pending"),
+                "approved_at": cr["approved_at"],
+                "approved_by": str(cr["approved_by"] or ""),
             }
             for cr in prev_child_rows
         ]

@@ -179,7 +179,7 @@ def clean_email_preview(raw_text: str, max_len: int = 280) -> str:
     # Strip bare CSS blocks (including class selectors like `li.firstListItem {margin-top: 0px !important;}` and truncated tails)
     txt = re.sub(r"@(?:media|font-face|keyframes|supports)[^{]*\{[^{}]*(?:\{[^{}]*\}[^{}]*)*(?:\}|$)", " ", txt, flags=re.I)
     css_sel = r"(?:[.#@*a-z0-9_:\-\[\]=,\"'>+~()]*(?:\.[a-z0-9_-]+|#[a-z0-9_-]+|:[a-z0-9_-]+|\b(?:html|body|ul|ol|li|p|a|div|span|table|tbody|thead|tr|td|th|img|h[1-6]|pre|code|button|input)\b)[a-z0-9_.*#:\-\[\]=,\"'>+~()]*)"
-    css_props = r"(?:margin|padding|font-|color\s*:|background|display\s*:|border|width\s*:|height\s*:|text-align|line-height|!important|mso-|overflow|visibility|opacity)"
+    css_props = r"(?:margin|padding|font-|color\s*:|background|display\s*:|border|width\s*:|height\s*:|text-align|text-decoration|text-transform|letter-spacing|vertical-align|white-space|border-collapse|line-height|!important|mso-|overflow|visibility|opacity)"
     txt = re.sub(rf"(?:{css_sel}\s*){{1,4}}\{{[^{{}}]*{css_props}[^{{}}]*(?:\}}|$)", " ", txt, flags=re.I)
     # Strip bare HTML/CSS selector list fragments (e.g. `table, td, tr, div, font, 96`)
     bare_tag = r"(?:html|body|table|tbody|thead|tfoot|tr|td|th|div|span|font|img|p|a|ul|ol|li|h[1-6]|br|hr|style|script)"
@@ -634,15 +634,18 @@ def sync_extra_email_providers(limit: int = 15, force_auth_retry: bool = False, 
     changed = False
     for prov, cfg in accounts.items():
         if cfg.get("forwarding_to_gmail"):
+            prev_ok = cfg.get("last_success_ts")
             out[prov] = {
                 "connected": True,
                 "forwarding_to_gmail": True,
+                "is_live_poll": False,
                 "email_address": (cfg.get("email_address") or "").strip(),
                 "synced_emails": 0,
                 "errors": [],
-                "status": "ok (forwarding_to_gmail)",
-                "last_sync_ts": cfg.get("last_sync_ts") or time.time(),
-                "last_sync_human": _fmt_ts(cfg.get("last_sync_ts") or time.time()),
+                "status": "forwarding_configured",
+                "last_success_ts": prev_ok,
+                "last_sync_ts": prev_ok,
+                "last_sync_human": _fmt_ts(prev_ok) if prev_ok else "Sin poll directo",
             }
             continue
         addr = (cfg.get("email_address") or "").strip()
@@ -675,18 +678,30 @@ def sync_extra_email_providers(limit: int = 15, force_auth_retry: bool = False, 
             limit=limit,
             timeout=timeout,
         )
-        cfg["last_sync_ts"] = time.time()
-        cfg["connected"] = len(res["errors"]) == 0
-        cfg["last_sync_status"] = "ok" if cfg["connected"] else ("error: " + "; ".join(res["errors"]))
+        now_att = time.time()
+        cfg["last_attempt_ts"] = now_att
+        poll_ok = len(res["errors"]) == 0
+        cfg["connected"] = poll_ok
+        prev_success = cfg.get("last_success_ts", cfg.get("last_sync_ts"))
+        if poll_ok:
+            cfg["last_success_ts"] = now_att
+            cfg["last_sync_ts"] = now_att
+            cfg["last_sync_status"] = "ok"
+        else:
+            cfg["last_sync_ts"] = prev_success
+            cfg["last_sync_status"] = "error: " + "; ".join(res["errors"])
         changed = True
         out[prov] = {
-            "connected": cfg["connected"],
+            "connected": poll_ok,
+            "is_live_poll": True,
             "email_address": addr,
             "synced_emails": res["synced_emails"],
             "errors": res["errors"],
             "status": cfg["last_sync_status"],
-            "last_sync_ts": cfg["last_sync_ts"],
-            "last_sync_human": _fmt_ts(cfg["last_sync_ts"]),
+            "last_attempt_ts": now_att,
+            "last_success_ts": cfg.get("last_success_ts", prev_success),
+            "last_sync_ts": cfg.get("last_sync_ts"),
+            "last_sync_human": _fmt_ts(cfg.get("last_sync_ts")) if cfg.get("last_sync_ts") else "Nunca",
         }
     if changed:
         _save_extra_accounts(accounts)

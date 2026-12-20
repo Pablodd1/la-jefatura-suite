@@ -1543,11 +1543,11 @@
         <button class="btn ghost sm" onclick="document.getElementById('agendaPanel').classList.add('open')">Agenda</button>
       </div>
       <div style="background:var(--inset);border:1px solid rgba(255,255,255,.10);border-left:2.5px solid #34a866;border-radius:12px;padding:9px 12px;display:flex;justify-content:space-between;align-items:center">
-        <div><div style="font-size:10.5px;font-weight:800;color:#52b788">📹 55 CÁMARAS HIK-CONNECT</div><div style="font-size:11.5px;font-weight:700">53/55 En Vivo (96.4%)</div><div class="muted" style="font-size:10px">2 Offline en Salón/Oficina IDEO</div></div>
-        <button class="btn ghost sm" onclick="selectCompanyFromMenu('cameras')">Ver 55</button>
+        <div><div style="font-size:10.5px;font-weight:800;color:#52b788">📹 CÁMARAS HIK-CONNECT</div><div style="font-size:11.5px;font-weight:700">Ver estado en vivo</div><div class="muted" style="font-size:10px">Telemetría dinámica NVR/DVR</div></div>
+        <button class="btn ghost sm" onclick="selectCompanyFromMenu('cameras')">Ver</button>
       </div>
       <div style="background:var(--inset);border:1px solid rgba(255,255,255,.10);border-left:2.5px solid #34a866;border-radius:12px;padding:9px 12px;display:flex;justify-content:space-between;align-items:center">
-        <div><div style="font-size:10.5px;font-weight:800;color:#52b788">🔥 FIRESTORE EN VIVO</div><div style="font-size:11.5px;font-weight:700">UNITEC + BuildingApp</div><div class="muted" style="font-size:10px">4,665 sesiones · 621 renders IA</div></div>
+        <div><div style="font-size:10.5px;font-weight:800;color:#52b788">🔥 FIRESTORE</div><div style="font-size:11.5px;font-weight:700">UNITEC + BuildingApp</div><div class="muted" style="font-size:10px">Sincronizado al abrir</div></div>
         <button class="btn ghost sm" onclick="selectCompanyFromMenu('building')">Datos</button>
       </div>
     </div>
@@ -2783,7 +2783,7 @@
   <a href="/website" target="_blank" rel="noopener" class="btn ghost sm" id="footerWebsiteBtn" style="text-decoration:none" title="Abrir Sitio Web Oficial de La Jefatura">🌐 Sitio Web</a>
 </div>
 
-<script src="/widgets/lajefatura-widget.js?v=20261220a"></script>
+<script src="/widgets/lajefatura-widget.js?v=20261220b"></script>
 <script>
 /* ── 100% Real Audited Multi-Company Dataset (Zero Mock Data — We Are Live) ── */
 const COMPANIES = [
@@ -4160,11 +4160,15 @@ function renderAll() {
     ? `<b>Resumen Ejecutivo En Vivo (${coObj.name}):</b> Cero datos simulados. Estado operativo real: <b>${coObj.kpiRevStr || '$0'}</b> (${coObj.kpiRevSub || ''}) · Actividad verificada: <b>${coObj.kpiPipeStr || ''}</b> (${coObj.kpiPipeSub || ''}) · SLA/Salud: <b>${coObj.kpiClosedStr || ''}</b>. Monitor de errores activo: <b>${coObj.kpiCritStr || ''}</b> (${coObj.kpiCritSub || ''}). Reportes detallados programados 2 veces al día (08:00 AM y 06:00 PM) vía Email y Telegram.`
     : `<b>Live Executive Digest (${coObj.name}):</b> Zero mock data. Real operational status: <b>${coObj.kpiRevStr || '$0'}</b> (${coObj.kpiRevSub || ''}) · Verified activity: <b>${coObj.kpiPipeStr || ''}</b> (${coObj.kpiPipeSub || ''}) · SLA/Health: <b>${coObj.kpiClosedStr || ''}</b>. Active error monitor: <b>${coObj.kpiCritStr || ''}</b> (${coObj.kpiCritSub || ''}). Detailed reports scheduled twice daily (08:00 AM & 06:00 PM) via Email & Telegram.`;
 
+  const _uSess = (UNITEC_DATA && UNITEC_DATA.kpis && UNITEC_DATA.kpis.total_sessions != null) ? Number(UNITEC_DATA.kpis.total_sessions).toLocaleString() : 'N/D';
+  const _uReal = (UNITEC_DATA && UNITEC_DATA.kpis && UNITEC_DATA.kpis.real_interactions != null) ? UNITEC_DATA.kpis.real_interactions : 'N/D';
+  const _bGen = (typeof BUILDINGAPP_DATA !== 'undefined' && BUILDINGAPP_DATA && BUILDINGAPP_DATA.five_key_numbers && BUILDINGAPP_DATA.five_key_numbers.ai_usage && BUILDINGAPP_DATA.five_key_numbers.ai_usage.generations_total != null) ? BUILDINGAPP_DATA.five_key_numbers.ai_usage.generations_total : 'N/D';
+  const _bMem = (typeof BUILDINGAPP_DATA !== 'undefined' && BUILDINGAPP_DATA && BUILDINGAPP_DATA.five_key_numbers && BUILDINGAPP_DATA.five_key_numbers.members && BUILDINGAPP_DATA.five_key_numbers.members.total != null) ? BUILDINGAPP_DATA.five_key_numbers.members.total : 'N/D';
   $('#miniAppOutcomes').innerHTML = [
-    {lbl: lang==='es'?'UNITEC USA (Firestore)':'UNITEC USA (Firestore)', val: '4,718 Sesiones', sub: '213 reales · 29 teléfonos · 98.7% Bot'},
-    {lbl: lang==='es'?'BuildingApp (Gemini IA)':'BuildingApp (Gemini AI)', val: '180 Renders IA', sub: '12 miembros · $3.83 USD costo'},
-    {lbl: lang==='es'?'Hik-Connect (5 NVRs)':'Hik-Connect (5 NVRs)', val: '53/55 Cámaras', sub: '11.04 TB · 2 Wi-Fi IDEO offline'},
-    {lbl: lang==='es'?'Reportes 2x/Día & Alertas':'2x/Day Reports & Alerts', val: '08:00 & 18:00', sub: 'Email + Telegram activos'}
+    {lbl: lang==='es'?'UNITEC USA (Firestore)':'UNITEC USA (Firestore)', val: _uSess + ' Sesiones', sub: _uReal + ' reales'},
+    {lbl: lang==='es'?'BuildingApp (Gemini IA)':'BuildingApp (Gemini AI)', val: _bGen + ' Renders IA', sub: _bMem + ' miembros'},
+    {lbl: lang==='es'?'Hik-Connect (NVRs)':'Hik-Connect (NVRs)', val: lang==='es'?'Ver pestaña Cámaras':'See Cameras tab', sub: lang==='es'?'Telemetría dinámica':'Dynamic telemetry'},
+    {lbl: lang==='es'?'Reportes & Alertas':'Reports & Alerts', val: '08:00 & 18:00', sub: lang==='es'?'Revisar estado de pausa':'Check pause status'}
   ].map(m => `
     <div style="background:rgba(7,11,20,.55);border:1px solid var(--hair);padding:10px 12px;border-radius:10px">
       <div class="muted" style="font-size:10.5px">${m.lbl}</div>
@@ -5168,9 +5172,11 @@ window.LJ.register('read_brief', () => { jfReadBrief(); return ''; });
 
 window.LJ.register('status_digest', () => {
   const open = TASKS.filter(t => t.status !== 'done').length;
+  const _uS = (UNITEC_DATA && UNITEC_DATA.kpis && UNITEC_DATA.kpis.total_sessions != null) ? UNITEC_DATA.kpis.total_sessions : 'N/D';
+  const _bR = (typeof BUILDINGAPP_DATA !== 'undefined' && BUILDINGAPP_DATA && BUILDINGAPP_DATA.five_key_numbers && BUILDINGAPP_DATA.five_key_numbers.ai_usage && BUILDINGAPP_DATA.five_key_numbers.ai_usage.generations_total != null) ? BUILDINGAPP_DATA.five_key_numbers.ai_usage.generations_total : 'N/D';
   return lang === 'es'
-    ? `Estado en vivo (100% real): 4,665 sesiones IA, 621 renders, 53/55 cámaras en vivo y 46 contactos verificados. ${open} tareas abiertas y ${DRAFTS_QUEUE.filter(d=>d.status!=='SENT').length} borradores esperando tu OK.`
-    : `Live status (100% real): 4,665 AI sessions, 621 renders, 53/55 live cameras, and 46 verified contacts. ${open} open tasks and ${DRAFTS_QUEUE.filter(d=>d.status!=='SENT').length} drafts awaiting your OK.`;
+    ? `Resumen actual: sesiones UNITEC ${_uS}, renders BuildingApp ${_bR}. ${open} tareas abiertas y ${DRAFTS_QUEUE.filter(d=>d.status!=='SENT').length} borradores esperando tu OK.`
+    : `Current summary: UNITEC sessions ${_uS}, BuildingApp renders ${_bR}. ${open} open tasks and ${DRAFTS_QUEUE.filter(d=>d.status!=='SENT').length} drafts awaiting your OK.`;
 });
 
 window.LJ.register('refresh', () => { renderAll(); return lang === 'es' ? 'Datos actualizados.' : 'Data refreshed.'; });
@@ -5517,73 +5523,55 @@ setTimeout(() => {
 
 /* ── UNITEC USA & Building Innovation Live Receptionist Analytics ── */
 let UNITEC_DATA = {
-  health: { status: 'up', latencyMs: 155 },
-  five_key_numbers: {
-    real_conversations_today: { unitec: 10, building: 0, total_today: 10 },
-    contacts_captured_phone: { today: 0, all_time: 29 },
-    advisor_requests: { today: 1, human_assigned: 55, completed: 101 },
-    alert_delivery: { total_escalations: 157, today_escalations: 93, any_delivered_ok: 155, all_channels_failed: 2, delivery_rate_pct: 98.7, escalations_collection_status: '200_OK_VIA_SERVICE_ACCOUNT' },
-    greeting_abandonment: { abandoned: 4466, total_raw: 4665, rate_pct: 95.7 }
-  },
-  kpis: { total_sessions: 4649, real_interactions: 173, real_interaction_rate_pct: 3.72, avg_user_messages: 5.2, contacts_captured: 29 },
-  funnel: [
-    { step: 'load', label_es: 'Sesión creada (widget abierto)', label_en: 'Session created (widget opened)', reached: 4649, pct: 100.0 },
-    { step: 'greeted', label_es: 'El bot guardó su saludo', label_en: 'Bot greeting saved', reached: 2295, pct: 49.37 },
-    { step: 'name', label_es: 'Usuario escribió (nombre)', label_en: 'User replied (name)', reached: 174, pct: 3.74 },
-    { step: 'phone', label_es: 'Dejó su teléfono (contacto)', label_en: 'Phone captured', reached: 145, pct: 3.12 },
-    { step: 'engaged', label_es: 'Conversación real con IA', label_en: 'Real AI conversation', reached: 145, pct: 3.12 }
-  ],
-  intents: [
-    { intent: 'Cotización / Precio', count: 20 },
-    { intent: 'Atención humana / Staff', count: 12 },
-    { intent: 'Catálogo / Productos', count: 9 },
-    { intent: 'Ubicación / Disponibilidad', count: 14 }
-  ],
-  recent_real: [
-    { day: '2026-10-22', status: 'active', userMessages: 4, lastMessage: '¿Ofrecen descuentos para compras al por mayor?' },
-    { day: '2026-10-22', status: 'abandoned', userMessages: 1, lastMessage: '¿Tienen panel WPC para pared exterior?' },
-    { day: '2026-10-22', status: 'completed', userMessages: 7, lastMessage: 'el espesor es de 0.3 cm' }
-  ],
-  security_findings: [
-    { severity: 'critical', title_es: 'config/main expone telegramBotToken en Firestore público', fix_es: 'Mover a env de Vercel, bloquear config/main y rotar en BotFather.' },
-    { severity: 'critical', title_es: 'firebase-applet-config.json permite leer 29 teléfonos sin auth', fix_es: 'Cerrar lectura anónima en Firestore Rules y usar Opción A (/api/mission-control-export).' },
-    { severity: 'ok', title_es: 'DESBLOQUEADO: escalations leído con Service Account (157 docs / 93 hoy)', fix_es: '155/157 (98.7%) entregadas vía Telegram. Email falla por falta de RESEND_API_KEY; SMS/WhatsApp falla por credenciales Twilio ausentes.' },
-    { severity: 'high', title_es: 'Building Innovation (Juan CEO): brandId=building tiene 1 sesión vs 4,664 unitec', fix_es: 'Apuntar al deploy/dominio de Building Innovation antes de enviar reporte a Juan.' }
-  ]
+  source: 'unavailable',
+  health: { status: 'unavailable' },
+  five_key_numbers: {},
+  kpis: {},
+  funnel: [],
+  intents: [],
+  recent_real: [],
+  security_findings: []
 };
 
 function renderUnitecPanel() {
-  const U = UNITEC_DATA;
-  const fk = U.five_key_numbers;
+  const U = UNITEC_DATA || {};
+  const fk = U.five_key_numbers || {};
+  const kpis = U.kpis || {};
+  const rct = fk.real_conversations_today || {};
+  const ccp = fk.contacts_captured_phone || {};
+  const adv = fk.advisor_requests || {};
+  const ad = fk.alert_delivery || {};
+  const ga = fk.greeting_abandonment || {};
+  const _nd = (v) => (v == null || v === '') ? 'N/D' : v;
   const fiveCards = [
     {
       lbl: lang === 'es' ? '1. Conv. Reales Hoy' : '1. Real Convs Today',
-      val: `${fk.real_conversations_today.unitec} UNITEC · ${fk.real_conversations_today.building} BLDG`,
-      sub: `${U.kpis.real_interactions} hist (${U.kpis.real_interaction_rate_pct}%) · ${U.kpis.avg_user_messages} msjs/conv`,
+      val: `${_nd(rct.unitec)} UNITEC · ${_nd(rct.building)} BLDG`,
+      sub: `${_nd(kpis.real_interactions)} hist (${_nd(kpis.real_interaction_rate_pct)}%) · ${_nd(kpis.avg_user_messages)} msjs/conv`,
       col: 'var(--acc)'
     },
     {
       lbl: lang === 'es' ? '2. Contactos (Teléfono)' : '2. Contacts (Phone)',
-      val: `${fk.contacts_captured_phone.today} hoy · ${fk.contacts_captured_phone.all_time} hist`,
+      val: `${_nd(ccp.today)} hoy · ${_nd(ccp.all_time)} hist`,
       sub: lang === 'es' ? 'Capturados en embudo' : 'Captured in funnel',
       col: 'var(--acc2)'
     },
     {
       lbl: lang === 'es' ? '3. Solicitudes Asesor' : '3. Advisor Requests',
-      val: `${fk.advisor_requests.today} hoy · ${fk.advisor_requests.human_assigned} asig`,
-      sub: `${fk.advisor_requests.completed} sesiones completadas`,
+      val: `${_nd(adv.today)} hoy · ${_nd(adv.human_assigned)} asig`,
+      sub: `${_nd(adv.completed)} sesiones completadas`,
       col: 'var(--vio)'
     },
     {
       lbl: lang === 'es' ? '4. Entrega Alertas SLA' : '4. SLA Alert Delivery',
-      val: `${fk.alert_delivery.any_delivered_ok || 155}/${fk.alert_delivery.total_escalations || 157} (${fk.alert_delivery.delivery_rate_pct || 98.7}%)`,
-      sub: `${fk.alert_delivery.today_escalations || 93} hoy · ${fk.alert_delivery.all_channels_failed || 2} fallos totales (TG OK)`,
+      val: `${_nd(ad.any_delivered_ok)}/${_nd(ad.total_escalations)} (${_nd(ad.delivery_rate_pct)}%)`,
+      sub: `${_nd(ad.today_escalations)} hoy · ${_nd(ad.all_channels_failed)} fallos totales`,
       col: 'var(--ok)'
     },
     {
       lbl: lang === 'es' ? '5. Abandono en Saludo' : '5. Greeting Abandonment',
-      val: `${fk.greeting_abandonment.rate_pct}%`,
-      sub: `${fk.greeting_abandonment.abandoned.toLocaleString()} de ${fk.greeting_abandonment.total_raw.toLocaleString()} sesiones`,
+      val: `${_nd(ga.rate_pct)}%`,
+      sub: `${ga.abandoned != null ? Number(ga.abandoned).toLocaleString() : 'N/D'} de ${ga.total_raw != null ? Number(ga.total_raw).toLocaleString() : 'N/D'} sesiones`,
       col: 'var(--warn)'
     }
   ];
@@ -5647,45 +5635,10 @@ function syncUnitecLive(force = false) {
 
 /* ── BUILDINGAPP.US (Web + Apple App Store + Google Play) Live Analytics ── */
 let BUILDINGAPP_DATA = {
-  health: { status: 'up', uptimeSec: 10500, geminiOk: true, openaiOk: true },
-  five_key_numbers: {
-    members: {
-      total: 7, customers_total: 6, new_today: 3, new_7d: 3,
-      by_tier: { luxury_enterprise: 6, pro: 0, standard: 0, free: 1 },
-      latest_members: [
-        { name: 'App Store Reviewer', email: 'rev***@buildingapp.us', tier: 'LUXURY', created: '2026-10-23', generations: 6 },
-        { name: 'VIP Unlimited User 3', email: 'vip***@buildingapp.us', tier: 'LUXURY', created: '2026-10-23', generations: 0 },
-        { name: 'VIP Unlimited User 2', email: 'vip***@buildingapp.us', tier: 'LUXURY', created: '2026-10-23', generations: 0 },
-        { name: 'VIP Unlimited User 1', email: 'vip***@buildingapp.us', tier: 'LUXURY', created: '2026-06-20', generations: 120 }
-      ]
-    },
-    ai_usage: { generations_today: 6, generations_total: 130, room_analyses_today: 5, material_renders_total: 124, success_rate_pct: 100, avg_duration_ms: 11947 },
-    activity_today: { customer_logins_today: 3, active_customer_accounts_today: 1, material_views_today: 28, total_requests_today: 215, api_calls_today: 174, account_deletion_tests_today: 1 },
-    catalog: {
-      total_products: 322, categories_count: 12,
-      top_categories: [
-        { category: 'PAREDES', count: 124 },
-        { category: 'LAMINAS', count: 76 },
-        { category: 'PANELES WPC Y ANGULOS', count: 51 },
-        { category: 'PISOS', count: 15 }
-      ],
-      top_materials: [
-        { id: 'ROOM_ANALYSIS', name: 'AI Room Analysis', count: 6, category: 'Room Analysis' },
-        { id: 'floor-oak-natural', name: 'Natural Oak Planks', count: 2, category: 'flooring' },
-        { id: '14031001', name: 'LAMINA PVC BLANCO BRILLANTE H-01-I', count: 1, category: 'CIELO RASO PVC' },
-        { id: '14181107', name: 'FOAM BOARD GOTAS DE AGUA NEGRO', count: 1, category: 'LAMINAS' }
-      ]
-    },
-    cost_and_health: { cost_today_usd: 0.012, cost_total_usd: 2.452, errors_today: 5 }
-  },
-  daily_summary_es: 'Resumen Diario BuildingApp (2026-10-23): +3 nuevos miembros hoy (App Store Reviewer, VIP Unlimited User 3, VIP Unlimited User 2), alcanzando 7 miembros registrados (6 Luxury/Enterprise, 1 Free). Uso hoy: 6 generaciones IA (5 análisis de espacios en vivo, 100% éxito, 11.9s prom.), 3 logins de clientes y 28 vistas de materiales sobre 322 productos. Actividad destacada de tienda: Apple App Store Reviewer ejecutó pruebas en vivo hoy (login, flujo DELETE_ACCOUNT y 5 análisis de cuarto con 100% éxito).',
-  daily_summary_en: 'BuildingApp Daily Summary (2026-10-23): +3 new members joined today (App Store Reviewer, VIP Unlimited User 3, VIP Unlimited User 2), reaching 7 registered members (6 Luxury/Enterprise, 1 Free). Today\'s usage: 6 AI generations (5 live room analyses, 100% success, 11.9s avg), 3 customer logins, and 28 material views across 322 SKUs. Store milestone: Apple App Store Reviewer ran live certification tests today (login, mandatory DELETE_ACCOUNT flow, and 5 room analyses with 100% success).',
-  recent_activity: [
-    { timestamp: '2026-10-23 16:32 UTC', action: 'ANALYZE', actor: 'rev***@buildingapp.us', detail: 'AI Room Analysis · gemini-3.6-flash (17.6s · OK)' },
-    { timestamp: '2026-10-23 16:30 UTC', action: 'ANALYZE', actor: 'rev***@buildingapp.us', detail: 'AI Room Analysis · gemini-3.6-flash (8.6s · OK)' },
-    { timestamp: '2026-10-23 16:21 UTC', action: 'LOGIN', actor: 'rev***@buildingapp.us', detail: 'Login (LUXURY) vía permanent_account' },
-    { timestamp: '2026-10-23 15:10 UTC', action: 'DELETE_ACCOUNT', actor: 'rev***@buildingapp.us', detail: 'Prueba de eliminación de cuenta (App Store Compliance)' }
-  ]
+  source: 'unavailable',
+  health: { status: 'unavailable' },
+  five_key_numbers: {},
+  recent_activity: []
 };
 
 function renderBuildingAppPanel() {
@@ -5702,35 +5655,36 @@ function renderBuildingAppPanel() {
     sumEl.innerHTML = lang === 'es' ? (B.daily_summary_es || '') : (B.daily_summary_en || '');
   }
 
+  const _ndb = (v) => (v == null || v === '') ? 'N/D' : v;
   const cards = [
     {
       lbl: lang === 'es' ? '1. Miembros y Nuevos Hoy' : '1. Members & New Today',
-      val: `+${m.new_today || 0} hoy · ${m.total || 7} total`,
-      sub: `${(m.by_tier || {}).luxury_enterprise || 6} Luxury/VIP · ${(m.by_tier || {}).free || 1} Free`,
+      val: `${m.new_today != null ? '+' + m.new_today : 'N/D'} hoy · ${_ndb(m.total)} total`,
+      sub: `${_ndb((m.by_tier || {}).luxury_enterprise)} Luxury/VIP · ${_ndb((m.by_tier || {}).free)} Free`,
       col: 'var(--acc)'
     },
     {
       lbl: lang === 'es' ? '2. Generaciones y Renders IA' : '2. AI Renders & Analyses',
-      val: `${ai.generations_today || 6} hoy · ${ai.generations_total || 130} hist`,
-      sub: `${ai.success_rate_pct || 100}% éxito · ${((ai.avg_duration_ms || 11947)/1000).toFixed(1)}s prom`,
+      val: `${_ndb(ai.generations_today)} hoy · ${_ndb(ai.generations_total)} hist`,
+      sub: `${_ndb(ai.success_rate_pct)}% éxito · ${ai.avg_duration_ms != null ? (ai.avg_duration_ms / 1000).toFixed(1) + 's prom' : 'N/D'}`,
       col: 'var(--acc2)'
     },
     {
       lbl: lang === 'es' ? '3. Uso Diario (Web/iOS/Android)' : '3. Daily App Activity',
-      val: `${act.customer_logins_today || 3} logins · ${act.material_views_today || 28} vistas`,
-      sub: `${act.total_requests_today || 215} reqs · ${act.account_deletion_tests_today || 1} test App Store`,
+      val: `${_ndb(act.customer_logins_today)} logins · ${_ndb(act.material_views_today)} vistas`,
+      sub: `${_ndb(act.total_requests_today)} reqs · ${_ndb(act.account_deletion_tests_today)} test App Store`,
       col: 'var(--vio)'
     },
     {
       lbl: lang === 'es' ? '4. Catálogo Activo' : '4. Active Catalog',
-      val: `${cat.total_products || 322} SKUs`,
-      sub: `${cat.categories_count || 12} categorías (Paredes, Láminas, WPC)`,
+      val: `${_ndb(cat.total_products)} SKUs`,
+      sub: `${_ndb(cat.categories_count)} categorías`,
       col: 'var(--ok)'
     },
     {
       lbl: lang === 'es' ? '5. Costo IA y Salud' : '5. AI Cost & Health',
-      val: `$${(ch.cost_today_usd || 0.012).toFixed(3)} hoy · $${(ch.cost_total_usd || 2.45).toFixed(2)} hist`,
-      sub: `Gemini OK · OpenAI OK · Sharp $0`,
+      val: `${ch.cost_today_usd != null ? '$' + Number(ch.cost_today_usd).toFixed(3) : 'N/D'} hoy · ${ch.cost_total_usd != null ? '$' + Number(ch.cost_total_usd).toFixed(2) : 'N/D'} hist`,
+      sub: `Estado: ${(B.health && B.health.status) || 'N/D'}`,
       col: 'var(--warn)'
     }
   ];
@@ -8860,7 +8814,7 @@ setTimeout(() => {
   }
 })();
 </script>
-<script src="/widgets/ceo-splash-3d.js?v=20261220a"></script>
+<script src="/widgets/ceo-splash-3d.js?v=20261220b"></script>
 <script src="/widgets/live-review-beacon.js?v=1"></script>
 <style id="lj5themes">
 html[data-theme="swiss"]:root,html[data-theme="swiss"] body,html[data-theme="swiss"] body.ardena-light-glass{--bg:#f5f6f8 !important;--panel:#ffffff !important;--panel2:#f8f9fb !important;--panel3:#eef1f5 !important;--inset:#eef1f5 !important;--hair:rgba(15,23,42,.12) !important;--txt:#0f172a !important;--txt2:#334155 !important;--dim:#475569 !important;--acc:#0284c7 !important;--ok:#059669 !important;--warn:#d97706 !important;--crit:#dc2626 !important;--onacc:#ffffff !important;--hdr:rgba(255,255,255,.96) !important;--acc2:#0284c7 !important;--nav:rgba(255,255,255,.96) !important;--vio:#eef1f5 !important;}
@@ -9385,12 +9339,12 @@ code,pre,.lj-kbd{font-family:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,
   else window.loadCameraCvDeepPanel();
 })();
 </script>
-<script src="/widgets/spark-copilot.js?v=20261220a"></script>
-<script src="/widgets/clean-workspace-ui.js?v=20261220a"></script>
+<script src="/widgets/spark-copilot.js?v=20261220b"></script>
+<script src="/widgets/clean-workspace-ui.js?v=20261220b"></script>
 <script src="/widgets/yellow-note-and-web-skill.js?v=20261216a"></script>
 <script>
 (function(){
-  var CUR_VER = '20261220a';
+  var CUR_VER = '20261220b';
   window.__LJ_BUILD_VER = CUR_VER;
   function _checkPortalBuild(){
     try {

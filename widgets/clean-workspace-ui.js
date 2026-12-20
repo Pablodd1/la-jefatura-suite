@@ -4117,7 +4117,7 @@
       .replace(/<[\/!?a-zA-Z][^>]*$/g, " ")
       .replace(/\[(?:cid|image):[^\]]*(?:\]|$)/gi, " ")
       .replace(/@(?:media|font-face|keyframes|supports)[^{]*\{[^{}]*(?:\{[^{}]*\}[^{}]*)*(?:\}|$)/gi, " ")
-      .replace(/(?:(?:[.#@*a-z0-9_:\-\[\]=,"'>+~()]*(?:\.[a-z0-9_-]+|#[a-z0-9_-]+|:[a-z0-9_-]+|\b(?:html|body|ul|ol|li|p|a|div|span|table|tbody|thead|tr|td|th|img|h[1-6]|pre|code|button|input)\b)[a-z0-9_.*#:\-\[\]=,"'>+~()]*)\s*){1,4}\{[^{}]*(?:margin|padding|font-|color\s*:|background|display\s*:|border|width\s*:|height\s*:|text-align|line-height|!important|mso-|overflow|visibility|opacity)[^{}]*(?:\}|$)/gi, " ")
+      .replace(/(?:(?:[.#@*a-z0-9_:\-\[\]=,"'>+~()]*(?:\.[a-z0-9_-]+|#[a-z0-9_-]+|:[a-z0-9_-]+|\b(?:html|body|ul|ol|li|p|a|div|span|table|tbody|thead|tr|td|th|img|h[1-6]|pre|code|button|input)\b)[a-z0-9_.*#:\-\[\]=,"'>+~()]*)\s*){1,4}\{[^{}]*(?:margin|padding|font-|color\s*:|background|display\s*:|border|width\s*:|height\s*:|text-align|text-decoration|text-transform|letter-spacing|vertical-align|white-space|border-collapse|line-height|!important|mso-|overflow|visibility|opacity)[^{}]*(?:\}|$)/gi, " ")
       .replace(/(?:^|\s)(?:(?:html|body|table|tbody|thead|tfoot|tr|td|th|div|span|font|img|p|a|ul|ol|li|h[1-6]|br|hr|style|script)\s*,\s*){2,}(?:html|body|table|tbody|thead|tfoot|tr|td|th|div|span|font|img|p|a|ul|ol|li|h[1-6]|br|hr|style|script)(?:\s*,?\s*\d{1,3})?(?=\s|$|[.;:])/gi, " ")
       .replace(/&(?:zwnj|zwj|nbsp|shy|lrm|rlm|lt|gt|amp|quot|apos|mdash|ndash|hellip|copy|reg|trade|#\d+|#x[0-9a-f]+)\b;?/gi, " ")
       .replace(/[\u200b-\u200f\u2028-\u202f\u2060\ufeff\u034f\u00ad]+/g, " ")
@@ -4226,8 +4226,9 @@
     const buildRowsHtml = (rows) => rows.length ? rows.map((em, i) => {
       const trTag = em.triage === "newsletter_digest" ? "NEWS" : (em.triage === "automated_receipt" ? "RECIBO" : "VIP");
       const trCls = em.triage === "vip_human" ? "ok" : "warn";
+      const isRowSel = UI_STATE.selectedEmailKey ? (emailKey(em) === UI_STATE.selectedEmailKey) : (i === UI_STATE.selectedEmailIdx);
       return `
-      <button type="button" class="lj-item-row ${i === UI_STATE.selectedEmailIdx ? "selected" : ""}" data-eidx="${i}">
+      <button type="button" class="lj-item-row ${isRowSel ? "selected" : ""}" data-eidx="${i}" data-ekey="${esc(emailKey(em))}">
         <div class="lj-item-top">
           <span class="lj-item-sender">${esc(em.sender.replace(/<[^>]+>/g, "").trim())}</span>
           <span style="display:inline-flex;gap:4px"><span class="lj-sem ${trCls}" style="font-size:8.5px;padding:1px 5px">${trTag}</span><span class="lj-sem ${em.status === "sent" ? "ok" : "warn"}" style="font-size:9px;padding:1px 6px">${esc(em.provider.toUpperCase())}</span></span>
@@ -4473,7 +4474,21 @@
         if (qLow && !(em.sender + " " + em.subject + " " + em.body).toLowerCase().includes(qLow)) return false;
         return true;
       });
-      UI_STATE.selectedEmailIdx = 0;
+      const curSelStillVisible = nextFiltered.some((em) => emailKey(em) === UI_STATE.selectedEmailKey);
+      const sendBtnNow = document.getElementById("ljSendCleanEmailBtn");
+      const noteNow = document.getElementById("ljEmailActionNote");
+      if (sendBtnNow) {
+        sendBtnNow.disabled = !curSelStillVisible;
+        sendBtnNow.dataset.searchMismatch = curSelStillVisible ? "0" : "1";
+      }
+      if (noteNow && !curSelStillVisible) {
+        noteNow.style.display = "block";
+        noteNow.style.background = "rgba(245,158,11,0.14)";
+        noteNow.style.borderColor = "#f59e0b";
+        noteNow.textContent = "⚠️ El correo abierto no coincide con la búsqueda actual. Haz clic en un resultado antes de enviar.";
+      } else if (noteNow && noteNow.textContent.includes("no coincide con la búsqueda")) {
+        noteNow.style.display = "none";
+      }
       const rowsBox = document.getElementById("ljEmailRows");
       const cntLbl = document.getElementById("ljEmailCountLbl");
       if (cntLbl) cntLbl.textContent = `✉️ Correos (${nextFiltered.length})`;
@@ -4517,20 +4532,21 @@
           }
           return;
         }
-        if (UI_STATE.selectedEmailKey && UI_STATE.selectedEmailKey !== selKey) {
+        if (sendBtn.dataset.searchMismatch === "1" || (UI_STATE.selectedEmailKey && UI_STATE.selectedEmailKey !== selKey)) {
           if (note) {
             note.style.display = "block";
             note.style.background = "rgba(245,158,11,0.14)";
             note.style.borderColor = "#f59e0b";
-            note.textContent = "⚠️ La selección cambió. Verifica el destinatario antes de enviar.";
+            note.textContent = "⚠️ La búsqueda o selección cambió. Verifica el destinatario antes de enviar.";
           }
           return;
         }
         UI_STATE.emailDraftEdits[selKey] = rawTxt;
+        const idemKey = `ui-email:${selKey}:${trimmed.length}:${trimmed.slice(0, 16)}`;
         sendBtn.disabled = true; sendBtn.textContent = "Enviando…";
         fetch("/api/assistant/item_action", {
           method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "approve_send", kind: "email", id: sel.id, channel: "email", target: sel.sender, draft_text: trimmed, company: sel.company }),
+          body: JSON.stringify({ action: "approve_send", kind: "email", id: sel.id, channel: "email", target: sel.sender, draft_text: trimmed, company: sel.company, idempotency_key: idemKey }),
         }).then(async (r) => {
           const res = await r.json().catch(() => ({}));
           const dOk = !!(r.ok && res && res.ok === true && (!res.dispatch || res.dispatch.ok !== false));
