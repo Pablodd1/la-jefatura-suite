@@ -1204,7 +1204,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, {
                 "ok": True,
                 "service": "la-jefatura-suite",
-                "version": "20261220i",
+                "version": "20261220j",
                 "commit_sha": commit_sha,
                 "deployment_id": os.environ.get("RAILWAY_DEPLOYMENT_ID", ""),
                 "port": PORT,
@@ -1218,7 +1218,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, {
                 "ok": True,
                 "service": "la-jefatura-suite",
-                "version": "20261220i",
+                "version": "20261220j",
                 "commit_sha": commit_sha,
                 "deployment_id": os.environ.get("RAILWAY_DEPLOYMENT_ID", ""),
                 "ts": time.time(),
@@ -1657,9 +1657,16 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             if not isinstance(new_body, str) or not new_body.strip():
                 self._send(400, {"ok": False, "error": "empty_body"})
                 return
+            exp_v = None
+            if "version" in body and body.get("version") is not None:
+                exp_v = _parse_positive_int(body.get("version"))
+                if exp_v is None:
+                    self._send(400, {"ok": False, "error": "invalid_version"})
+                    return
             behavior_brain.record_event("typing", f"draft_edit_{did}", {"len": len(new_body)})
-            rev_out = comms_brain.revise(did, new_body, actor="jasmel", reason="owner_edit")
-            self._send(200 if rev_out.get("ok") else 400, rev_out)
+            rev_out = comms_brain.revise(did, new_body, actor="jasmel", reason="owner_edit", expected_version=exp_v)
+            rev_status = 200 if rev_out.get("ok") else (409 if rev_out.get("conflict") or rev_out.get("error") == "version_conflict" or "immutable" in str(rev_out.get("error") or "") else 400)
+            self._send(rev_status, rev_out)
         elif path == "/api/whatsapp/webhook":
             self._send(200, meta_whatsapp.handle_webhook_payload(body))
         elif path == "/api/whatsapp/watchlist":
@@ -1791,53 +1798,49 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                     self._send(400, {"ok": False, "error": "empty_body"})
                     return
                 edited_body = raw_b
-            mode_now = comms_brain.get_mode("default")
-            if mode_now != "C":
-                self._send(400, {"ok": False, "error": f"mode_{mode_now}_disallows_send", "status": "blocked_by_mode", "mode": mode_now})
-                return
+            exp_v = None
             if "version" in body and body.get("version") is not None:
                 exp_v = _parse_positive_int(body.get("version"))
                 if exp_v is None:
                     self._send(400, {"ok": False, "error": "invalid_version"})
                     return
-                _vc = comms_brain._db()
-                try:
-                    _vr = _vc.execute("SELECT version FROM drafts WHERE id=?", (did,)).fetchone()
-                finally:
-                    _vc.close()
-                if _vr and int(_vr[0] or 0) != exp_v:
-                    self._send(409, {"ok": False, "error": "version_conflict", "current_version": int(_vr[0] or 0)})
-                    return
-            new_ver = None
-            if has_body:
-                try:
-                    rev = comms_brain.revise(did, edited_body, actor="juan_ceo", reason="owner_edit_before_send")
-                except Exception as exc:
-                    self._send(400, {"ok": False, "error": "revise_failed", "detail": str(exc)[:180]})
-                    return
-                if not isinstance(rev, dict) or not rev.get("ok"):
-                    self._send(400, rev if isinstance(rev, dict) else {"ok": False, "error": "revise_failed"})
-                    return
-                new_ver = rev.get("version")
             behavior_brain.record_event("click", f"approve_send_draft_{did}", {"draft_id": did})
-            c_out = comms_brain.approve_and_send(did, approver="juan_ceo")
-            if isinstance(c_out, dict) and new_ver is not None:
-                c_out.setdefault("version", new_ver)
-            if c_out.get("ok") and str(c_out.get("status") or "").lower() in ("sent", "accepted", "delivered"):
+            c_out = comms_brain.reserve_and_send(
+                did,
+                approver="juan_ceo",
+                tenant="default",
+                edited_body=edited_body,
+                expected_version=exp_v,
+                test_label=False,
+            )
+            confirmed_fresh = (
+                bool(c_out.get("ok"))
+                and not c_out.get("duplicate")
+                and str(c_out.get("status") or "").lower() in ("sent", "accepted", "delivered")
+            )
+            if confirmed_fresh:
                 try:
                     import spark_followup_engine
                     mon = spark_followup_engine.log_and_arm_followup(
                         channel=str(c_out.get("channel") or "email"),
                         target=str(c_out.get("to") or body.get("target") or f"Draft #{did}"),
-                        message=str(edited_body or c_out.get("body") or c_out.get("summary") or f"Borrador #{did}"),
+                        message=str(c_out.get("body") or edited_body or c_out.get("summary") or f"Borrador #{did}"),
                         summary=str(c_out.get("status") or "enviado"),
                         kind="comms_draft",
-                        entity_id=str(did),
+                        entity_id=str(c_out.get("op_id") or did),
                     )
                     c_out.update(mon)
                 except Exception:
                     pass
-            self._send(200 if c_out.get("ok") else 400, c_out)
+            if confirmed_fresh:
+                http_code = 200
+            elif c_out.get("conflict") or c_out.get("duplicate") or c_out.get("error") in (
+                "version_conflict", "send_in_flight", "needs_reconciliation", "already_sent"
+            ):
+                http_code = 409
+            else:
+                http_code = 400
+            self._send(http_code, c_out)
         elif path in ("/api/texts/draft", "/api/telegram/draft"):
             self._send(200, text_messaging.create_outgoing_text_draft(
                 contact_name=body.get("contact_name", "Contacto"),

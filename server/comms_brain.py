@@ -28,6 +28,7 @@ import json
 import os
 import re
 import sqlite3
+import uuid
 import sys, time; hasattr(sys.stdout, "reconfigure") and sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 _PROD_DIR = "/root/.openclaw/workspace/mission-control"; DB = os.environ.get("MC_DB_PATH") or (os.path.join(_PROD_DIR, "mc.db") if os.path.isdir(_PROD_DIR) else os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "mc.db"))
@@ -69,10 +70,17 @@ CREATE TABLE IF NOT EXISTS preferences(
   id INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT, key TEXT, value TEXT,
   provenance TEXT, status TEXT DEFAULT 'proposed', contact TEXT,
   updated_ts REAL, UNIQUE(owner, key, contact));
+CREATE TABLE IF NOT EXISTS draft_send_ops(
+  op_id TEXT PRIMARY KEY, draft_id INT, draft_version INT,
+  channel TEXT, to_addr TEXT, body_snapshot TEXT, subject_snapshot TEXT,
+  approver TEXT, state TEXT, provider_msg_id TEXT, error TEXT,
+  created_ts REAL, updated_ts REAL);
 """
 MODES = {"A", "B", "C", "D"}
 TERMINAL_OK = {"SENT"}
 TERMINAL_BAD = {"FAILED", "REJECTED", "EXPIRED", "CANCELLED"}
+IN_FLIGHT = {"SENDING", "NEEDS_RECONCILIATION"}
+NON_EDITABLE = TERMINAL_OK | TERMINAL_BAD | IN_FLIGHT
 
 
 _SCHEMA_DONE = False
@@ -100,6 +108,14 @@ def _migrate(c):
                      ("approved_by", "ALTER TABLE drafts ADD COLUMN approved_by TEXT"),
                      ("approval_ts", "ALTER TABLE drafts ADD COLUMN approval_ts REAL")]:
         if col not in cols:
+            c.execute(ddl)
+            c.commit()
+    ap_cols = {r[1] for r in c.execute("PRAGMA table_info(approvals)")}
+    for col, ddl in [("op_id", "ALTER TABLE approvals ADD COLUMN op_id TEXT"),
+                     ("channel_snapshot", "ALTER TABLE approvals ADD COLUMN channel_snapshot TEXT"),
+                     ("to_addr_snapshot", "ALTER TABLE approvals ADD COLUMN to_addr_snapshot TEXT"),
+                     ("body_snapshot", "ALTER TABLE approvals ADD COLUMN body_snapshot TEXT")]:
+        if col not in ap_cols:
             c.execute(ddl)
             c.commit()
 
@@ -371,57 +387,118 @@ def create_draft(thread_id, channel="gmail", tenant="default", style_hints=""):
             "voice": {"signoff": prof.get("signoff"), "formality": prof.get("formality")}}
 
 
-def revise(draft_id, new_body, actor="owner", reason="owner_edit"):
-    """§7: editing an approved draft invalidates the prior approval (valid=0)
-    and bumps an immutable version. No AI can approve (approver is a person)."""
+def _is_ambiguous_send_error(exc: Exception) -> bool:
+    """Return True when a transport failure may have occurred after dispatch (hold for reconciliation)."""
+    import urllib.error
+    if isinstance(exc, urllib.error.HTTPError):
+        return int(getattr(exc, "code", 0) or 0) >= 500
+    if isinstance(exc, (TimeoutError, ConnectionError, urllib.error.URLError)):
+        return True
+    msg = str(exc or "").lower()
+    if any(k in msg for k in ("timed out", "timeout", "connection reset", "broken pipe", "remote end closed", "eof occurred")):
+        return True
+    return False
+
+
+def revise(draft_id, new_body, actor="owner", reason="owner_edit", expected_version=None):
+    """§7: editing atomically checks version + non-terminal/non-in-flight state under BEGIN IMMEDIATE."""
+    if not isinstance(new_body, str) or not new_body.strip():
+        return {"ok": False, "error": "empty_body"}
     c = _db()
-    row = c.execute("SELECT version, status FROM drafts WHERE id=?", (draft_id,)).fetchone()
-    if not row:
+    try:
+        c.execute("BEGIN IMMEDIATE")
+        row = c.execute("SELECT version, status FROM drafts WHERE id=?", (draft_id,)).fetchone()
+        if not row:
+            c.rollback()
+            return {"ok": False, "error": "draft not found"}
+        cur_ver, cur_st = int(row[0] or 0), str(row[1] or "")
+        if cur_st in NON_EDITABLE:
+            c.rollback()
+            return {"ok": False, "error": f"draft is {cur_st} — immutable", "status": cur_st, "conflict": cur_st in IN_FLIGHT}
+        if expected_version is not None and cur_ver != int(expected_version):
+            c.rollback()
+            return {"ok": False, "error": "version_conflict", "current_version": cur_ver, "conflict": True}
+        v = cur_ver + 1
+        had_approval = c.execute("SELECT COUNT(*) FROM approvals WHERE draft_id=? AND valid=1",
+                                 (draft_id,)).fetchone()[0]
+        cur = c.execute(
+            """UPDATE drafts SET body_original=?, body_final=?, version=?,
+               status='PENDING_REVIEW', edited_by_owner=1, approved_by=NULL, approval_ts=NULL
+               WHERE id=? AND version=? AND status NOT IN ('SENT','FAILED','REJECTED','EXPIRED','CANCELLED','SENDING','NEEDS_RECONCILIATION')""",
+            (new_body, new_body, v, draft_id, cur_ver),
+        )
+        if cur.rowcount != 1:
+            c.rollback()
+            return {"ok": False, "error": "version_conflict", "conflict": True}
+        c.execute("UPDATE approvals SET valid=0 WHERE draft_id=?", (draft_id,))
+        c.execute("INSERT INTO draft_revisions VALUES(NULL,?,?,?,?,?,?)",
+                  (draft_id, v, new_body, actor, reason, time.time()))
+        c.commit()
+    except Exception as exc:
+        try:
+            c.rollback()
+        except Exception:
+            pass
+        return {"ok": False, "error": f"revise_failed: {exc}"}
+    finally:
         c.close()
-        return {"ok": False, "error": "draft not found"}
-    if row[1] in TERMINAL_OK or row[1] in TERMINAL_BAD:
-        c.close()
-        return {"ok": False, "error": f"draft is {row[1]} — immutable"}
-    v = row[0] + 1
-    had_approval = c.execute("SELECT COUNT(*) FROM approvals WHERE draft_id=? AND valid=1",
-                             (draft_id,)).fetchone()[0]
-    c.execute("UPDATE approvals SET valid=0 WHERE draft_id=?", (draft_id,))
-    c.execute("UPDATE drafts SET body_original=?, body_final=?, version=?, "
-              "status='PENDING_REVIEW', edited_by_owner=1, approved_by=NULL, approval_ts=NULL "
-              "WHERE id=?", (new_body, new_body, v, draft_id))
-    c.execute("INSERT INTO draft_revisions VALUES(NULL,?,?,?,?,?,?)",
-              (draft_id, v, new_body, actor, reason, time.time()))
-    c.commit(); c.close()
     audit(actor, "draft_revised", "draft", draft_id,
           {"version": v, "approval_invalidated": had_approval > 0})
     learn(owner=actor if actor != "system" else "jasmel")   # owner edits teach the voice
     return {"ok": True, "version": v, "approval_invalidated": had_approval > 0}
 
 
-def approve(draft_id, approver):
-    """Approval binds to the CURRENT version only (§7: immutable approval)."""
+def approve(draft_id, approver, expected_version=None):
+    """Approval binds atomically to the exact immutable version/recipient/channel/body snapshot."""
     c = _db()
-    row = c.execute("SELECT version, status, body_original FROM drafts WHERE id=?",
-                    (draft_id,)).fetchone()
-    if not row:
+    try:
+        c.execute("BEGIN IMMEDIATE")
+        row = c.execute(
+            "SELECT version, status, channel, to_addr, body_final, body_original FROM drafts WHERE id=?",
+            (draft_id,),
+        ).fetchone()
+        if not row:
+            c.rollback()
+            return {"ok": False, "error": "draft not found"}
+        v, cur_st, ch, to_addr, b_final, b_orig = int(row[0] or 0), str(row[1] or ""), str(row[2] or ""), str(row[3] or ""), row[4], row[5]
+        if cur_st in NON_EDITABLE:
+            c.rollback()
+            return {"ok": False, "error": f"draft is {cur_st}", "status": cur_st, "conflict": cur_st in IN_FLIGHT}
+        if expected_version is not None and v != int(expected_version):
+            c.rollback()
+            return {"ok": False, "error": "version_conflict", "current_version": v, "conflict": True}
+        body_snap = str(b_final or b_orig or "")
+        now = time.time()
+        cur = c.execute(
+            """UPDATE drafts SET status='READY_TO_SEND', approved_by=?, approval_ts=?
+               WHERE id=? AND version=? AND status NOT IN ('SENT','FAILED','REJECTED','EXPIRED','CANCELLED','SENDING','NEEDS_RECONCILIATION')""",
+            (approver, now, draft_id, v),
+        )
+        if cur.rowcount != 1:
+            c.rollback()
+            return {"ok": False, "error": "version_conflict", "conflict": True}
+        c.execute("UPDATE approvals SET valid=0 WHERE draft_id=?", (draft_id,))
+        c.execute(
+            """INSERT INTO approvals(draft_id, draft_version, approver, ts, valid, op_id, channel_snapshot, to_addr_snapshot, body_snapshot)
+               VALUES(?,?,?,?,1,'',?,?,?)""",
+            (draft_id, v, approver, now, ch, to_addr, body_snap),
+        )
+        c.commit()
+    except Exception as exc:
+        try:
+            c.rollback()
+        except Exception:
+            pass
+        return {"ok": False, "error": f"approve_failed: {exc}"}
+    finally:
         c.close()
-        return {"ok": False, "error": "draft not found"}
-    if row[1] in TERMINAL_OK or row[1] in TERMINAL_BAD:
-        c.close()
-        return {"ok": False, "error": f"draft is {row[1]}"}
-    v = row[0]
-    c.execute("UPDATE approvals SET valid=0 WHERE draft_id=?", (draft_id,))
-    c.execute("INSERT INTO approvals VALUES(NULL,?,?,?,?,1)", (draft_id, v, approver, time.time()))
-    c.execute("UPDATE drafts SET status='READY_TO_SEND', approved_by=?, approval_ts=? WHERE id=?",
-              (approver, time.time(), draft_id))
-    c.commit(); c.close()
     audit(approver, "draft_approved", "draft", draft_id, {"version": v})
     return {"ok": True, "version": v, "note": "approval binds to this version; any edit voids it"}
 
 
 def reject(draft_id, approver, reason=""):
     c = _db()
-    c.execute("UPDATE drafts SET status='REJECTED' WHERE id=? AND status NOT IN ('SENT','FAILED')",
+    c.execute("UPDATE drafts SET status='REJECTED' WHERE id=? AND status NOT IN ('SENT','FAILED','SENDING','NEEDS_RECONCILIATION')",
               (draft_id,))
     c.commit(); c.close()
     audit(approver, "draft_rejected", "draft", draft_id, {"reason": reason})
@@ -430,26 +507,182 @@ def reject(draft_id, approver, reason=""):
 
 def defer(draft_id, approver, until_ts=None):
     c = _db()
-    c.execute("UPDATE drafts SET status='DEFERRED' WHERE id=? AND status NOT IN ('SENT','FAILED')",
+    c.execute("UPDATE drafts SET status='DEFERRED' WHERE id=? AND status NOT IN ('SENT','FAILED','SENDING','NEEDS_RECONCILIATION')",
               (draft_id,))
     c.commit(); c.close()
     audit(approver, "draft_deferred", "draft", draft_id, {"until": until_ts})
     return {"ok": True, "status": "DEFERRED"}
 
 
+def _dispatch_frozen_and_finalize(draft_id, op_id, thread_id, channel_snap, to_snap, subj_snap, body_snap, claimed_ver, test_label=False):
+    """Execute provider I/O using strictly frozen snapshot values and finalize op/draft state atomically."""
+    audit("system", "send_attempt", "draft", draft_id, {"op_id": op_id, "channel": channel_snap, "to": to_snap, "version": claimed_ver})
+    send_body = body_snap
+    if test_label and "[TEST" not in send_body:
+        send_body = send_body + "\n\n[TEST — La Jefatura e2e pipeline]"
+    try:
+        if channel_snap in ("gmail", "email", "hotmail", "outlook", "hostinger"):
+            provider_id = _send_email_transport(to_snap, subj_snap, send_body, provider=channel_snap)
+        elif channel_snap == "telegram":
+            provider_id = _send_telegram(to_snap, send_body)
+        else:
+            provider_id = _send_telegram(to_snap, send_body)
+        new_status = "SENT"
+        action_state = "provider_accepted"
+        err = None
+    except Exception as e:
+        ambiguous = _is_ambiguous_send_error(e)
+        provider_id = None
+        new_status = "NEEDS_RECONCILIATION" if ambiguous else "FAILED"
+        action_state = "needs_reconciliation" if ambiguous else "failed"
+        err = str(e)[:200]
+    now_end = time.time()
+    c = _db()
+    try:
+        c.execute("BEGIN IMMEDIATE")
+        c.execute(
+            "UPDATE draft_send_ops SET state=?, provider_msg_id=?, error=?, updated_ts=? WHERE op_id=?",
+            (new_status, str(provider_id or ""), err or "", now_end, op_id),
+        )
+        c.execute(
+            "UPDATE drafts SET status=?, sent_ts=? WHERE id=? AND status='SENDING'",
+            (new_status, now_end, draft_id),
+        )
+        c.execute(
+            "INSERT INTO outbound_actions VALUES(NULL,?,?,?,?,?,?)",
+            (draft_id, channel_snap, str(provider_id or ""), action_state, err or "", now_end),
+        )
+        if new_status == "SENT":
+            c.execute("UPDATE comms_log SET needs_reply=0 WHERE thread_id=?", (thread_id,))
+        c.commit()
+    finally:
+        c.close()
+    if new_status == "SENT":
+        ingest(channel_snap, "out_owner", to_snap, send_body, thread_id=thread_id)
+    audit("system", f"send_{new_status.lower()}", "draft", draft_id,
+          {"op_id": op_id, "version": claimed_ver, "provider_id": provider_id, "error": err,
+           "honesty_note": "provider acceptance recorded; recipient delivery NOT claimed"})
+    note = (
+        "provider accepted. Delivery to recipient not independently verified."
+        if new_status == "SENT"
+        else ("ambiguous provider outcome — held for reconciliation before retry" if new_status == "NEEDS_RECONCILIATION" else f"send failed: {err}")
+    )
+    return {
+        "ok": new_status == "SENT",
+        "status": new_status,
+        "op_id": op_id,
+        "version": claimed_ver,
+        "channel": channel_snap,
+        "to": to_snap,
+        "body": body_snap,
+        "provider_msg_id": provider_id,
+        "delivery_confirmed": False,
+        "error": err,
+        "conflict": new_status == "NEEDS_RECONCILIATION",
+        "note": note,
+    }
+
+
+def reserve_and_send(draft_id, approver="juan_ceo", tenant="default", edited_body=None, expected_version=None, test_label=False):
+    """Single atomic BEGIN IMMEDIATE transaction: validate mode+version, optionally revise, approve immutable snapshot,
+    claim status='SENDING' with rowcount==1, insert durable op_id, commit BEFORE provider I/O."""
+    mode = get_mode(tenant)
+    if mode != "C":
+        return {"ok": False, "error": f"mode_{mode}_disallows_send", "status": "blocked_by_mode", "mode": mode}
+    if edited_body is not None and (not isinstance(edited_body, str) or not edited_body.strip()):
+        return {"ok": False, "error": "empty_body"}
+    op_id = "OP-" + uuid.uuid4().hex[:12]
+    c = _db()
+    try:
+        c.execute("BEGIN IMMEDIATE")
+        row = c.execute(
+            "SELECT reply_to, channel, to_addr, body_final, body_original, version, status FROM drafts WHERE id=?",
+            (draft_id,),
+        ).fetchone()
+        if not row:
+            c.rollback()
+            return {"ok": False, "error": "draft not found"}
+        thread_id, ch, to_addr, b_final, b_orig, cur_ver, cur_st = (
+            str(row[0] or ""), str(row[1] or ""), str(row[2] or ""), row[3], row[4], int(row[5] or 0), str(row[6] or "")
+        )
+        if cur_st == "SENT":
+            c.rollback()
+            return {"ok": False, "duplicate": True, "conflict": True, "error": "already_sent", "status": "SENT", "version": cur_ver}
+        if cur_st in IN_FLIGHT:
+            c.rollback()
+            err_code = "send_in_flight" if cur_st == "SENDING" else "needs_reconciliation"
+            return {"ok": False, "conflict": True, "error": err_code, "status": cur_st, "version": cur_ver}
+        if cur_st in TERMINAL_BAD:
+            c.rollback()
+            return {"ok": False, "conflict": True, "error": f"draft is {cur_st}", "status": cur_st, "version": cur_ver}
+        if expected_version is not None and cur_ver != int(expected_version):
+            c.rollback()
+            return {"ok": False, "conflict": True, "error": "version_conflict", "current_version": cur_ver}
+        now = time.time()
+        if edited_body is not None:
+            claimed_ver = cur_ver + 1
+            body_snap = edited_body
+            cur = c.execute(
+                """UPDATE drafts SET body_original=?, body_final=?, version=?,
+                   status='SENDING', edited_by_owner=1, approved_by=?, approval_ts=?
+                   WHERE id=? AND version=? AND status NOT IN ('SENT','FAILED','REJECTED','EXPIRED','CANCELLED','SENDING','NEEDS_RECONCILIATION')""",
+                (body_snap, body_snap, claimed_ver, approver, now, draft_id, cur_ver),
+            )
+            if cur.rowcount != 1:
+                c.rollback()
+                return {"ok": False, "conflict": True, "error": "version_conflict"}
+            c.execute("INSERT INTO draft_revisions VALUES(NULL,?,?,?,?,?,?)",
+                      (draft_id, claimed_ver, body_snap, approver, "owner_edit_before_send", now))
+        else:
+            claimed_ver = cur_ver
+            body_snap = str(b_final or b_orig or "")
+            if not body_snap.strip():
+                c.rollback()
+                return {"ok": False, "error": "empty_body"}
+            cur = c.execute(
+                """UPDATE drafts SET status='SENDING', approved_by=?, approval_ts=?
+                   WHERE id=? AND version=? AND status NOT IN ('SENT','FAILED','REJECTED','EXPIRED','CANCELLED','SENDING','NEEDS_RECONCILIATION')""",
+                (approver, now, draft_id, cur_ver),
+            )
+            if cur.rowcount != 1:
+                c.rollback()
+                return {"ok": False, "conflict": True, "error": "send_in_flight"}
+        subj_snap = _extract_thread_subject(thread_id, conn=c) if ch in ("gmail", "email", "hotmail", "outlook", "hostinger") else ""
+        c.execute("UPDATE approvals SET valid=0 WHERE draft_id=?", (draft_id,))
+        c.execute(
+            """INSERT INTO approvals(draft_id, draft_version, approver, ts, valid, op_id, channel_snapshot, to_addr_snapshot, body_snapshot)
+               VALUES(?,?,?,?,1,?,?,?,?)""",
+            (draft_id, claimed_ver, approver, now, op_id, ch, to_addr, body_snap),
+        )
+        c.execute(
+            """INSERT INTO draft_send_ops(op_id, draft_id, draft_version, channel, to_addr, body_snapshot, subject_snapshot, approver, state, provider_msg_id, error, created_ts, updated_ts)
+               VALUES(?,?,?,?,?,?,?,?,?,'','',?,?)""",
+            (op_id, draft_id, claimed_ver, ch, to_addr, body_snap, subj_snap, approver, "SENDING", now, now),
+        )
+        c.commit()
+    except Exception as exc:
+        try:
+            c.rollback()
+        except Exception:
+            pass
+        return {"ok": False, "error": f"reserve_failed: {exc}"}
+    finally:
+        c.close()
+    if edited_body is not None:
+        learn(owner=approver if approver != "system" else "jasmel")
+    return _dispatch_frozen_and_finalize(draft_id, op_id, thread_id, ch, to_addr, subj_snap, body_snap, claimed_ver, test_label=test_label)
+
+
 # ── sending: mode-gated, idempotent, verified (§7/§11/§18) ───────────────────
 def send_draft(draft_id, tenant="default", channel_override=None, test_label=True):
-    """C: send approved drafts. B: blocked (draft-only). D: only with a policy
-    row (not yet implemented — refuses loudly). Idempotent: a SENT draft never
-    re-sends. Provider acceptance stored; delivery marked honestly (§: provider
-    acceptance ≠ recipient delivery)."""
+    """C: send approved drafts. B: blocked (draft-only). D: refuses loudly.
+    Atomic conditional claim (status='READY_TO_SEND' & matching version) prevents duplicate concurrent sends."""
     mode = get_mode(tenant)
     if mode == "B":
         return {"ok": False, "error": "mode B (draft): CEO sends manually. Switch to C to enable."}
     if mode == "A":
         return {"ok": False, "error": "mode A (observe): no external writes."}
     if mode == "D":
-        # P1-2: Ensure Mode D never leaves an approved READY_TO_SEND row hanging behind
         c_inv = _db()
         try:
             c_inv.execute("UPDATE approvals SET valid=0 WHERE draft_id=?", (draft_id,))
@@ -458,62 +691,67 @@ def send_draft(draft_id, tenant="default", channel_override=None, test_label=Tru
         finally:
             c_inv.close()
         return {"ok": False, "error": "mode D requires an automation policy row (named scope, limits, expiry) — none exists.", "status": "blocked_by_mode"}
+    op_id = "OP-" + uuid.uuid4().hex[:12]
     c = _db()
-    row = c.execute("SELECT reply_to, channel, to_addr, body_original, version, status "
-                    "FROM drafts WHERE id=?", (draft_id,)).fetchone()
-    if not row:
-        c.close()
-        return {"ok": False, "error": "draft not found"}
-    thread_id, channel, to_addr, body, version, status = row
-    if status == "SENT":
-        c.close()
-        return {"ok": True, "duplicate": True, "note": "already sent — idempotency guard"}
-    if status != "READY_TO_SEND":
-        c.close()
-        return {"ok": False, "error": f"status {status}: needs approval first (no auto-send, ever)"}
-    ok_ap = c.execute("SELECT 1 FROM approvals WHERE draft_id=? AND draft_version=? AND valid=1",
-                      (draft_id, version)).fetchone()
-    if not ok_ap:
-        c.close()
-        return {"ok": False, "error": "no valid approval for this version"}
-    c.execute("UPDATE drafts SET status='SENDING' WHERE id=?", (draft_id,))
-    c.commit()
-    audit("system", "send_attempt", "draft", draft_id, {"channel": channel, "to": to_addr})
-    if test_label and "[TEST" not in body:
-        body = body + "\n\n[TEST — La Jefatura e2e pipeline]"
     try:
-        transport = channel_override or channel
-        if transport in ("gmail", "email", "hotmail", "outlook", "hostinger"):
-            subj = _extract_thread_subject(thread_id)
-            provider_id = _send_email_transport(to_addr, subj, body, provider=transport)
-        elif transport == "telegram":
-            provider_id = _send_telegram(to_addr, body)
-        else:
-            provider_id = _send_telegram(to_addr, body)
-        new_status = "SENT"
-        action_state = "provider_accepted"
-        err = None
-    except Exception as e:
-        provider_id, new_status, action_state, err = None, "FAILED", "failed", str(e)[:200]
-    c = _db()
-    c.execute("UPDATE drafts SET status=?, sent_ts=? WHERE id=?", (new_status, time.time(), draft_id))
-    c.execute("INSERT INTO outbound_actions VALUES(NULL,?,?,?,?,?,?)",
-              (draft_id, channel, str(provider_id or ""), action_state, err or "", time.time()))
-    if new_status == "SENT":
-        c.execute("UPDATE comms_log SET needs_reply=0 WHERE thread_id=?", (thread_id,))
-    c.commit(); c.close()
-    if new_status == "SENT":
-        ingest(channel, "out_owner", to_addr, body, thread_id=thread_id)   # voice corpus
-    audit("system", f"send_{new_status.lower()}", "draft", draft_id,
-          {"provider_id": provider_id, "error": err,
-           "honesty_note": "provider acceptance recorded; recipient delivery NOT claimed"})
-    return {"ok": new_status == "SENT", "status": new_status,
-            "provider_msg_id": provider_id,
-            "error": err,
-            "note": "provider accepted. Delivery to recipient not independently verified." if new_status == "SENT" else f"send failed: {err}"}
+        c.execute("BEGIN IMMEDIATE")
+        row = c.execute(
+            "SELECT reply_to, channel, to_addr, body_final, body_original, version, status FROM drafts WHERE id=?",
+            (draft_id,),
+        ).fetchone()
+        if not row:
+            c.rollback()
+            return {"ok": False, "error": "draft not found"}
+        thread_id, ch, to_addr, b_final, b_orig, version, status = (
+            str(row[0] or ""), str(row[1] or ""), str(row[2] or ""), row[3], row[4], int(row[5] or 0), str(row[6] or "")
+        )
+        if status == "SENT":
+            c.rollback()
+            return {"ok": True, "duplicate": True, "note": "already sent — idempotency guard"}
+        if status in IN_FLIGHT:
+            c.rollback()
+            return {"ok": False, "conflict": True, "error": "send_in_flight" if status == "SENDING" else "needs_reconciliation", "status": status}
+        if status != "READY_TO_SEND":
+            c.rollback()
+            return {"ok": False, "error": f"status {status}: needs approval first (no auto-send, ever)"}
+        ap_row = c.execute(
+            "SELECT id, channel_snapshot, to_addr_snapshot, body_snapshot FROM approvals WHERE draft_id=? AND draft_version=? AND valid=1 ORDER BY id DESC LIMIT 1",
+            (draft_id, version),
+        ).fetchone()
+        if not ap_row:
+            c.rollback()
+            return {"ok": False, "error": "no valid approval for this version"}
+        cur = c.execute(
+            "UPDATE drafts SET status='SENDING' WHERE id=? AND version=? AND status='READY_TO_SEND'",
+            (draft_id, version),
+        )
+        if cur.rowcount != 1:
+            c.rollback()
+            return {"ok": False, "conflict": True, "error": "send_in_flight"}
+        ch_snap = str(channel_override or ap_row[1] or ch)
+        to_snap = str(ap_row[2] or to_addr)
+        body_snap = str(ap_row[3] if ap_row[3] is not None else (b_final or b_orig or ""))
+        subj_snap = _extract_thread_subject(thread_id, conn=c) if ch_snap in ("gmail", "email", "hotmail", "outlook", "hostinger") else ""
+        now = time.time()
+        c.execute("UPDATE approvals SET op_id=? WHERE id=?", (op_id, ap_row[0]))
+        c.execute(
+            """INSERT INTO draft_send_ops(op_id, draft_id, draft_version, channel, to_addr, body_snapshot, subject_snapshot, approver, state, provider_msg_id, error, created_ts, updated_ts)
+               VALUES(?,?,?,?,?,?,?,?,?,'','',?,?)""",
+            (op_id, draft_id, version, ch_snap, to_snap, body_snap, subj_snap, "approved", "SENDING", now, now),
+        )
+        c.commit()
+    except Exception as exc:
+        try:
+            c.rollback()
+        except Exception:
+            pass
+        return {"ok": False, "error": f"send_claim_failed: {exc}"}
+    finally:
+        c.close()
+    return _dispatch_frozen_and_finalize(draft_id, op_id, thread_id, ch_snap, to_snap, subj_snap, body_snap, version, test_label=test_label)
 
 
-def _extract_thread_subject(thread_id: str) -> str:
+def _extract_thread_subject(thread_id: str, conn=None) -> str:
     """Recover the real email subject from comms_log (or raw text) and strip CR/LF."""
     raw = str(thread_id or "")
     direct = re.search(r"(?:Asunto|Subject)\s*:\s*([^|\r\n]+)", raw, re.I)
@@ -521,12 +759,13 @@ def _extract_thread_subject(thread_id: str) -> str:
         subj = re.sub(r"[\r\n]+", " ", direct.group(1)).strip()[:140]
         return subj if subj.lower().startswith("re:") else f"Re: {subj}"
     try:
-        c = _db()
+        c = conn if conn is not None else _db()
         row = c.execute(
             "SELECT text FROM comms_log WHERE thread_id=? ORDER BY ts ASC LIMIT 1",
             (raw,),
         ).fetchone()
-        c.close()
+        if conn is None:
+            c.close()
         if row and row[0]:
             m = re.search(r"(?:Asunto|Subject)\s*:\s*([^|\r\n]+)", str(row[0]), re.I)
             if m:
@@ -665,15 +904,16 @@ def draft(thread_id, channel="gmail", tenant="default", style_hints=""):
     return create_draft(thread_id, channel=channel, tenant=tenant, style_hints=style_hints)
 
 
-def approve_and_send(draft_id, approver="jasmel", tenant="default"):
-    """Validate mode == 'C' BEFORE approving (never escalate A/B -> C or leave READY_TO_SEND in Modes A/B/D)."""
-    mode = get_mode(tenant)
-    if mode != "C":
-        return {"ok": False, "error": f"mode_{mode}_disallows_send", "status": "blocked_by_mode", "mode": mode}
-    ap = approve(draft_id, approver)
-    if not ap.get("ok"):
-        return ap
-    return send_draft(draft_id, tenant=tenant, test_label=False)
+def approve_and_send(draft_id, approver="jasmel", tenant="default", edited_body=None, expected_version=None):
+    """Atomic version-bound approval + reservation + dispatch (never swaps revisions or double-sends)."""
+    return reserve_and_send(
+        draft_id,
+        approver=approver,
+        tenant=tenant,
+        edited_body=edited_body,
+        expected_version=expected_version,
+        test_label=False,
+    )
 
 
 def ensure_demo_inbox_seeded():

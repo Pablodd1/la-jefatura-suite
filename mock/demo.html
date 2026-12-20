@@ -2783,7 +2783,7 @@
   <a href="/website" target="_blank" rel="noopener" class="btn ghost sm" id="footerWebsiteBtn" style="text-decoration:none" title="Abrir Sitio Web Oficial de La Jefatura">🌐 Sitio Web</a>
 </div>
 
-<script src="/widgets/lajefatura-widget.js?v=20261220i"></script>
+<script src="/widgets/lajefatura-widget.js?v=20261220j"></script>
 <script>
 /* ── 100% Real Audited Multi-Company Dataset (Zero Mock Data — We Are Live) ── */
 const COMPANIES = [
@@ -2842,7 +2842,7 @@ const ALERTS = [
 let DRAFTS_QUEUE = [];
 let _draftsSyncAttempted = false;
 function _isDraftFinalized(d) {
-  return d && (d.status === 'SENT' || d.status === 'ACCEPTED' || d.status === 'DELIVERED');
+  return d && (d.status === 'SENT' || d.status === 'ACCEPTED' || d.status === 'DELIVERED' || d.status === 'SENDING' || d.status === 'NEEDS_RECONCILIATION');
 }
 function _draftStatusLabel(d, isEn) {
   if (!d) return '';
@@ -4354,7 +4354,7 @@ async function saveDraftEdit(draftId) {
   try {
     const r = await fetch('/api/comms/revise', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({draft_id: draftId, body: newBody})
+      body: JSON.stringify({draft_id: draftId, body: newBody, version: d.version})
     });
     const res = await r.json().catch(() => ({}));
     if (!r.ok || !res || !res.ok) {
@@ -4376,11 +4376,18 @@ async function saveDraftEdit(draftId) {
   }
 }
 
+const _inFlightDraftApprovals = new Map();
 async function approveAndSendDraft(draftId) {
+  if (_inFlightDraftApprovals.has(draftId)) {
+    return _inFlightDraftApprovals.get(draftId);
+  }
   const d = DRAFTS_QUEUE.find(x => x.draft_id === draftId && x.server_backed);
   if (!d || !Number.isInteger(d.draft_id) || d.draft_id <= 0) {
     showToast(lang === 'es' ? 'No hay borrador real del servidor seleccionado para aprobar.' : 'No real server draft selected for approval.');
     return { ok: false, error: 'no_server_draft' };
+  }
+  if (_isDraftFinalized(d)) {
+    return { ok: false, error: 'already_finalized', status: d.status };
   }
   const el = document.getElementById('draft-txt-' + draftId);
   const bodyToSend = el ? el.value : (d.body || '');
@@ -4391,47 +4398,54 @@ async function approveAndSendDraft(draftId) {
   const btn = document.getElementById('approve-btn-' + draftId);
   if (btn) btn.disabled = true;
   trackBehavior('click', 'approve_and_send_' + draftId, {contact: d.contact, version: d.version});
-  try {
-    const r = await fetch('/api/comms/approve_send', {
-      method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({draft_id: d.draft_id, body: bodyToSend, version: d.version})
-    });
-    const res = await r.json().catch(() => ({}));
-    const rawSt = String((res && res.status) || '').toLowerCase();
-    const confirmed = r.ok && res && res.ok && (rawSt === 'sent' || rawSt === 'accepted' || rawSt === 'delivered');
-    if (!confirmed) {
-      const reason = (res && (res.error || res.detail || res.status)) || ('HTTP ' + r.status);
+  const task = (async () => {
+    try {
+      const r = await fetch('/api/comms/approve_send', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({draft_id: d.draft_id, body: bodyToSend, version: d.version})
+      });
+      const res = await r.json().catch(() => ({}));
+      const rawSt = String((res && res.status) || '').toLowerCase();
+      const confirmed = r.ok && res && res.ok && !res.duplicate && (rawSt === 'sent' || rawSt === 'accepted' || rawSt === 'delivered');
+      if (!confirmed) {
+        const reason = (res && (res.error || res.detail || res.status)) || ('HTTP ' + r.status);
+        if (btn) btn.disabled = false;
+        if (rawSt === 'needs_reconciliation') d.status = 'NEEDS_RECONCILIATION';
+        renderCommsTab();
+        renderAll();
+        showToast(lang === 'es'
+          ? `Aprobación rechazada (#${draftId}): ${reason}. Revisa antes de reintentar.`
+          : `Approval rejected (#${draftId}): ${reason}. Review before retrying.`);
+        return { ok: false, error: reason, status: rawSt || 'rejected' };
+      }
+      d.body = bodyToSend;
+      if (res && Number.isInteger(res.version)) d.version = res.version;
+      if (rawSt === 'delivered' || res.delivery_confirmed === true) d.status = 'DELIVERED';
+      else if (rawSt === 'accepted') d.status = 'ACCEPTED';
+      else d.status = 'SENT';
+      renderCommsTab();
+      renderAll();
+      const msg = d.status === 'DELIVERED'
+        ? (lang === 'es' ? `Borrador #${draftId} entregado a ${d.contact}.` : `Draft #${draftId} delivered to ${d.contact}.`)
+        : (d.status === 'ACCEPTED'
+          ? (lang === 'es' ? `Borrador #${draftId} aceptado por el proveedor (pendiente entrega) para ${d.contact}.` : `Draft #${draftId} accepted by provider (delivery pending) for ${d.contact}.`)
+          : (lang === 'es' ? `Borrador #${draftId} aprobado y enviado a ${d.contact} (entrega no verificada).` : `Draft #${draftId} approved and sent to ${d.contact} (delivery unverified).`));
+      showToast(msg);
+      return { ok: true, status: d.status };
+    } catch (err) {
       if (btn) btn.disabled = false;
       renderCommsTab();
       renderAll();
       showToast(lang === 'es'
-        ? `Aprobación rechazada (#${draftId}): ${reason}. El borrador se conservó sin cambios.`
-        : `Approval rejected (#${draftId}): ${reason}. Draft preserved unchanged.`);
-      return { ok: false, error: reason, status: rawSt || 'rejected' };
+        ? `Error de red al aprobar #${draftId}. El borrador se conservó sin marcar como enviado.`
+        : `Network error approving #${draftId}. Draft kept pending.`);
+      return { ok: false, error: 'network_error', status: 'error' };
+    } finally {
+      _inFlightDraftApprovals.delete(draftId);
     }
-    d.body = bodyToSend;
-    if (res && Number.isInteger(res.version)) d.version = res.version;
-    if (rawSt === 'delivered' || res.delivery_confirmed === true) d.status = 'DELIVERED';
-    else if (rawSt === 'accepted') d.status = 'ACCEPTED';
-    else d.status = 'SENT';
-    renderCommsTab();
-    renderAll();
-    const msg = d.status === 'DELIVERED'
-      ? (lang === 'es' ? `Borrador #${draftId} entregado a ${d.contact}.` : `Draft #${draftId} delivered to ${d.contact}.`)
-      : (d.status === 'ACCEPTED'
-        ? (lang === 'es' ? `Borrador #${draftId} aceptado por el proveedor (pendiente entrega) para ${d.contact}.` : `Draft #${draftId} accepted by provider (delivery pending) for ${d.contact}.`)
-        : (lang === 'es' ? `Borrador #${draftId} aprobado y enviado a ${d.contact}.` : `Draft #${draftId} approved and sent to ${d.contact}.`));
-    showToast(msg);
-    return { ok: true, status: d.status };
-  } catch (err) {
-    if (btn) btn.disabled = false;
-    renderCommsTab();
-    renderAll();
-    showToast(lang === 'es'
-      ? `Error de red al aprobar #${draftId}. El borrador se conservó sin marcar como enviado.`
-      : `Network error approving #${draftId}. Draft kept pending.`);
-    return { ok: false, error: 'network_error', status: 'error' };
-  }
+  })();
+  _inFlightDraftApprovals.set(draftId, task);
+  return task;
 }
 
 let _currentDailyBrief = null;
@@ -9043,7 +9057,7 @@ setTimeout(() => {
   }
 })();
 </script>
-<script src="/widgets/ceo-splash-3d.js?v=20261220i"></script>
+<script src="/widgets/ceo-splash-3d.js?v=20261220j"></script>
 <script src="/widgets/live-review-beacon.js?v=1"></script>
 <style id="lj5themes">
 html[data-theme="swiss"]:root,html[data-theme="swiss"] body,html[data-theme="swiss"] body.ardena-light-glass{--bg:#f5f6f8 !important;--panel:#ffffff !important;--panel2:#f8f9fb !important;--panel3:#eef1f5 !important;--inset:#eef1f5 !important;--hair:rgba(15,23,42,.12) !important;--txt:#0f172a !important;--txt2:#334155 !important;--dim:#475569 !important;--acc:#0284c7 !important;--ok:#059669 !important;--warn:#d97706 !important;--crit:#dc2626 !important;--onacc:#ffffff !important;--hdr:rgba(255,255,255,.96) !important;--acc2:#0284c7 !important;--nav:rgba(255,255,255,.96) !important;--vio:#eef1f5 !important;}
@@ -9581,12 +9595,12 @@ code,pre,.lj-kbd{font-family:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,
   else window.loadCameraCvDeepPanel();
 })();
 </script>
-<script src="/widgets/spark-copilot.js?v=20261220i"></script>
-<script src="/widgets/clean-workspace-ui.js?v=20261220i"></script>
+<script src="/widgets/spark-copilot.js?v=20261220j"></script>
+<script src="/widgets/clean-workspace-ui.js?v=20261220j"></script>
 <script src="/widgets/yellow-note-and-web-skill.js?v=20261216a"></script>
 <script>
 (function(){
-  var CUR_VER = '20261220i';
+  var CUR_VER = '20261220j';
   window.__LJ_BUILD_VER = CUR_VER;
   function _checkPortalBuild(){
     try {
