@@ -2650,7 +2650,7 @@
             WhatsApp fue removido como conexión. Toda la mensajería de texto y alertas opera en tiempo real sobre <b>Telegram Bot API</b> y el motor de <b>Llamadas de Voz IA</b>.
           </div>
           <ol style="padding-left:18px;margin:0;display:flex;flex-direction:column;gap:6px">
-            <li><b>Telegram Grupo &amp; Alertas (<code>@Pegantebot</code>):</b> Conectado en vivo al Chat ID <code>8897658040</code> (155/157 entregas verificadas · 98.3% SLA).</li>
+            <li><b>Telegram Grupo &amp; Alertas (<code>@Pegantebot</code>):</b> Configurado hacia Chat ID <code>8897658040</code> (tasa de entrega dinámica en panel).</li>
             <li><b>Telegram Directo Ejecutivo (<code>@ceojefesitobot</code>):</b> Conectado en vivo al Chat ID <code>7838956683</code> para reportes 2x/día (08:00 AM y 06:00 PM) y borradores aprobados.</li>
             <li><b>Llamadas de Voz IA (GitHub Open-Source Stack):</b> Integrado con <code>livekit-examples/outbound-caller-python</code> + <code>esplanadeai/11labs_Outbound</code> + <code>programmerraja/CallAgent</code> para realizar llamadas automáticas, guardar la transcripción completa en <code>mc.db</code> y presentar opciones de decisión al CEO.</li>
           </ol>
@@ -2783,7 +2783,7 @@
   <a href="/website" target="_blank" rel="noopener" class="btn ghost sm" id="footerWebsiteBtn" style="text-decoration:none" title="Abrir Sitio Web Oficial de La Jefatura">🌐 Sitio Web</a>
 </div>
 
-<script src="/widgets/lajefatura-widget.js?v=20261220e"></script>
+<script src="/widgets/lajefatura-widget.js?v=20261220f"></script>
 <script>
 /* ── 100% Real Audited Multi-Company Dataset (Zero Mock Data — We Are Live) ── */
 const COMPANIES = [
@@ -2835,7 +2835,7 @@ const CAMNARR_EN = "N/D — no Hik-Connect telemetry observed yet. Click Sync Hi
 const ALERTS = [
   ["08:00","info","Reporte Matutino (08:00 AM) y Vespertino (06:00 PM) activos hacia Telegram (@Pegantebot y @ceojefesitobot) y correo."],
   ["LIVE","critical","ERROR EN VIVO: 2 cámaras Wi-Fi (Salón IDEO BF4860946 y Oficina IDEO BF4862037) sin señal desde 2026-10-26 22:59."],
-  ["LIVE","warning","CONEXIÓN FALTANTE: 2 escalaciones fallidas en UNITEC Vercel por falta de RESEND_API_KEY y TWILIO (Telegram 98.3% OK)."],
+  ["WARN","warning","CONEXIÓN PENDIENTE: revisar RESEND_API_KEY y TWILIO en UNITEC Vercel (consultar estado dinámico de Telegram)."],
   ["LIVE","warning","CONEXIÓN FALTANTE: Permiso Viewer pendiente en GA4 (#533522460 y #543661675) y ERP de facturación ($0 conectado)."]
 ];
 
@@ -8722,7 +8722,7 @@ setTimeout(() => {
       ];
     } else {
       miniStats = [
-        {k:'Salud Ejecutiva', v: `${d.health_score||0} / 100`},
+        {k:'Salud Ejecutiva', v: (typeof d.health_score === 'number' && Number.isFinite(d.health_score)) ? `${d.health_score} / 100` : 'N/D'},
         {k:'EV Ponderado CRM', v: fmtUsd(cfo.nexus_weighted_ev_usd)},
         {k:'BuildingApp Logins Hoy', v: `${cfo.buildingapp?.customer_logins_today||0} (${cfo.buildingapp?.generations_today||0} IA)`},
         {k: (cto.cameras?.is_live === true && !cto.cameras?.is_stale) ? 'Cámaras En Vivo' : 'Cámaras (Caché/N/D)', v: _fmtRatio(cto.cameras?.live_signal_channels, cto.cameras?.total_channels)}
@@ -8921,7 +8921,7 @@ setTimeout(() => {
   }
 })();
 </script>
-<script src="/widgets/ceo-splash-3d.js?v=20261220e"></script>
+<script src="/widgets/ceo-splash-3d.js?v=20261220f"></script>
 <script src="/widgets/live-review-beacon.js?v=1"></script>
 <style id="lj5themes">
 html[data-theme="swiss"]:root,html[data-theme="swiss"] body,html[data-theme="swiss"] body.ardena-light-glass{--bg:#f5f6f8 !important;--panel:#ffffff !important;--panel2:#f8f9fb !important;--panel3:#eef1f5 !important;--inset:#eef1f5 !important;--hair:rgba(15,23,42,.12) !important;--txt:#0f172a !important;--txt2:#334155 !important;--dim:#475569 !important;--acc:#0284c7 !important;--ok:#059669 !important;--warn:#d97706 !important;--crit:#dc2626 !important;--onacc:#ffffff !important;--hdr:rgba(255,255,255,.96) !important;--acc2:#0284c7 !important;--nav:rgba(255,255,255,.96) !important;--vio:#eef1f5 !important;}
@@ -9143,16 +9143,29 @@ code,pre,.lj-kbd{font-family:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,
         target: 'Supervisor Planta Pick-In',
         draft: 'Revisar reporte de tiempos de planta de hoy (' + (br.all_break_minutes_total??0) + ' min en pausas) y confirmar despachos al día.'
       },
-      {
-        name: '📹 Red 55 Cámaras CCTV',
-        sub: 'Seguridad & Conectividad',
-        metrics: (cams.live_signal_channels??0) + '/' + (cams.total_channels??0) + ' en vivo (' + (cams.uptime_pct??0) + '%) · ' + (cams.offline_channels??0) + ' nodos IDEO Wi-Fi offline',
-        sem: (cams.offline_channels||0) > 0 ? 'warn' : 'ok',
-        semLbl: (cams.offline_channels||0) > 0 ? ((cams.offline_channels??0) + ' OFFLINE') : '100% ONLINE',
-        lens: 'cto',
-        target: 'Soporte Técnico CCTV',
-        draft: 'Reconectar los ' + (cams.offline_channels??0) + ' nodos IDEO Wi-Fi offline y confirmar señal completa en La Jefatura.'
-      }
+      (function(){
+        var _cLiveN = (typeof cams.live_signal_channels === 'number') ? cams.live_signal_channels : null;
+        var _cTotN = (typeof cams.total_channels === 'number') ? cams.total_channels : null;
+        var _cOffN = (typeof cams.offline_channels === 'number') ? cams.offline_channels : null;
+        var _cSrc = String(cams.source || '').toLowerCase();
+        var _cCached = Boolean(cams.cached_fallback || _cSrc === 'hik_cached_fallback');
+        var _cIsLive = !_cCached && _cLiveN !== null && _cTotN !== null && (_cSrc === 'live_nvr_telemetry' || cams.is_live === true);
+        var _cPct = (_cLiveN !== null && _cTotN !== null && _cTotN > 0) ? (Math.round((_cLiveN / _cTotN) * 1000) / 10) : null;
+        var _cState = (_cLiveN === null || _cTotN === null || _cSrc === 'unavailable') ? 'N/D' : (_cIsLive ? 'en vivo' : ('caché' + (cams.synced_at ? ' ' + cams.synced_at : '')));
+        var _cMetrics = (_cLiveN === null || _cTotN === null || _cSrc === 'unavailable')
+          ? 'N/D — telemetría Hik-Connect no disponible'
+          : (_cLiveN + '/' + _cTotN + ' (' + _cState + (_cPct !== null ? ' · ' + _cPct + '%' : '') + ') · ' + (_cOffN !== null ? _cOffN : 'N/D') + ' offline');
+        return {
+          name: '📹 Red Cámaras CCTV',
+          sub: 'Seguridad & Conectividad',
+          metrics: _cMetrics,
+          sem: (_cState === 'N/D' || (_cOffN !== null && _cOffN > 0)) ? 'warn' : (_cIsLive ? 'ok' : 'warn'),
+          semLbl: _cState === 'N/D' ? 'N/D' : ((_cOffN !== null && _cOffN > 0) ? (_cOffN + ' OFFLINE') : (_cIsLive ? '100% EN VIVO' : 'CACHÉ')),
+          lens: 'cto',
+          target: 'Soporte Técnico CCTV',
+          draft: _cOffN !== null ? ('Revisar ' + _cOffN + ' canales/nodos offline y confirmar señal en La Jefatura.') : 'Verificar conexión Hik-Connect y estado de canales.'
+        };
+      })()
     ];
 
     box.innerHTML = rows.map(function(r, idx){
@@ -9446,12 +9459,12 @@ code,pre,.lj-kbd{font-family:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,
   else window.loadCameraCvDeepPanel();
 })();
 </script>
-<script src="/widgets/spark-copilot.js?v=20261220e"></script>
-<script src="/widgets/clean-workspace-ui.js?v=20261220e"></script>
+<script src="/widgets/spark-copilot.js?v=20261220f"></script>
+<script src="/widgets/clean-workspace-ui.js?v=20261220f"></script>
 <script src="/widgets/yellow-note-and-web-skill.js?v=20261216a"></script>
 <script>
 (function(){
-  var CUR_VER = '20261220e';
+  var CUR_VER = '20261220f';
   window.__LJ_BUILD_VER = CUR_VER;
   function _checkPortalBuild(){
     try {

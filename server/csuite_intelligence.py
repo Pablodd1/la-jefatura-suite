@@ -437,22 +437,24 @@ def _compute_health_score(
     cfo: dict[str, Any],
     cmo: dict[str, Any],
     cto: dict[str, Any],
-) -> tuple[int, list[dict[str, Any]]]:
-    """Compute a transparent 0-100 CEO Health Score from real sub-metrics."""
-    cctv_pts = round((cto["cameras"]["uptime_pct"] / 100.0) * 25.0, 1)
-    alert_rate = cmo["alert_channels"]["delivery_rate_pct"]
-    alert_pts = round((alert_rate / 100.0) * 20.0, 1)
+) -> tuple[int | None, list[dict[str, Any]]]:
+    """Compute a transparent 0-100 CEO Health Score (returns `None` if camera telemetry is unavailable)."""
+    cam_uptime = cto["cameras"].get("uptime_pct")
+    cctv_pts = round((cam_uptime / 100.0) * 25.0, 1) if isinstance(cam_uptime, (int, float)) else None
+    alert_rate = cmo["alert_channels"].get("delivery_rate_pct")
+    alert_pts = round((alert_rate / 100.0) * 20.0, 1) if isinstance(alert_rate, (int, float)) else None
 
-    real_rate = cmo["unitec_funnel"]["real_interaction_rate_pct"]
-    funnel_pts = round(min(15.0, (real_rate / 15.0) * 15.0), 1)
+    real_rate = cmo["unitec_funnel"].get("real_interaction_rate_pct")
+    funnel_pts = round(min(15.0, (real_rate / 15.0) * 15.0), 1) if isinstance(real_rate, (int, float)) else None
 
     ev_ratio = _pct(cfo["nexus_weighted_ev_usd"], max(1.0, cfo["nexus_raw_pipeline_usd"])) / 100.0
     crm_pts = round(min(20.0, ev_ratio * 20.0 + (4.0 if cfo["nexus_closed_usd"] > 0 else 0.0)), 1)
 
-    bapp_ok = cfo["buildingapp"]["success_rate_pct"] / 100.0
-    ai_pts = round(bapp_ok * 15.0 + (5.0 if cto["llm"].get("gemini_configured") else 0.0), 1)
+    bapp_sr = cfo["buildingapp"].get("success_rate_pct")
+    ai_pts = round((bapp_sr / 100.0) * 15.0 + (5.0 if cto["llm"].get("gemini_configured") else 0.0), 1) if isinstance(bapp_sr, (int, float)) else None
 
-    total = int(round(min(100.0, cctv_pts + alert_pts + funnel_pts + crm_pts + ai_pts)))
+    known_parts = [cctv_pts, alert_pts, funnel_pts, crm_pts, ai_pts]
+    total = None if any(p is None for p in known_parts) else int(round(min(100.0, sum(known_parts))))
     breakdown = [
         {"area": "Infraestructura CCTV", "score": cctv_pts, "max": 25},
         {"area": "Entrega Alertas Bot", "score": alert_pts, "max": 20},
@@ -541,22 +543,25 @@ def _build_executive_decisions(
             }
         )
 
-    if cto["cameras"]["offline_channels"] > 0 or cto["breaks"]["pending_id_count"] > 0:
+    off_ch = cto["cameras"].get("offline_channels")
+    pend_id = cto["breaks"].get("pending_id_count")
+    up_pct = cto["cameras"].get("uptime_pct")
+    if (off_ch is not None and off_ch > 0) or (pend_id is not None and pend_id > 0):
+        off_lbl = f"{off_ch} cámaras offline" if off_ch is not None else "cámaras por verificar (N/D)"
+        pend_lbl = f"{pend_id} personas en piso" if pend_id is not None else "personas por identificar"
+        cov_lbl = f"desde {up_pct}%" if up_pct is not None else "tras recuperar telemetría"
         decisions.append(
             {
                 "id": "dec-cto-cameras",
                 "lens": "cto",
                 "severity": "medium",
-                "title": (
-                    f"Reconectar {cto['cameras']['offline_channels']} cámaras IDEO Wi-Fi "
-                    f"e identificar {cto['breaks']['pending_id_count']} personas en piso"
-                ),
-                "impact": "Llevar cobertura CCTV de 96.4% a 100% y completar conteo nominal de pausas",
+                "title": f"Reconectar {off_lbl} e identificar {pend_lbl}",
+                "impact": f"Llevar cobertura CCTV a 100% ({cov_lbl}) y completar conteo nominal de pausas",
                 "button_label": "Agendar Revisión Planta",
                 "mcp_tool": "create_executive_task_or_reminder",
                 "mcp_args": {
                     "kind": "meeting",
-                    "title": "Revisión cámaras IDEO Wi-Fi offline + etiquetado 3 personas en pausas",
+                    "title": f"Revisión {off_lbl} + etiquetado {pend_lbl}",
                     "time_str": "16:00",
                     "company": "planta_pickin",
                 },
@@ -571,7 +576,7 @@ def _build_ai_commentary(
     crm: dict[str, Any],
     cmo: dict[str, Any],
     cto: dict[str, Any],
-    health_score: int,
+    health_score: int | None,
     ceo_name: str = "Juan David García Montoya",
 ) -> tuple[dict[str, str], str]:
     """Ask Gemini 3 (with Ollama fallback) for crisp Spanish C-suite headlines, using verified facts only."""

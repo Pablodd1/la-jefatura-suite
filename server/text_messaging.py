@@ -313,7 +313,11 @@ def _ensure_sms_tables(conn) -> None:
 
 
 def link_sms_followup(text_id: int, followup_id: str, reminder_id: str = "", db_path: str | None = None) -> dict[str, Any]:
-    """Attach exact `followup_id` (and optional `reminder_id`) to an outbound SMS receipt; reconcile immediately if already failed."""
+    """Attach exact `followup_id` (and optional `reminder_id`) to a unique outbound SMS receipt.
+
+    Requires exactly 1 matching receipt row (`rowcount == 1`); otherwise returns
+    `ok=False` so unmapped/missing provider IDs never silently enable auto-chase.
+    """
     fid = str(followup_id or "").strip()
     rid = str(reminder_id or "").strip()
     if not fid or not text_id:
@@ -322,12 +326,21 @@ def link_sms_followup(text_id: int, followup_id: str, reminder_id: str = "", db_
     try:
         _ensure_sms_tables(c)
         c.execute("BEGIN IMMEDIATE")
-        c.execute(
+        cur = c.execute(
             "UPDATE sms_provider_receipts SET followup_id=?, reminder_id=? WHERE text_id=?",
             (fid, rid, int(text_id)),
         )
+        if cur.rowcount != 1:
+            c.rollback()
+            return {
+                "ok": False,
+                "error": "receipt_row_not_found" if cur.rowcount == 0 else f"ambiguous_receipt_rows:{cur.rowcount}",
+                "rowcount": cur.rowcount,
+                "text_id": int(text_id),
+                "followup_id": fid,
+            }
         row = c.execute(
-            "SELECT status FROM sms_provider_receipts WHERE text_id=? ORDER BY updated_at DESC LIMIT 1",
+            "SELECT status FROM sms_provider_receipts WHERE text_id=? LIMIT 1",
             (int(text_id),),
         ).fetchone()
         reconciled_failed = False
@@ -342,8 +355,12 @@ def link_sms_followup(text_id: int, followup_id: str, reminder_id: str = "", db_
                     c.execute("UPDATE reminders SET status='cancelled' WHERE id=? AND status='active'", (rid,))
                 except Exception:
                     pass
+            try:
+                c.execute("UPDATE auto_chase_log SET notes='status=failed_delivery' WHERE followup_id=?", (fid,))
+            except Exception:
+                pass
         c.commit()
-        return {"ok": True, "text_id": int(text_id), "followup_id": fid, "reminder_id": rid, "reconciled_failed": reconciled_failed}
+        return {"ok": True, "text_id": int(text_id), "followup_id": fid, "reminder_id": rid, "rowcount": 1, "reconciled_failed": reconciled_failed}
     finally:
         c.close()
 
@@ -973,6 +990,11 @@ def reconcile_telnyx_sms_status(provider_msg_id: str, event_status: str, event_i
                     c.execute("UPDATE reminders SET status='cancelled' WHERE id=? AND status='active'", (linked_rid,))
                 except Exception:
                     pass
+            if cur_st == "failed" and linked_fid:
+                try:
+                    c.execute("UPDATE auto_chase_log SET notes='status=failed_delivery' WHERE followup_id=?", (linked_fid,))
+                except Exception:
+                    pass
             c.commit()
             return {"ok": True, "ignored_stale": True, "text_id": tid, "message_id": mid, "status": cur_st}
         c.execute("UPDATE sms_provider_receipts SET status=?, updated_at=? WHERE provider_msg_id=?", (term_status, time.time(), mid))
@@ -983,6 +1005,10 @@ def reconcile_telnyx_sms_status(provider_msg_id: str, event_status: str, event_i
             if linked_fid:
                 try:
                     c.execute("UPDATE followups SET status='failed_delivery' WHERE id=? AND status IN ('pending','open','awaiting_dispatch')", (linked_fid,))
+                except Exception:
+                    pass
+                try:
+                    c.execute("UPDATE auto_chase_log SET notes='status=failed_delivery' WHERE followup_id=?", (linked_fid,))
                 except Exception:
                     pass
             if linked_rid:

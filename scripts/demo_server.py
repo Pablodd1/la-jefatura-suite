@@ -1169,7 +1169,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, {
                 "ok": True,
                 "service": "la-jefatura-suite",
-                "version": "20261220e",
+                "version": "20261220f",
                 "commit_sha": commit_sha,
                 "deployment_id": os.environ.get("RAILWAY_DEPLOYMENT_ID", ""),
                 "port": PORT,
@@ -1183,7 +1183,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, {
                 "ok": True,
                 "service": "la-jefatura-suite",
-                "version": "20261220e",
+                "version": "20261220f",
                 "commit_sha": commit_sha,
                 "deployment_id": os.environ.get("RAILWAY_DEPLOYMENT_ID", ""),
                 "ts": time.time(),
@@ -2488,19 +2488,53 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             try:
                 import sqlite3
                 with sqlite3.connect(db_p, timeout=20.0) as conn:
+                    conn.execute("BEGIN IMMEDIATE")
+                    # Recheck SMS receipt inside the same transaction so post-link failures never commit as `sent`!
+                    if ch == "sms" and outbound_id and dispatch_ok:
+                        r_row = conn.execute(
+                            "SELECT status FROM sms_provider_receipts WHERE text_id=? LIMIT 1",
+                            (int(outbound_id),),
+                        ).fetchone()
+                        if not r_row:
+                            dispatch_ok = False
+                            link_ok = False
+                            final_auto_chase = False
+                            dispatch_status = "suspended_link_error"
+                            final_fu_status = "suspended_link_error"
+                            dispatch_err = "receipt_row_not_found"
+                        elif str(r_row[0] or "").strip().lower() == "failed":
+                            dispatch_ok = False
+                            final_auto_chase = False
+                            dispatch_status = "failed"
+                            final_fu_status = "failed_delivery"
+                            dispatch_err = "carrier_failed_before_activation"
+                    final_note = f"[AUTO-CHASE={'ON' if final_auto_chase else 'OFF'} · Canal={ch.upper()} · Contacto={contact}] {msg_txt[:220]}"
                     if dispatch_ok and link_ok:
-                        conn.execute(
+                        cur = conn.execute(
                             "UPDATE followups SET status='open', notes=? WHERE id=? AND status='awaiting_dispatch'",
                             (final_note, fid),
                         )
+                        if cur.rowcount != 1:
+                            # Another webhook/worker already changed the follow-up state (e.g. failed_delivery)
+                            actual_r = conn.execute("SELECT status FROM followups WHERE id=?", (fid,)).fetchone()
+                            actual_st = str(actual_r[0] if actual_r else "unknown")
+                            dispatch_ok = False
+                            final_auto_chase = False
+                            dispatch_status = actual_st if actual_st != "open" else "state_conflict"
+                            dispatch_err = f"followup_state_changed:{actual_st}"
+                            final_note_off = f"[AUTO-CHASE=OFF · Canal={ch.upper()} · Contacto={contact}] {msg_txt[:220]}"
+                            conn.execute("UPDATE followups SET notes=? WHERE id=?", (final_note_off, fid))
                     else:
                         conn.execute(
                             "UPDATE followups SET status=?, notes=? WHERE id=? AND status IN ('awaiting_dispatch','open','pending')",
                             (final_fu_status, final_note, fid),
                         )
                     conn.commit()
-            except Exception:
-                pass
+            except Exception as _tx_exc:
+                dispatch_ok = False
+                final_auto_chase = False
+                dispatch_status = "state_commit_error"
+                dispatch_err = str(_tx_exc)
             try:
                 import audit_ledger
                 aud_cat = ("call" if ch == "call" else "sent") if dispatch_ok else "change"

@@ -689,15 +689,19 @@ def run_auto_chase_ladder(now_ts: float | None = None, dry_run: bool = False) ->
     """
     now = float(now_ts if now_ts is not None else time.time())
     c = _con()
-    c.execute(
-        """CREATE TABLE IF NOT EXISTS auto_chase_log (
-            followup_id TEXT PRIMARY KEY,
-            stage INTEGER DEFAULT 0,
-            last_chased_at REAL DEFAULT 0,
-            last_channel TEXT DEFAULT '',
-            notes TEXT DEFAULT ''
-        )"""
-    )
+    has_log_tbl = bool(c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='auto_chase_log'").fetchone())
+    if not dry_run and not has_log_tbl:
+        c.execute(
+            """CREATE TABLE IF NOT EXISTS auto_chase_log (
+                followup_id TEXT PRIMARY KEY,
+                stage INTEGER DEFAULT 0,
+                last_chased_at REAL DEFAULT 0,
+                last_channel TEXT DEFAULT '',
+                notes TEXT DEFAULT ''
+            )"""
+        )
+        c.commit()
+        has_log_tbl = True
     rows = c.execute(
         "SELECT id, who, what, deadline, company, status, notes FROM followups "
         "WHERE status IN ('open', 'pending') AND notes LIKE '%AUTO-CHASE=ON%' "
@@ -716,8 +720,11 @@ def run_auto_chase_ladder(now_ts: float | None = None, dry_run: bool = False) ->
         elapsed_h = (now - due_ts) / 3600.0
         if elapsed_h < 0:
             continue
-        log_row = c.execute("SELECT stage, last_chased_at FROM auto_chase_log WHERE followup_id=?", (fid,)).fetchone()
-        cur_stage = int(log_row["stage"]) if log_row else 0
+        if has_log_tbl:
+            log_row = c.execute("SELECT stage, last_chased_at FROM auto_chase_log WHERE followup_id=?", (fid,)).fetchone()
+            cur_stage = int(log_row["stage"]) if log_row else 0
+        else:
+            cur_stage = 0
         target_stage = 3 if elapsed_h >= 46.0 else (2 if elapsed_h >= 22.0 else 1)
         if target_stage <= cur_stage:
             continue
@@ -729,18 +736,17 @@ def run_auto_chase_ladder(now_ts: float | None = None, dry_run: bool = False) ->
         if ch_raw not in ("sms", "whatsapp", "telegram"):
             actions.append({"followup_id": fid, "stage": target_stage, "channel": ch_raw, "delivered": False, "suppressed": True, "reason": "invalid_channel"})
             continue
-        # Strictly preserve approved channel — NEVER silently reroute WhatsApp to Telegram!
         dispatch_ch = ch_raw
 
         if target_stage == 1:
             msg = f"⚡ Seguimiento automático ({fid}) para {who}: ¿cómo avanzamos con «{what[:120]}»?"
-            card_title = f"Auto-Chase #1 enviado · {who}"
+            card_title_base = f"Auto-Chase #1 · {who}"
         elif target_stage == 2:
             msg = f"🔔 Segundo recordatorio 24h ({fid}) para {who}: seguimos atentos a tu confirmación sobre «{what[:120]}»."
-            card_title = f"Auto-Chase #2 (24h) enviado · {who}"
+            card_title_base = f"Auto-Chase #2 (24h) · {who}"
         else:
             msg = f"🚨 ESCALACIÓN CEO 48h ({fid}): {who} aún sin respuesta sobre «{what[:120]}». Listo para disparar llamada IA o intervenir."
-            card_title = f"🚨 Escalación 48h sin respuesta · {who}"
+            card_title_base = f"🚨 Escalación 48h sin respuesta · {who}"
             dispatch_ch = "telegram"
             contact_target = "7838956683"
 
@@ -758,12 +764,41 @@ def run_auto_chase_ladder(now_ts: float | None = None, dry_run: bool = False) ->
             actions.append({"followup_id": fid, "stage": target_stage, "channel": dispatch_ch, "delivered": False, "suppressed": True, "reason": "auto_push_paused"})
             continue
 
+        # Atomic reservation before contacting provider — prevents duplicate concurrent sends!
+        try:
+            c.execute("BEGIN IMMEDIATE")
+            live_row = c.execute("SELECT stage, notes FROM auto_chase_log WHERE followup_id=?", (fid,)).fetchone()
+            live_stage = int(live_row["stage"]) if live_row else 0
+            if target_stage <= live_stage:
+                c.rollback()
+                continue
+            c.execute(
+                """INSERT INTO auto_chase_log(followup_id, stage, last_chased_at, last_channel, notes)
+                   VALUES(?,?,?,?,?)
+                   ON CONFLICT(followup_id) DO UPDATE SET stage=excluded.stage, last_chased_at=excluded.last_chased_at,
+                   last_channel=excluded.last_channel, notes=excluded.notes""",
+                (fid, target_stage, now, dispatch_ch, "status=in_flight"),
+            )
+            c.commit()
+        except Exception:
+            try:
+                c.rollback()
+            except Exception:
+                pass
+            continue
+
+        # Provider dispatch runs strictly OUTSIDE the DB transaction
+        accepted = False
         delivered = False
+        delivery_status = "failed"
+        outbound_id = None
         try:
             if dispatch_ch == "whatsapp":
                 import meta_whatsapp
                 wa_res = meta_whatsapp.approve_and_send_reply(target=contact_target, reply_text=msg, human_delay_sec=0)
-                delivered = bool(wa_res and wa_res.get("ok"))
+                accepted = bool(wa_res and wa_res.get("ok"))
+                delivered = accepted and str((wa_res or {}).get("status") or "").lower() == "delivered"
+                delivery_status = "delivered" if delivered else ("sent" if accepted else "failed")
             else:
                 import text_messaging
                 res = text_messaging.send_text_message(
@@ -773,34 +808,50 @@ def run_auto_chase_ladder(now_ts: float | None = None, dry_run: bool = False) ->
                     channel=dispatch_ch,
                     contact_name=who,
                 )
-                delivered = bool(res.get("ok"))
+                res_st = str(res.get("status") or "").strip().lower()
+                outbound_id = res.get("id")
+                if dispatch_ch == "sms":
+                    accepted = bool(res.get("ok")) and res_st in ("accepted", "delivered")
+                    delivered = bool(res.get("delivery_confirmed", False)) and res_st == "delivered"
+                    delivery_status = "delivered" if delivered else ("accepted" if accepted else "failed")
+                    if accepted and outbound_id:
+                        lnk = text_messaging.link_sms_followup(int(outbound_id), fid)
+                        if not lnk.get("ok") or lnk.get("reconciled_failed"):
+                            accepted = False
+                            delivered = False
+                            delivery_status = "failed_delivery" if lnk.get("reconciled_failed") else "suspended_link_error"
+                else:
+                    accepted = bool(res.get("ok")) and res_st in ("sent", "accepted", "delivered")
+                    delivered = bool(res.get("delivery_confirmed", False)) or res_st == "delivered"
+                    delivery_status = "delivered" if delivered else ("sent" if accepted else "failed")
         except Exception:
+            accepted = False
             delivered = False
+            delivery_status = "failed"
 
-        if not delivered:
-            actions.append({"followup_id": fid, "stage": target_stage, "channel": dispatch_ch, "delivered": False, "suppressed": False, "reason": "dispatch_failed"})
-            continue
-
+        # Record true outcome (do NOT clear stage on uncertain/failed attempt -> zero automatic retry!)
         c.execute(
-            """INSERT INTO auto_chase_log(followup_id, stage, last_chased_at, last_channel, notes)
-               VALUES(?,?,?,?,?)
-               ON CONFLICT(followup_id) DO UPDATE SET stage=excluded.stage, last_chased_at=excluded.last_chased_at,
-               last_channel=excluded.last_channel, notes=excluded.notes""",
-            (fid, target_stage, now, dispatch_ch, "delivered=True"),
+            "UPDATE auto_chase_log SET notes=?, last_chased_at=? WHERE followup_id=?",
+            (f"status={delivery_status};outbound_id={outbound_id or ''}", time.time(), fid),
         )
         c.commit()
+        if not accepted:
+            actions.append({"followup_id": fid, "stage": target_stage, "channel": dispatch_ch, "accepted": False, "delivered": False, "delivery_status": delivery_status, "reason": "dispatch_failed"})
+            continue
+
+        status_word = "entregado" if delivered else ("aceptado (pendiente entrega)" if delivery_status == "accepted" else "enviado")
         _upsert_spark(
             fingerprint=f"autochase:{fid}:s{target_stage}",
             kind="auto_chase_escalation" if target_stage == 3 else "auto_chase_nudge",
             company=company,
-            title=card_title,
+            title=f"{card_title_base} · {status_word}",
             summary=msg[:220],
             channel="call" if target_stage == 3 else dispatch_ch,
             target=contact_target or who,
             draft_text=msg,
             due_at=datetime.fromtimestamp(now).strftime("%Y-%m-%d"),
         )
-        actions.append({"followup_id": fid, "stage": target_stage, "channel": dispatch_ch, "delivered": True})
+        actions.append({"followup_id": fid, "stage": target_stage, "channel": dispatch_ch, "accepted": accepted, "delivered": delivered, "delivery_status": delivery_status, "outbound_id": outbound_id})
     c.close()
     return {"ok": True, "chased": len(actions), "actions": actions}
 
@@ -810,13 +861,17 @@ def push_upcoming_meeting_dossiers(now_dt: datetime | None = None, dry_run: bool
     now = now_dt or _ceo_local_now()
     today_s = now.strftime("%Y-%m-%d")
     c = _con()
-    c.execute(
-        """CREATE TABLE IF NOT EXISTS meeting_dossier_sent (
-            event_key TEXT PRIMARY KEY,
-            sent_at REAL,
-            title TEXT
-        )"""
-    )
+    has_ds_tbl = bool(c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='meeting_dossier_sent'").fetchone())
+    if not dry_run and not has_ds_tbl:
+        c.execute(
+            """CREATE TABLE IF NOT EXISTS meeting_dossier_sent (
+                event_key TEXT PRIMARY KEY,
+                sent_at REAL,
+                title TEXT
+            )"""
+        )
+        c.commit()
+        has_ds_tbl = True
     pushed = []
     try:
         import knowledge_store
@@ -838,7 +893,7 @@ def push_upcoming_meeting_dossiers(now_dt: datetime | None = None, dry_run: bool
             if not (15.0 <= mins_until <= 40.0):
                 continue
             ekey = f"{ev_date}|{ev_time[:5]}|{ev_title.lower()[:60]}"
-            if c.execute("SELECT 1 FROM meeting_dossier_sent WHERE event_key=?", (ekey,)).fetchone():
+            if has_ds_tbl and c.execute("SELECT 1 FROM meeting_dossier_sent WHERE event_key=?", (ekey,)).fetchone():
                 continue
             dossier = prep_by_title.get(ev_title.lower()) or {}
             ctx_notes = str(ev.get("notes") or "").strip()

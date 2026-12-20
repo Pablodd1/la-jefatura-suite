@@ -7,18 +7,19 @@ Single source of truth shared across:
 
 Core invariants (fail-closed):
 1. Typographic quotes/apostrophes (`’`, `‘`, `“`, `”`, `«`, `»`) are normalized
-   before evaluating negation, draft language, or send authorization.
-2. Instruction header (`head`) and dictated/quoted body (`body`) are separated
-   while tracking quote state so `:` inside quotes (e.g. `"send now: invoice"`)
-   or after a phone number (`+12025550123: 10% off`) is handled accurately.
-3. Body digits (e.g. order/invoice numbers) NEVER resolve or override recipients.
-4. ALL candidate phone numbers in the header are collected; disagreement across
-   typed numbers, directory phone, or classifier `to` blocks dispatch with ZERO
-   provider calls (`conflict=True, needs_confirmation=True`).
-5. Draft keywords, negation, or `draft_only=True` ALWAYS block dispatch; positive
-   immediate-send phrases MUST appear un-negated in the unquoted instruction header.
-6. Zero topic-based group routing (`new products` never picks a default group ID),
-   zero cross-channel fallbacks, and zero default-chat substitutions.
+   before evaluating negation, draft language, questions, or send authorization.
+2. One quote-boundary scanner splits `instruction_head` vs verbatim `body` and
+   strips ALL double-quoted and single-quoted dictated spans (while preserving
+   word-internal apostrophes like `don't`) so quoted `"send now:"` or `'send now:'`
+   text NEVER authorizes dispatch.
+3. Questions (`?`, `¿`, `should I`, `can you`, `debo`, `puedes`), explicit refusals
+   (`do not dispatch now`, `no quiero enviar ahora`), draft words, and negation
+   ALWAYS block dispatch.
+4. Signed Telegram chat IDs (e.g. `-1001234567890`) are preserved verbatim and NEVER
+   mangled into phone numbers (`+1001234567890`).
+5. Body digits never resolve/override recipients; >1 candidate phone blocks with
+   `conflict=True, needs_confirmation=True`; zero topic-based group routing or
+   cross-channel fallbacks.
 """
 from __future__ import annotations
 
@@ -31,7 +32,6 @@ ALLOWED_CHANNELS = ("sms", "whatsapp", "telegram", "email", "call")
 
 def _norm(s: str) -> str:
     txt = str(s or "")
-    # Normalize typographic apostrophes & quotes before accent folding
     txt = txt.replace("\u2019", "'").replace("\u2018", "'").replace("\u02bc", "'").replace("`", "'")
     txt = txt.replace("\u201c", '"').replace("\u201d", '"').replace("\u00ab", '"').replace("\u00bb", '"')
     txt = unicodedata.normalize("NFKD", txt)
@@ -40,16 +40,14 @@ def _norm(s: str) -> str:
 
 
 def _is_clock_colon(txt: str, pos: int) -> bool:
-    """Return True only when `:` sits inside a standalone clock token like `10:30` or `9:05pm`."""
+    """Return True only when `:` sits inside a standalone clock token like `10:30`."""
     if pos <= 0 or pos + 2 >= len(txt):
         return False
-    # Must match `(?<![\d\-+])(\d{1,2}):([0-5]\d)(?![\d])`
     h_start = pos - 1
     if not txt[h_start].isdigit():
         return False
     if h_start > 0 and txt[h_start - 1].isdigit():
         h_start -= 1
-    # Reject if preceded by more digits, `-`, or `+` (e.g. phone number `555-0123:10`)
     if h_start > 0 and (txt[h_start - 1].isdigit() or txt[h_start - 1] in ("-", "+")):
         return False
     hh = txt[h_start:pos]
@@ -61,75 +59,112 @@ def _is_clock_colon(txt: str, pos: int) -> bool:
     return True
 
 
-def split_instruction_and_body(raw_msg: str) -> tuple[str, str]:
-    """Split a command into `(instruction_head, body)` tracking quotes and clock tokens.
+def _find_quote_spans(txt: str) -> list[tuple[int, int]]:
+    """Find balanced double-quoted and single-quoted spans, ignoring word-internal apostrophes."""
+    scan = txt.replace("\u201c", '"').replace("\u201d", '"').replace("\u00ab", '"').replace("\u00bb", '"')
+    spans: list[tuple[int, int]] = []
+    i = 0
+    n = len(scan)
+    while i < n:
+        ch = scan[i]
+        if ch == '"':
+            j = i + 1
+            while j < n and scan[j] != '"':
+                j += 1
+            if j < n:
+                spans.append((i, j + 1))
+                i = j + 1
+                continue
+        elif ch in ("'", "\u2019", "\u2018"):
+            prev_alnum = i > 0 and scan[i - 1].isalnum()
+            next_alnum = i + 1 < n and scan[i + 1].isalnum()
+            if not (prev_alnum and next_alnum):
+                # Opening single quote — find matching closing non-word-internal single quote
+                j = i + 1
+                while j < n:
+                    if scan[j] in ("'", "\u2019", "\u2018"):
+                        p_a = j > 0 and scan[j - 1].isalnum()
+                        n_a = j + 1 < n and scan[j + 1].isalnum()
+                        if not (p_a and n_a):
+                            break
+                    j += 1
+                if j < n and j > i + 1:
+                    spans.append((i, j + 1))
+                    i = j + 1
+                    continue
+        i += 1
+    return spans
 
-    - Quotes (`"..."`, `“...”`, `«...»`, and word-bounded `'...'`) inside `head`
-      are removed from `instruction_head` so quoted text never authorizes sends,
-      alters channels, or injects phone numbers.
-    - When no unquoted `:` delimiter exists, a quoted segment after `saying` /
-      `diciendo` (or any double-quoted span) is extracted as `body`.
-    """
+
+def _strip_spans(txt: str, spans: list[tuple[int, int]]) -> str:
+    if not spans:
+        return txt
+    parts: list[str] = []
+    cursor = 0
+    for s, e in spans:
+        if s > cursor:
+            parts.append(txt[cursor:s])
+        parts.append(" ")
+        cursor = max(cursor, e)
+    if cursor < len(txt):
+        parts.append(txt[cursor:])
+    return "".join(parts)
+
+
+def split_instruction_and_body(raw_msg: str) -> tuple[str, str]:
+    """Split `(instruction_head, body)` using unified quote boundaries and clock tokens."""
     txt = str(raw_msg or "").strip()
     if not txt:
         return "", ""
-    # Normalize curly quotes for accurate quote-boundary scanning while keeping verbatim slice
-    scan = txt.replace("\u201c", '"').replace("\u201d", '"').replace("\u00ab", '"').replace("\u00bb", '"')
-    in_dq = False
-    in_sq = False
-    split_idx = -1
-    for i, ch in enumerate(scan):
-        if ch == '"' and not in_sq:
-            in_dq = not in_dq
-            continue
-        if ch in ("'", "\u2019", "\u2018") and not in_dq:
-            prev_alnum = i > 0 and scan[i - 1].isalnum()
-            next_alnum = i + 1 < len(scan) and scan[i + 1].isalnum()
-            if prev_alnum and next_alnum:
-                # Word-internal apostrophe like `don't` / `can't` — never toggle quote state
-                continue
-            in_sq = not in_sq
-            continue
-        if ch == ":" and not in_dq and not in_sq:
-            # Skip URL schemes like http:// or https://
-            if i + 2 < len(scan) and scan[i + 1:i + 3] == "//":
-                continue
-            # Skip standalone clock tokens like `10:30`
-            if _is_clock_colon(scan, i):
-                continue
-            split_idx = i
+    spans = _find_quote_spans(txt)
+
+    def _in_quote(idx: int) -> bool:
+        return any(s <= idx < e for s, e in spans)
+
+    # First check unquoted `saying` / `diciendo` introducing dictated text
+    dict_match = None
+    for m in re.finditer(r"\b(?:saying|diciendo)\b\s*[:\-]?\s*", txt, re.I):
+        if not _in_quote(m.start()):
+            dict_match = m
             break
 
-    if split_idx >= 0:
+    split_idx = -1
+    for m in re.finditer(r":", txt):
+        pos = m.start()
+        if _in_quote(pos):
+            continue
+        if pos + 2 < len(txt) and txt[pos + 1:pos + 3] == "//":
+            continue
+        if _is_clock_colon(txt, pos):
+            continue
+        split_idx = pos
+        break
+
+    if dict_match and (split_idx < 0 or dict_match.start() <= split_idx):
+        head_raw = txt[:dict_match.start()].strip()
+        body_raw = txt[dict_match.end():].strip().strip('"“”«»\'’‘')
+    elif split_idx >= 0:
         head_raw = txt[:split_idx].strip()
         body_raw = txt[split_idx + 1:].strip()
+    elif spans:
+        # Un-delimited quoted segment (e.g. `SMS to +1... 'send now: invoice estimate'`)
+        head_raw = _strip_spans(txt, spans)
+        first_s, first_e = spans[0]
+        body_raw = txt[first_s + 1:first_e - 1].strip()
     else:
         head_raw = txt
         body_raw = ""
-        # Extract first double-quoted / guillemet span as dictated body if present
-        qm = re.search(r'"([^"]+)"|“([^”]+)”|«([^»]+)»', txt)
-        if qm:
-            body_raw = (qm.group(1) or qm.group(2) or qm.group(3) or "").strip()
-        else:
-            sm = re.search(r"\b(?:saying|diciendo)\s+(.+)$", txt, re.I)
-            if sm:
-                body_raw = sm.group(1).strip().strip('"“”«»\'')
-                head_raw = txt[:sm.start()].strip()
 
-    # Strip quoted spans from `head_raw` so dictated content never triggers authorization
-    head_clean = re.sub(r'"[^"]*"|“[^”]*”|«[^»]*»', " ", head_raw)
-    head_clean = re.sub(r"(?:^|\s)'[^']{2,}'(?=\s|$|[,.!?])", " ", head_clean)
-    head_clean = re.sub(r"\u2019", "'", head_clean).replace("\u2018", "'")
+    # Strip any remaining quoted spans from `head_raw` using the exact same scanner
+    head_spans = _find_quote_spans(head_raw)
+    head_clean = _strip_spans(head_raw, head_spans)
+    head_clean = head_clean.replace("\u2019", "'").replace("\u2018", "'")
     head_clean = re.sub(r"\s+", " ", head_clean).strip()
     return head_clean, body_raw
 
 
 def normalize_destination(raw: str, channel: str = "sms") -> str:
-    """Normalize a full phone number, `@handle`, Telegram chat ID, or email address.
-
-    Strictly rejects strings containing extraneous labels like `Order 2025550142`
-    or mixed prose so order/invoice IDs can never masquerade as destinations.
-    """
+    """Normalize destination while preserving signed Telegram chat IDs verbatim."""
     val = str(raw or "").strip()
     if not val:
         return ""
@@ -138,8 +173,10 @@ def normalize_destination(raw: str, channel: str = "sms") -> str:
         return val.lower() if re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", val) else ""
     if val.startswith("@"):
         return val if re.match(r"^@[A-Za-z0-9_]{3,64}$", val) else ""
-    # Telegram numeric chat IDs may be negative (`-100...`)
-    if ch == "telegram" and re.match(r"^-?\d{6,15}$", val):
+    # Signed Telegram chat ID (e.g. `-1001234567890`) — preserve `-` verbatim!
+    if re.match(r"^-\d{6,15}$", val):
+        return val if ch == "telegram" else ""
+    if ch == "telegram" and re.match(r"^\d{6,15}$", val):
         return val
     # Reject arbitrary words/labels before or after phone digits
     if not re.match(r"^\+?[\d\s\-().]{7,22}$", val):
@@ -156,10 +193,17 @@ def normalize_destination(raw: str, channel: str = "sms") -> str:
 
 
 def _phones_match(a: str, b: str) -> bool:
-    da = re.sub(r"\D", "", str(a or ""))
-    db = re.sub(r"\D", "", str(b or ""))
+    sa = str(a or "").strip()
+    sb = str(b or "").strip()
+    # Preserve sign distinction for Telegram chat IDs (`-100...` != `+100...`)
+    if sa.startswith("-") or sb.startswith("-"):
+        return sa == sb
+    if sa.startswith("@") or sb.startswith("@"):
+        return sa.lower() == sb.lower()
+    da = re.sub(r"\D", "", sa)
+    db = re.sub(r"\D", "", sb)
     if not da or not db:
-        return str(a or "").strip().lower() == str(b or "").strip().lower()
+        return sa.lower() == sb.lower()
     if da == db:
         return True
     if len(da) == 11 and da.startswith("1") and da[1:] == db:
@@ -169,34 +213,53 @@ def _phones_match(a: str, b: str) -> bool:
     return False
 
 
-def extract_explicit_phones_from_head(head: str) -> list[str]:
-    """Collect ALL distinct candidate phone numbers strictly from the unquoted header."""
+def extract_explicit_phones_from_head(head: str, channel: str = "sms") -> list[str]:
+    """Collect ALL distinct candidate destinations strictly from the unquoted header.
+
+    Preserves signed Telegram group IDs (`-1001234567890`) intact instead of
+    stripping the leading `-` into a fake phone number (`+1001234567890`).
+    """
     src = str(head or "")
+    ch = str(channel or "sms").strip().lower()
     found: list[str] = []
-    for m in re.finditer(
-        r"(?<![A-Za-z0-9])(\+\d[\d\s\-().]{6,18}\d|\(\d{3}\)\s*\d{3}[\s\-]\d{4}|\d{3}[\s\-]\d{3}[\s\-]\d{4}|\b\d{10,15}\b)(?![A-Za-z0-9])",
-        src,
-    ):
+    # Match signed negative Telegram IDs first so `-1001234567890` is never split into `1001234567890`!
+    pattern = (
+        r"(?<![A-Za-z0-9])("
+        r"-\d{6,15}"
+        r"|\+\d[\d\s\-().]{6,18}\d"
+        r"|\(\d{3}\)\s*\d{3}[\s\-]\d{4}"
+        r"|\d{3}[\s\-]\d{3}[\s\-]\d{4}"
+        r"|\b\d{10,15}\b"
+        r")(?![A-Za-z0-9])"
+    )
+    for m in re.finditer(pattern, src):
+        tok = m.group(1)
         prefix = _norm(src[max(0, m.start() - 20):m.start()])
         if re.search(r"\b(order|orden|invoice|factura|pedido|ref|referencia|ticket|folio|id|cotizacion|quote)\s*#?\s*$", prefix):
             continue
-        norm_p = normalize_destination(m.group(1), channel="sms")
+        if tok.startswith("-"):
+            if ch == "telegram":
+                if not any(_phones_match(tok, ex) for ex in found):
+                    found.append(tok)
+            else:
+                # Preserve ambiguous signed ID marker so non-Telegram route refuses rather than mangling
+                if tok not in found:
+                    found.append(tok)
+            continue
+        norm_p = normalize_destination(tok, channel=ch)
         if norm_p and not any(_phones_match(norm_p, ex) for ex in found):
             found.append(norm_p)
     return found
 
 
-def extract_explicit_phone_from_head(head: str) -> str:
-    """Return a single unambiguous phone from the unquoted header, or `''` if 0 or >1 found."""
-    cands = extract_explicit_phones_from_head(head)
+def extract_explicit_phone_from_head(head: str, channel: str = "sms") -> str:
+    """Return a single unambiguous destination from the unquoted header, or `''`."""
+    cands = extract_explicit_phones_from_head(head, channel=channel)
     return cands[0] if len(cands) == 1 else ""
 
 
 def is_explicit_group_request(head: str) -> bool:
-    """Return True only when the instruction header explicitly addresses a group.
-
-    Topic words like `new products` / `nuevos productos` NEVER select a group ID.
-    """
+    """Return True only when the instruction header explicitly addresses a group."""
     h_low = _norm(head)
     return bool(
         re.search(
@@ -227,15 +290,31 @@ _DRAFT_OR_NEGATION_RE = re.compile(
     r"draft|drafts|borrador|borradores|prepara|preparar|prepare|redacta|redactar|"
     r"solo\s+guarda(?:r)?|save\s+only|sin\s+enviar|not\s+now|no\s+ahora|"
     r"no\s+envies|no\s+enviar|no\s+lo\s+envies|no\s+mandes|no\s+mandar|"
-    r"do\s+not\s+send|don'?t\s+send|dont\s+send|never\s+send|"
+    r"no\s+despaches?|no\s+despachar|no\s+quiero\s+(?:enviar|mandar|despachar)|"
+    r"no\s+deseo\s+(?:enviar|mandar|despachar)|antes\s+de\s+enviar|"
+    r"do\s+not\s+(?:send|dispatch|text|message)|don'?t\s+(?:send|dispatch|text|message)|"
+    r"dont\s+(?:send|dispatch|text|message)|never\s+(?:send|dispatch|text|message)|"
+    r"cancel|cancelar|hold\s+off|wait\b|espera\b|"
     r"await(?:ing)?\s+approval|pendiente\s+(?:de\s+)?aprobacion"
     r")\b",
     re.I,
 )
 
+# Catch general nearby negation before any send/dispatch verb (e.g. `no quiero que envies`, `please not dispatch now`)
+_GENERAL_NEG_SEND_RE = re.compile(
+    r"\b(?:no|not|never|nunca|jamas|neither|ni)\b(?:\s+[a-z0-9']+){0,4}\s+\b(?:send|dispatch|text|message|envi\w*|mand\w*|despach\w*)\b",
+    re.I,
+)
+
+_QUESTION_START_RE = re.compile(
+    r"^(?:should\s+i|can\s+(?:i|you)|could\s+(?:i|you)|would\s+(?:i|you)|will\s+you|did\s+you|do\s+you|"
+    r"debo|deberia|puedo|puedes|podrias|quisieras|quieres\s+que)\b",
+    re.I,
+)
+
 _POSITIVE_SEND_RE = re.compile(
     r"\b("
-    r"send\s+now|send\s+immediately|dispatch\s+now|"
+    r"send\s+now|send\s+immediately|dispatch\s+now|dispatch\s+immediately|"
     r"enviar\s+ahora|envia\s+ahora|envialo\s+ahora|enviala\s+ahora|"
     r"manda\s+ya|mandar\s+ya|mandalo\s+ya|manda\s+ahora|mandar\s+ahora|"
     r"envia\s+ya|enviar\s+ya|despacha\s+ahora|despachar\s+ahora"
@@ -246,10 +325,13 @@ _POSITIVE_SEND_RE = re.compile(
 
 def evaluate_send_authorization(head: str, draft_only_flag: bool | None = None) -> tuple[bool, str]:
     """Fail-closed outbound authorization check on the unquoted instruction header."""
-    h_low = _norm(head)
+    h_raw = str(head or "").strip()
+    h_low = _norm(h_raw)
     if draft_only_flag is True:
         return False, "draft_only_flag"
-    if _DRAFT_OR_NEGATION_RE.search(h_low):
+    if "?" in h_raw or "¿" in h_raw or _QUESTION_START_RE.search(h_low):
+        return False, "question_not_authorization"
+    if _DRAFT_OR_NEGATION_RE.search(h_low) or _GENERAL_NEG_SEND_RE.search(h_low):
         return False, "draft_or_negation_in_header"
     if _POSITIVE_SEND_RE.search(h_low):
         return True, "explicit_send_now_in_header"
@@ -268,7 +350,7 @@ def authorize_message_dispatch(
     """Return one unified authorization decision for a chat/voice text instruction."""
     head, body = split_instruction_and_body(raw_msg)
     channel = resolve_explicit_channel(head, classified_channel=classified_channel, default=default_channel)
-    explicit_cands = extract_explicit_phones_from_head(head)
+    explicit_cands = extract_explicit_phones_from_head(head, channel=channel)
     allow_send, auth_reason = evaluate_send_authorization(head, draft_only_flag=draft_only_flag)
 
     if len(explicit_cands) > 1:
@@ -289,6 +371,23 @@ def authorize_message_dispatch(
         }
 
     explicit_phone = explicit_cands[0] if explicit_cands else ""
+    if explicit_phone.startswith("-") and channel != "telegram":
+        return {
+            "ok": False,
+            "conflict": True,
+            "needs_confirmation": True,
+            "allow_send": False,
+            "is_draft": True,
+            "auth_reason": "signed_telegram_id_on_non_telegram_channel",
+            "channel": channel,
+            "to": "",
+            "candidates": [explicit_phone],
+            "head": head,
+            "body": body,
+            "is_group": False,
+            "error": f"{explicit_phone} parece un chat ID de Telegram, no un teléfono de {channel.upper()}. Confirma canal y destinatario.",
+        }
+
     ci = dict(contact_info or {})
     ci_source = str(ci.get("source") or "").strip().lower()
     is_dir_resolved = bool(ci.get("resolved")) or (ci_source not in ("", "unresolved"))
