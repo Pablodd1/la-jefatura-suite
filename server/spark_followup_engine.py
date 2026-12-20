@@ -1142,20 +1142,24 @@ def _dispatch_to_channel(channel: str, target: str, message: str, company: str =
                 contact_name=target_name,
             )
             ok = bool(r_sms.get("ok", False))
+            dispatch_status = str(r_sms.get("status") or ("accepted" if ok else "failed"))
             gw = r_sms.get("gateway") or {}
+            extra["delivery_confirmed"] = bool(r_sms.get("delivery_confirmed", False))
             summary = (
-                f"SMS enviado vía {gw.get('provider', 'telnyx')} a {target_name} ({phone})."
-                if ok and gw.get("delivered", True)
+                f"SMS {'entregado' if dispatch_status == 'delivered' else 'aceptado'} vía {gw.get('provider', 'telnyx')} a {target_name} ({phone})."
+                if ok and dispatch_status in ("accepted", "delivered")
                 else f"SMS no entregado a {phone}: {gw.get('error') or r_sms.get('error', 'sin configuración SMS')}."
             )
         except Exception as e:
             ok = False
+            dispatch_status = "failed"
             summary = f"Error enviando SMS a {phone}: {e}."
     elif ch == "email":
         to_email = str(contact.get("email") or (target if "@" in (target or "") else "")).strip()
         if not to_email:
             return {
                 "ok": False,
+                "status": "unresolved",
                 "channel": ch,
                 "target": target_name,
                 "unresolved_contact": True,
@@ -1170,12 +1174,19 @@ def _dispatch_to_channel(channel: str, target: str, message: str, company: str =
                 company=company,
                 send_immediately=immediate,
             )
-            ok = bool(r.get("ok", True))
+            ok = bool(r.get("ok", False))
+            if immediate:
+                sent_ok = bool(r.get("sent_immediately", False))
+                ok = ok and sent_ok
+                dispatch_status = "sent" if ok else "failed"
+            else:
+                dispatch_status = "draft" if ok else "failed"
             extra["draft_id"] = r.get("draft_id")
-            summary = r.get("message") or f"Correo enviado a {to_email}."
+            summary = r.get("message") or (f"Correo enviado a {to_email}." if ok else f"Correo rechazado hacia {to_email}.")
         except Exception as e:
             ok = False
-            summary = f"Correo registrado para {to_email} ({e})."
+            dispatch_status = "failed"
+            summary = f"Error enviando correo a {to_email} ({e})."
     else:
         phone_val = str(contact.get("phone") or "").strip()
         if is_group_target is None:
@@ -1184,6 +1195,7 @@ def _dispatch_to_channel(channel: str, target: str, message: str, company: str =
             disp_target = target_name if (is_resolved_contact or target_name != "Equipo Ejecutivo") else "ese contacto"
             return {
                 "ok": False,
+                "status": "unresolved",
                 "channel": ch,
                 "target": disp_target,
                 "unresolved_contact": True,
@@ -1191,6 +1203,7 @@ def _dispatch_to_channel(channel: str, target: str, message: str, company: str =
             }
         # WhatsApp Anti-Ban / Telegram
         sent_wa = False
+        dispatch_status = "failed"
         try:
             import meta_whatsapp
             r_wa = meta_whatsapp.approve_and_send_reply(
@@ -1200,6 +1213,8 @@ def _dispatch_to_channel(channel: str, target: str, message: str, company: str =
             )
             if r_wa and r_wa.get("ok"):
                 sent_wa = True
+                ok = True
+                dispatch_status = "sent"
                 summary = f"WhatsApp Anti-Baneo enviado a {target_name}."
         except Exception:
             pass
@@ -1214,24 +1229,28 @@ def _dispatch_to_channel(channel: str, target: str, message: str, company: str =
                     contact_name=target_name,
                     draft_only=not immediate,
                 )
-                ok = bool(r_tx.get("ok", True))
-                summary = r_tx.get("message") or f"Mensaje enviado a {target_name}."
+                ok = bool(r_tx.get("ok", False))
+                dispatch_status = str(r_tx.get("status") or ("draft" if not immediate and ok else ("sent" if ok else "failed")))
+                summary = r_tx.get("message") or (f"Mensaje enviado a {target_name}." if ok else f"Mensaje fallido para {target_name}.")
             except Exception as e:
-                ok = True
-                summary = f"Mensaje en cola segura para {target_name} ({e})."
+                ok = False
+                dispatch_status = "failed"
+                summary = f"Error enviando mensaje a {target_name} ({e})."
 
-    # Always log a linked follow-up tracker + active reminder + pending task + Audit Ledger entry
-    mon = log_and_arm_followup(
-        channel=ch,
-        target=target_name,
-        message=message,
-        company=company,
-        summary=summary,
-        kind=ch,
-        create_pending_task=True,
-    )
-    extra.update(mon)
-    return {"ok": ok, "channel": ch, "target": target_name, "summary": summary, **extra}
+    final_status = locals().get("dispatch_status") or ("sent" if ok else "failed")
+    if ok and final_status in ("sent", "accepted", "delivered"):
+        # Log linked follow-up tracker + active reminder + pending task only on confirmed dispatch
+        mon = log_and_arm_followup(
+            channel=ch,
+            target=target_name,
+            message=message,
+            company=company,
+            summary=summary,
+            kind=ch,
+            create_pending_task=True,
+        )
+        extra.update(mon)
+    return {"ok": ok, "status": final_status, "channel": ch, "target": target_name, "summary": summary, **extra}
 
 
 def log_and_arm_followup(
@@ -1493,11 +1512,26 @@ def handle_item_action(body: dict) -> dict:
         c.close()
         channel = body.get("channel") or (row["channel"] if row else "whatsapp")
         target = body.get("target") or (row["target"] if row else "Equipo")
-        draft = body.get("draft_text") or (row["draft_text"] if row else "")
+        if "draft_text" in body:
+            draft = str(body.get("draft_text") or "").strip()
+        else:
+            draft = str(row["draft_text"] if row else "").strip()
         company = body.get("company") or (row["company"] if row else "all")
         if not draft:
-            return {"ok": False, "error": "empty draft"}
+            return {"ok": False, "action": "rejected", "status": "draft", "error": "empty draft", "kind": kind or "spark", "id": item_id}
         res = _dispatch_to_channel(channel, target, draft, company=company, immediate=True)
+        disp_ok = bool(res.get("ok", False))
+        disp_status = str(res.get("status") or ("sent" if disp_ok else "failed")).strip().lower()
+        if not disp_ok or disp_status not in ("sent", "accepted", "delivered"):
+            return {
+                "ok": False,
+                "action": "failed",
+                "status": disp_status if disp_status != "sent" else "failed",
+                "error": str(res.get("summary") or res.get("error") or "dispatch_failed"),
+                "kind": kind or "spark",
+                "id": item_id,
+                "dispatch": res,
+            }
         if row:
             c = _con()
             c.execute("UPDATE spark_items SET status='done', draft_text=?, updated_at=? WHERE id=?", (draft, time.time(), item_id))
@@ -1506,7 +1540,8 @@ def handle_item_action(body: dict) -> dict:
         _mark_turn_cards(item_id, "completed", undoable=False)
         return {
             "ok": True,
-            "action": "sent",
+            "action": disp_status,
+            "status": disp_status,
             "kind": kind or "spark",
             "id": item_id,
             "dispatch": res,

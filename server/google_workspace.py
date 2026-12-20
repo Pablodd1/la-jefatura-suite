@@ -181,6 +181,9 @@ def clean_email_preview(raw_text: str, max_len: int = 280) -> str:
     css_sel = r"(?:[.#@*a-z0-9_:\-\[\]=,\"'>+~()]*(?:\.[a-z0-9_-]+|#[a-z0-9_-]+|:[a-z0-9_-]+|\b(?:html|body|ul|ol|li|p|a|div|span|table|tbody|thead|tr|td|th|img|h[1-6]|pre|code|button|input)\b)[a-z0-9_.*#:\-\[\]=,\"'>+~()]*)"
     css_props = r"(?:margin|padding|font-|color\s*:|background|display\s*:|border|width\s*:|height\s*:|text-align|line-height|!important|mso-|overflow|visibility|opacity)"
     txt = re.sub(rf"(?:{css_sel}\s*){{1,4}}\{{[^{{}}]*{css_props}[^{{}}]*(?:\}}|$)", " ", txt, flags=re.I)
+    # Strip bare HTML/CSS selector list fragments (e.g. `table, td, tr, div, font, 96`)
+    bare_tag = r"(?:html|body|table|tbody|thead|tfoot|tr|td|th|div|span|font|img|p|a|ul|ol|li|h[1-6]|br|hr|style|script)"
+    txt = re.sub(rf"(?:^|(?<=[\s:]))(?:{bare_tag}\s*,\s*){{2,}}{bare_tag}(?:\s*,?\s*\d{{1,3}})?(?=\s|$|[.;:])", " ", txt, flags=re.I)
     # Strip truncated/stray HTML entities (e.g. `&zwnj` missing semicolon) without harming `cierre & ventas` or `AT&T`
     txt = re.sub(r"&(?:zwnj|zwj|nbsp|shy|lrm|rlm|lt|gt|amp|quot|apos|mdash|ndash|hellip|copy|reg|trade|#\d+|#x[0-9a-f]+)\b;?", " ", txt, flags=re.I)
     txt = re.sub(r"[\u200b-\u200f\u2028-\u202f\u2060\ufeff\u034f\u00ad]+", " ", txt)
@@ -450,8 +453,10 @@ def sync_gmail_and_calendar(limit: int = 25, include_sent: bool = True, timeout:
         except Exception as e:
             errors.append(f"Google Calendar ICS: {e}")
 
-    cfg["last_sync_ts"] = time.time()
-    cfg["last_sync_status"] = "ok" if (synced_emails or synced_events or (addr and app_pw and not errors)) else ("error: " + "; ".join(errors) if errors else "waiting_credentials")
+    new_status = "ok" if (synced_emails or synced_events or (addr and app_pw and not errors)) else ("error: " + "; ".join(errors) if errors else "waiting_credentials")
+    if new_status == "ok":
+        cfg["last_sync_ts"] = time.time()
+    cfg["last_sync_status"] = new_status
     try:
         os.makedirs(os.path.dirname(SECRET_FILE), exist_ok=True)
         with open(SECRET_FILE, "w", encoding="utf-8") as f:

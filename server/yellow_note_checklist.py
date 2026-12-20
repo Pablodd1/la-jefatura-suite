@@ -920,6 +920,19 @@ def approve_and_close_task(
         cur_t = conn.execute("UPDATE tasks SET status='done', done=? WHERE id=? AND COALESCE(status, '')!='done'", (now, tid))
         if cur_t.rowcount == 0:
             return {"ok": True, "already_closed": True, "closed_task_id": tid}
+        prev_child_rows = conn.execute(
+            "SELECT item_id, archived, checked, resolution_status FROM task_checklists WHERE task_id=?",
+            (tid,),
+        ).fetchall()
+        child_prev_states = [
+            {
+                "item_id": str(cr["item_id"]),
+                "archived": int(cr["archived"] or 0),
+                "checked": int(cr["checked"] or 0),
+                "resolution_status": str(cr["resolution_status"] or "pending"),
+            }
+            for cr in prev_child_rows
+        ]
         conn.execute(
             "UPDATE task_checklists SET archived=1, checked=1, approved_at=COALESCE(approved_at, ?), approved_by=?, updated_at=? WHERE task_id=?",
             (now, (actor or "CEO").strip()[:80], now, tid),
@@ -941,7 +954,7 @@ def approve_and_close_task(
             actor,
             "yellow_note",
             "closed",
-            {"task_id": tid},
+            {"task_id": tid, "child_prev_states": child_prev_states},
             now,
         )
         conn.commit()

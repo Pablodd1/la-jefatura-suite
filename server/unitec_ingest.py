@@ -157,19 +157,21 @@ BASELINE_SNAPSHOT = {
 
 
 _SCHEMA_DONE = False
+_SCHEMA_DB_PATH = ""
 
 
 def _db():
-    global _SCHEMA_DONE
+    global _SCHEMA_DONE, _SCHEMA_DB_PATH
     c = sqlite3.connect(DB, timeout=30.0)
     c.execute("PRAGMA busy_timeout=30000")
-    if not _SCHEMA_DONE:
+    if not _SCHEMA_DONE or _SCHEMA_DB_PATH != DB:
         try:
             c.execute("PRAGMA journal_mode=WAL")
         except Exception:
             pass
         c.executescript(SCHEMA)
         _SCHEMA_DONE = True
+        _SCHEMA_DB_PATH = DB
     return c
 
 
@@ -267,10 +269,32 @@ def _deep_merge_payload(base: dict, incoming: dict) -> dict:
     return base
 
 
+def _empty_snapshot() -> dict:
+    return {
+        "source": "unavailable",
+        "generatedAt": None,
+        "observed_at": None,
+        "repo": "github.com/Pablodd1/UniTEC-Front-desk",
+        "liveUrl": UNITEC_BASE_URL,
+        "embedSite": "unitecusadesign.com",
+        "firebaseProject": "chatbot-bi-front-desk",
+        "serviceAccountConnected": False,
+        "health": {"status": "unavailable"},
+        "five_key_numbers": {},
+        "kpis": {},
+        "by_brand_all_time": {},
+        "funnel": [],
+        "intents": [],
+        "recent_real": [],
+        "security_findings": [],
+    }
+
+
 def sync_from_live(timeout: int = 8) -> dict:
     """Pulls live analytics + Option A export + health from unitec-front-desk.vercel.app
-    AND live `escalations` audit from Firestore via Service Account."""
-    snap = json.loads(json.dumps(BASELINE_SNAPSHOT))
+    AND live `escalations` audit from Firestore via Service Account (zero preset baselines)."""
+    snap = _empty_snapshot()
+    got_live = False
 
     # 1. Live Option A export pull (/api/mission-control-export with X-MC-Token)
     mc_export_ok = False
@@ -286,14 +310,16 @@ def sync_from_live(timeout: int = 8) -> dict:
             _deep_merge_payload(snap, mc_payload)
             snap["optionAPushStatus"] = (mc_resp.get("missionControl") or {}).get("push")
             mc_export_ok = True
+            got_live = True
     except Exception:
         pass
 
     # 2. Live Firestore Service Account sync for `escalations`
     esc = _sync_firestore_escalations()
     if esc:
-        snap["five_key_numbers"]["alert_delivery"].update(esc)
+        snap.setdefault("five_key_numbers", {}).setdefault("alert_delivery", {}).update(esc)
         snap["serviceAccountConnected"] = True
+        got_live = True
 
     # 3. Live Vercel API sync for analytics + health
     try:
@@ -301,14 +327,16 @@ def sync_from_live(timeout: int = 8) -> dict:
         with urllib.request.urlopen(req_a, timeout=timeout) as r:
             a = json.loads(r.read().decode("utf-8"))
         k = a.get("kpis") or {}
-        if k.get("total") and not mc_export_ok:
+        if k.get("total") is not None and not mc_export_ok:
             snap["kpis"]["total_sessions"] = k["total"]
-            snap["kpis"]["real_interactions"] = k.get("realInteractions", 173)
-            snap["kpis"]["real_interaction_rate_pct"] = k.get("realInteractionRate", 3.72)
-            snap["kpis"]["avg_user_messages"] = k.get("avgUserMessages", 5.2)
-            snap["kpis"]["contacts_captured"] = k.get("contactsCaptured", 29)
+            snap["kpis"]["real_interactions"] = k.get("realInteractions")
+            snap["kpis"]["real_interaction_rate_pct"] = k.get("realInteractionRate")
+            snap["kpis"]["avg_user_messages"] = k.get("avgUserMessages")
+            snap["kpis"]["contacts_captured"] = k.get("contactsCaptured")
+            got_live = True
         if a.get("intents"):
             snap["intents"] = [{"intent": row[0], "count": row[1]} for row in a["intents"][:8]]
+            got_live = True
         if a.get("recentReal"):
             snap["recent_real"] = [
                 {
@@ -320,10 +348,12 @@ def sync_from_live(timeout: int = 8) -> dict:
                 }
                 for item in a["recentReal"][:6]
             ]
-        snap["generatedAt"] = a.get("generatedAt", snap["generatedAt"])
+            got_live = True
+        if a.get("generatedAt"):
+            snap["generatedAt"] = a.get("generatedAt")
         if mc_export_ok:
             snap["source"] = "option-a-export+firestore-sa"
-        else:
+        elif got_live:
             snap["source"] = "live-firestore-sa+vercel-api" if esc else "live-vercel-api"
     except Exception:
         pass
@@ -331,10 +361,23 @@ def sync_from_live(timeout: int = 8) -> dict:
     try:
         with urllib.request.urlopen(f"{UNITEC_BASE_URL}/api/system-health", timeout=timeout) as r:
             h = json.loads(r.read().decode("utf-8"))
-        snap["health"]["status"] = h.get("status", "up")
-        snap["health"]["latencyMs"] = h.get("latency", 155)
+        snap["health"]["status"] = h.get("status", "unavailable")
+        if h.get("latency") is not None:
+            snap["health"]["latencyMs"] = h.get("latency")
+        got_live = True
     except Exception:
         pass
+
+    if not got_live:
+        snap["source"] = "unavailable"
+        return snap
+
+    now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    snap["observed_at"] = now_iso
+    if not snap.get("generatedAt"):
+        snap["generatedAt"] = now_iso
+    if snap["source"] == "unavailable":
+        snap["source"] = "live-firestore-sa" if esc else "live-vercel-api"
 
     c = _db()
     c.execute("INSERT INTO unitec_snapshots(ts, source, payload_json) VALUES(?,?,?)",
@@ -348,16 +391,17 @@ def push(payload: dict, token: str = "") -> dict:
     """Option A receiver: POST /api/unitec/push from UniTEC's /api/mission-control-export."""
     if not mc_auth.token_ok(token):
         return {"ok": False, "error": "invalid or missing X-MC-Token"}
-    # Start from latest snapshot or baseline so funnel/intents/SA escalations are preserved
     c = _db()
     row = c.execute("SELECT payload_json FROM unitec_snapshots ORDER BY id DESC LIMIT 1").fetchone()
-    base = json.loads(row[0]) if row else json.loads(json.dumps(BASELINE_SNAPSHOT))
-    base["security_findings"] = json.loads(json.dumps(BASELINE_SNAPSHOT["security_findings"]))
+    base = json.loads(row[0]) if row else _empty_snapshot()
     merged = _deep_merge_payload(base, payload)
     esc = _sync_firestore_escalations()
     if esc:
-        merged["five_key_numbers"]["alert_delivery"].update(esc)
+        merged.setdefault("five_key_numbers", {}).setdefault("alert_delivery", {}).update(esc)
         merged["serviceAccountConnected"] = True
+    now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    merged["observed_at"] = now_iso
+    merged["generatedAt"] = payload.get("generatedAt") or now_iso
     merged["source"] = "option-a-push+firestore-sa" if esc else "option-a-push"
     c.execute("INSERT INTO unitec_snapshots(ts, source, payload_json) VALUES(?,?,?)",
               (time.time(), merged["source"], json.dumps(merged, ensure_ascii=False)))

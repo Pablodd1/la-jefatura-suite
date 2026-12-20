@@ -152,26 +152,30 @@ def _start_sync_job(owner: str) -> str:
 
 
 def _extra_sync_ok(extra_res: object) -> bool:
-    if not isinstance(extra_res, dict) or extra_res.get("error"):
+    """Only treat extra provider sync as success when >=1 configured provider actually completed OK (never empty {})."""
+    if not isinstance(extra_res, dict) or not extra_res or extra_res.get("error"):
         return False
-    if not extra_res:
-        return True
+    ran_ok = 0
     for prov_info in extra_res.values():
-        if isinstance(prov_info, dict) and prov_info.get("connected") and not prov_info.get("auth_blocked") and not prov_info.get("errors"):
-            return True
-    return False
+        if not isinstance(prov_info, dict):
+            continue
+        st = str(prov_info.get("status") or "").strip().lower()
+        if prov_info.get("connected") and not prov_info.get("auth_blocked") and not prov_info.get("errors") and st.startswith("ok"):
+            ran_ok += 1
+    return ran_ok > 0
 
 
 def _record_sync_outcomes(g_res: object, extra_res: object) -> None:
     now = time.time()
-    g_ok = isinstance(g_res, dict) and bool(g_res.get("ok"))
+    g_status = str((g_res.get("status") if isinstance(g_res, dict) else "") or "").strip().lower()
+    g_ok = isinstance(g_res, dict) and bool(g_res.get("ok")) and g_status == "ok"
     ex_ok = _extra_sync_ok(extra_res)
     if g_ok:
         _SYNC_JOB_STATE["last_success_ts"] = now
         _SYNC_JOB_STATE["last_success_by_source"]["gmail"] = now
         _SYNC_JOB_STATE["last_error_by_source"]["gmail"] = ""
     else:
-        errs = (g_res.get("errors") if isinstance(g_res, dict) else None) or [str((g_res or {}).get("status", "failed") if isinstance(g_res, dict) else "failed")]
+        errs = (g_res.get("errors") if isinstance(g_res, dict) else None) or [g_status or "failed"]
         _SYNC_JOB_STATE["last_error_by_source"]["gmail"] = "; ".join(str(x) for x in errs[:2])[:200]
     if ex_ok:
         _SYNC_JOB_STATE["last_success_by_source"]["extra"] = now
@@ -181,8 +185,7 @@ def _record_sync_outcomes(g_res: object, extra_res: object) -> None:
 
 
 def _release_sync_lock_when_done(futures: list) -> None:
-    """Keep _EMAIL_SYNC_LOCK held until all timed-out worker futures finish so overlapping syncs never start (H8)."""
-    from concurrent.futures import wait as _cf_wait
+    """Keep _EMAIL_SYNC_LOCK held until EVERY worker future actually completes (zero finite-timeout premature release, H8)."""
     pending = [f for f in futures if not f.done()]
     if not pending:
         _SYNC_JOB_STATE["workers_running"] = False
@@ -193,12 +196,16 @@ def _release_sync_lock_when_done(futures: list) -> None:
             pass
         return
 
-    def _watcher():
-        try:
-            _cf_wait(pending, timeout=120.0)
-        except Exception:
-            pass
-        finally:
+    remaining = [len(pending)]
+    cb_lock = threading.Lock()
+
+    def _on_fut_done(_fut):
+        release_now = False
+        with cb_lock:
+            remaining[0] -= 1
+            if remaining[0] == 0:
+                release_now = True
+        if release_now:
             _SYNC_JOB_STATE["workers_running"] = False
             _SYNC_JOB_STATE["job_id"] = ""
             try:
@@ -206,7 +213,8 @@ def _release_sync_lock_when_done(futures: list) -> None:
             except Exception:
                 pass
 
-    threading.Thread(target=_watcher, daemon=True).start()
+    for fut in pending:
+        fut.add_done_callback(_on_fut_done)
 
 
 def _run_parallel_email_sync(limit: int = 10, include_sent: bool = False, timeout: int = 8) -> tuple[dict, dict, list]:
@@ -1159,7 +1167,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, {
                 "ok": True,
                 "service": "la-jefatura-suite",
-                "version": "20261219b",
+                "version": "20261220a",
                 "commit_sha": commit_sha,
                 "deployment_id": os.environ.get("RAILWAY_DEPLOYMENT_ID", ""),
                 "port": PORT,
@@ -1173,7 +1181,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, {
                 "ok": True,
                 "service": "la-jefatura-suite",
-                "version": "20261219b",
+                "version": "20261220a",
                 "commit_sha": commit_sha,
                 "deployment_id": os.environ.get("RAILWAY_DEPLOYMENT_ID", ""),
                 "ts": time.time(),
@@ -1766,14 +1774,14 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             mid = int(body.get("id") or body.get("message_id") or 0)
             edited = body.get("body") if "body" in body else None
             t_out = text_messaging.approve_text_draft(mid, edited_text=edited)
-            if t_out.get("ok"):
+            if t_out.get("ok") and str(t_out.get("status") or "").lower() in ("sent", "accepted", "delivered"):
                 try:
                     import spark_followup_engine
                     mon = spark_followup_engine.log_and_arm_followup(
                         channel=str(t_out.get("channel") or "telegram"),
                         target=str(t_out.get("contact_name") or t_out.get("to") or f"Msg #{mid}"),
                         message=str(t_out.get("reply_text") or edited or f"Texto #{mid}"),
-                        summary=str(t_out.get("status") or "sent"),
+                        summary=str(t_out.get("status") or "accepted"),
                         kind="text_message",
                         entity_id=str(mid),
                     )
@@ -2330,8 +2338,25 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                 import audit_ledger
                 act_n = str(body.get("action") or "action")
                 knd_n = str(body.get("kind") or "item")
-                cat_n = "sent" if act_n == "approve_send" else ("approved_closed" if act_n == "done" else "change")
-                audit_ledger.log_event(cat_n, f"item_{act_n}", f"{act_n.upper()} ({knd_n}): {body.get('title') or body.get('target') or body.get('id') or ''}", str(body.get("draft_text") or res.get("summary") or "")[:240], knd_n, str(body.get("id") or ""), channel=str(body.get("channel") or "copilot"))
+                res_ok = bool(res.get("ok", False))
+                res_st = str(res.get("status") or ("ok" if res_ok else "failed")).lower()
+                if act_n == "approve_send":
+                    confirmed_send = res_ok and res_st in ("sent", "accepted", "delivered")
+                    cat_n = "sent" if confirmed_send else "change"
+                    aud_act = "item_approve_send" if confirmed_send else "item_approve_send_failed"
+                else:
+                    cat_n = "approved_closed" if (act_n == "done" and res_ok) else "change"
+                    aud_act = f"item_{act_n}"
+                audit_ledger.log_event(
+                    cat_n,
+                    aud_act,
+                    f"{aud_act.upper()} ({knd_n}): {body.get('title') or body.get('target') or body.get('id') or ''}",
+                    str(body.get("draft_text") or res.get("summary") or res.get("error") or "")[:240],
+                    knd_n,
+                    str(body.get("id") or ""),
+                    channel=str(body.get("channel") or "copilot"),
+                    status=res_st,
+                )
             except Exception:
                 pass
             self._send(200 if res.get("ok") else 400, res)

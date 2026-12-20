@@ -151,19 +151,21 @@ BASELINE_SNAPSHOT = {
 
 
 _SCHEMA_DONE = False
+_SCHEMA_DB_PATH = ""
 
 
 def _db():
-    global _SCHEMA_DONE
+    global _SCHEMA_DONE, _SCHEMA_DB_PATH
     c = sqlite3.connect(DB, timeout=30.0)
     c.execute("PRAGMA busy_timeout=30000")
-    if not _SCHEMA_DONE:
+    if not _SCHEMA_DONE or _SCHEMA_DB_PATH != DB:
         try:
             c.execute("PRAGMA journal_mode=WAL")
         except Exception:
             pass
         c.executescript(SCHEMA)
         _SCHEMA_DONE = True
+        _SCHEMA_DB_PATH = DB
     return c
 
 
@@ -221,18 +223,38 @@ def _api_get(path: str, token: str, timeout: int = 12) -> dict | list:
         return json.loads(r.read().decode("utf-8", "ignore"))
 
 
+def _empty_snapshot() -> dict:
+    return {
+        "source": "unavailable",
+        "generatedAt": None,
+        "observed_at": None,
+        "repo": "github.com/Pablodd1/Building-Innovation-AI-main-updated",
+        "liveUrl": BUILDINGAPP_BASE_URL,
+        "landingUrl": f"{BUILDINGAPP_BASE_URL}/#/landing",
+        "appId": "com.buildinginnovation.app",
+        "platforms": ["Web PWA", "Apple App Store (iOS)", "Google Play Store (Android)"],
+        "health": {"status": "unavailable"},
+        "five_key_numbers": {},
+        "recent_activity": [],
+    }
+
+
 def sync_from_live(timeout: int = 12) -> dict:
-    """Pulls live analytics, member signups, and daily usage from https://buildingapp.us."""
-    snap = json.loads(json.dumps(BASELINE_SNAPSHOT))
+    """Pulls live analytics, member signups, and daily usage from https://buildingapp.us (zero preset baselines)."""
+    snap = _empty_snapshot()
+    got_live = False
 
     try:
         with urllib.request.urlopen(f"{BUILDINGAPP_BASE_URL}/api/health", timeout=timeout) as r:
             h = json.loads(r.read().decode("utf-8", "ignore"))
         snap["health"]["status"] = "up" if h.get("status") == "ok" else "degraded"
-        snap["health"]["database"] = h.get("database", "fallback_enabled")
+        snap["health"]["database"] = h.get("database")
         prov = h.get("providers") or {}
-        snap["health"]["geminiOk"] = bool((prov.get("gemini") or {}).get("ok", True))
-        snap["health"]["openaiOk"] = bool((prov.get("openai") or {}).get("ok", True))
+        if "gemini" in prov:
+            snap["health"]["geminiOk"] = bool((prov.get("gemini") or {}).get("ok"))
+        if "openai" in prov:
+            snap["health"]["openaiOk"] = bool((prov.get("openai") or {}).get("ok"))
+        got_live = True
     except Exception:
         pass
 
@@ -347,19 +369,19 @@ def sync_from_live(timeout: int = 12) -> dict:
 
             snap["five_key_numbers"]["ai_usage"] = {
                 "generations_today": gens_today,
-                "generations_total": ai_obj.get("totalGenerations", 130),
+                "generations_total": ai_obj.get("totalGenerations"),
                 "room_analyses_today": len(analyzes_today),
-                "material_renders_total": max(0, ai_obj.get("totalGenerations", 130) - len(analyzes_today)),
-                "success_rate_pct": ai_obj.get("successRate", 100),
-                "avg_duration_ms": ai_obj.get("avgDurationMs", 11947),
+                "material_renders_total": (max(0, int(ai_obj["totalGenerations"]) - len(analyzes_today)) if ai_obj.get("totalGenerations") is not None else None),
+                "success_rate_pct": ai_obj.get("successRate"),
+                "avg_duration_ms": ai_obj.get("avgDurationMs"),
             }
 
             snap["five_key_numbers"]["activity_today"] = {
                 "customer_logins_today": len(cust_logins_today),
                 "active_customer_accounts_today": len(active_uids_today),
-                "material_views_today": usage_obj.get("materialViews", 28),
-                "total_requests_today": usage_obj.get("totalRequests", 215),
-                "api_calls_today": usage_obj.get("apiCalls", 174),
+                "material_views_today": usage_obj.get("materialViews"),
+                "total_requests_today": usage_obj.get("totalRequests"),
+                "api_calls_today": usage_obj.get("apiCalls"),
                 "account_deletion_tests_today": len(del_today),
             }
 
@@ -368,7 +390,7 @@ def sync_from_live(timeout: int = 12) -> dict:
             cats = prod_obj.get("categories") or {}
             sorted_cats = sorted(cats.items(), key=lambda x: x[1], reverse=True)
             snap["five_key_numbers"]["catalog"] = {
-                "total_products": prod_obj.get("total", 322),
+                "total_products": prod_obj.get("total"),
                 "categories_count": len(cats),
                 "top_categories": [{"category": k, "count": v} for k, v in sorted_cats[:5]],
                 "top_materials": (analytics.get("topMaterials") or [])[:5],
@@ -379,9 +401,9 @@ def sync_from_live(timeout: int = 12) -> dict:
             cost_today = round(len(analyzes_today) * 0.002 + len(renders_today) * 0.02, 4)
             snap["five_key_numbers"]["cost_and_health"] = {
                 "cost_today_usd": cost_today,
-                "cost_total_usd": ai_obj.get("totalExpenditureUSD", 2.452),
+                "cost_total_usd": ai_obj.get("totalExpenditureUSD"),
                 "provider_breakdown": prov_exp,
-                "errors_today": usage_obj.get("errors", 5),
+                "errors_today": usage_obj.get("errors"),
             }
 
             # 5. Recent non-admin activity stream (last 6 events)
@@ -440,9 +462,17 @@ def sync_from_live(timeout: int = 12) -> dict:
                 f"Store milestone: Apple App Store Reviewer ran live certification tests today (login, mandatory DELETE_ACCOUNT flow, and 5 room analyses with 100% success)."
             )
             snap["source"] = "live-buildingapp-admin-api"
+            snap["observed_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            got_live = True
         except Exception:
             pass
 
+    if not got_live:
+        snap["source"] = "unavailable"
+        return snap
+
+    if not snap.get("observed_at"):
+        snap["observed_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     c = _db()
     c.execute("INSERT INTO buildingapp_snapshots(ts, source, payload_json) VALUES(?,?,?)",
               (time.time(), snap["source"], json.dumps(snap, ensure_ascii=False)))
@@ -457,9 +487,11 @@ def push(payload: dict, token: str = "") -> dict:
         return {"ok": False, "error": "invalid or missing X-MC-Token"}
     c = _db()
     row = c.execute("SELECT payload_json FROM buildingapp_snapshots ORDER BY id DESC LIMIT 1").fetchone()
-    base = json.loads(row[0]) if row else json.loads(json.dumps(BASELINE_SNAPSHOT))
+    base = json.loads(row[0]) if row else _empty_snapshot()
     if isinstance(payload, dict):
         base.update(payload)
+    now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    base["observed_at"] = now_iso
     base["source"] = "buildingapp-webhook-push"
     c.execute("INSERT INTO buildingapp_snapshots(ts, source, payload_json) VALUES(?,?,?)",
               (time.time(), base["source"], json.dumps(base, ensure_ascii=False)))

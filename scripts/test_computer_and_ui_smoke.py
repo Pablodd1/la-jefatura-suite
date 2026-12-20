@@ -97,14 +97,14 @@ def test_frontend_ui_ux_standardization_and_ios_safety():
 
     # Cache-busters bumped across all core widgets
     for wname in (
-        "lajefatura-widget.js?v=20261219b",
-        "ceo-splash-3d.js?v=20261219b",
-        "spark-copilot.js?v=20261219b",
-        "clean-workspace-ui.js?v=20261219b",
+        "lajefatura-widget.js?v=20261220a",
+        "ceo-splash-3d.js?v=20261220a",
+        "spark-copilot.js?v=20261220a",
+        "clean-workspace-ui.js?v=20261220a",
         "yellow-note-and-web-skill.js?v=20261216a",
     ):
         assert wname in demo_html, f"Expected bumped cache-buster {wname} in demo.html"
-    assert "CUR_VER = '20261219b'" in demo_html and "__LJ_BUILD_VER" in demo_html and "/api/version" in demo_html
+    assert "CUR_VER = '20261220a'" in demo_html and "__LJ_BUILD_VER" in demo_html and "/api/version" in demo_html
     assert "nexus-crm-global.ai.studio" not in demo_html and "nexus-crm-global.ai.studio" not in demo_server
 
     # Light-theme contrast check on conectar.html (no orphaned dark neon #34d399/#7dd3fc text on limestone cream)
@@ -241,18 +241,25 @@ def test_faster_voice_nexus_v2_and_followup_monitor():
         assert s_nx["sync_status"]["new_repo"] == "github.com/Pablodd1/Task-Nexus-manager-upgraded"
         assert s_nx["sync_status"]["legacy_nexus_retired"] is True
 
-        # 2. Outbound send creates followup + active reminder + pending task
+        # 2. Outbound send creates followup + active reminder + pending task (only on confirmed send receipt)
         import knowledge_store
+        import ceo_action_brain
+        from unittest import mock as _mk
         knowledge_store.DB = iso_db
-        res_send = sfe.handle_item_action({
-            "action": "approve_send",
-            "kind": "email",
-            "channel": "email",
-            "target": "jasmelacosta@gmail.com",
-            "draft_text": "Confirmar recepción de propuesta WPC Miami hoy.",
-            "company": "unitec",
-        })
-        assert res_send["ok"] is True
+        with _mk.patch.object(
+            ceo_action_brain,
+            "draft_or_send_email",
+            return_value={"ok": True, "sent_immediately": True, "draft_id": 99, "message": "Sent OK (simulated receipt)"},
+        ):
+            res_send = sfe.handle_item_action({
+                "action": "approve_send",
+                "kind": "email",
+                "channel": "email",
+                "target": "jasmelacosta@gmail.com",
+                "draft_text": "Confirmar recepción de propuesta WPC Miami hoy.",
+                "company": "unitec",
+            })
+        assert res_send["ok"] is True and res_send.get("status") == "sent"
         assert str(res_send.get("followup_id") or "").startswith("F-")
         assert str(res_send.get("reminder_id") or "").startswith("R-")
         assert str(res_send.get("followup_task_id") or "") != ""
@@ -973,6 +980,246 @@ def test_batch3_bd5f60c_fixes():
     print("PASS: test_batch3_bd5f60c_fixes")
 
 
+def test_batch4_5afc886_fixes():
+    """Verify all 6 Batch 4 P0/P1 fixes + P2 preview leak with real producers and concurrency."""
+    import base64
+    import sqlite3
+    import threading
+    import time as _t
+    import urllib.error
+    import urllib.request
+    import zlib
+    from concurrent.futures import Future
+    from unittest import mock
+
+    import audit_ledger
+    import buildingapp_ingest
+    import cameras
+    import ceo_action_brain
+    import daily_pdf
+    import demo_server
+    import google_workspace
+    import jefesito
+    import knowledge_store
+    import spark_followup_engine as sfe
+    import text_messaging
+    import unitec_ingest
+    import yellow_note_checklist
+
+    # P0-1: Authoritative email confirmation + explicit blank draft rejection + zero false completion/followup
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+        sfe_db = os.path.join(td, "p01_sfe.db")
+        orig_sfe_db, orig_ks_db, orig_env_db = sfe.DB, knowledge_store.DB, os.environ.get("MC_DB_PATH")
+        orig_sfe_schema = getattr(sfe, "_SCHEMA_READY", False)
+        try:
+            sfe.DB = sfe_db
+            knowledge_store.DB = sfe_db
+            os.environ["MC_DB_PATH"] = sfe_db
+            sfe._SCHEMA_READY = False
+            sc = sfe._con()
+            sc.execute(
+                "INSERT INTO spark_items (id, kind, fingerprint, title, summary, channel, target, draft_text, company, status, created_at, updated_at) "
+                "VALUES ('SP-EMAIL-1', 'email_followup', 'email:1', 'Re: Test', 'Body', 'email', 'alice@example.com', 'Borrador guardado', 'unitec', 'pending', ?, ?)",
+                (_t.time(), _t.time()),
+            )
+            sc.commit(); sc.close()
+
+            # 1a) Provider refusal
+            with mock.patch.object(ceo_action_brain, "draft_or_send_email", return_value={"ok": False, "sent_immediately": False, "draft_id": 1, "message": "SMTP rejected"}):
+                fail_res = sfe.handle_item_action({"action": "approve_send", "kind": "email", "id": "SP-EMAIL-1", "channel": "email", "target": "alice@example.com", "draft_text": "Hola Alice"})
+            assert fail_res["ok"] is False and fail_res["status"] == "failed" and fail_res["action"] == "failed"
+            sc = sfe._con()
+            sp_st = sc.execute("SELECT status FROM spark_items WHERE id='SP-EMAIL-1'").fetchone()[0]
+            fu_cnt = sc.execute("SELECT COUNT(*) FROM followups").fetchone()[0]
+            sc.close()
+            assert sp_st == "pending" and fu_cnt == 0, f"Refusal must not complete task or arm followup (st={sp_st}, fu={fu_cnt})"
+
+            # 1b) Explicit blank draft_text must NOT fall back to saved row draft_text
+            with mock.patch.object(ceo_action_brain, "draft_or_send_email") as m_mail:
+                blank_res = sfe.handle_item_action({"action": "approve_send", "kind": "email", "id": "SP-EMAIL-1", "channel": "email", "target": "alice@example.com", "draft_text": "   "})
+            assert blank_res["ok"] is False and "empty" in blank_res["error"] and not m_mail.called
+
+            # 1c) Confirmed provider success
+            with mock.patch.object(ceo_action_brain, "draft_or_send_email", return_value={"ok": True, "sent_immediately": True, "draft_id": 2, "message": "Sent OK"}):
+                ok_res = sfe.handle_item_action({"action": "approve_send", "kind": "email", "id": "SP-EMAIL-1", "channel": "email", "target": "alice@example.com", "draft_text": "Confirmado hoy"})
+            assert ok_res["ok"] is True and ok_res["status"] == "sent" and ok_res.get("followup_id")
+            sc = sfe._con()
+            sp_st2 = sc.execute("SELECT status FROM spark_items WHERE id='SP-EMAIL-1'").fetchone()[0]
+            sc.close()
+            assert sp_st2 == "done"
+        finally:
+            sfe.DB = orig_sfe_db
+            knowledge_store.DB = orig_ks_db
+            sfe._SCHEMA_READY = orig_sfe_schema
+            if orig_env_db is None:
+                os.environ.pop("MC_DB_PATH", None)
+            else:
+                os.environ["MC_DB_PATH"] = orig_env_db
+
+    # P0-2: Real producers + blocked network + fresh DB + SEED_DEMO_DATA=0 (zero October baselines, zero demo events, zero fake weather)
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+        p_db = os.path.join(td, "p02_fresh.db")
+        pdf_out = os.path.join(td, "p02_offline.pdf")
+        orig = (jefesito.DB, knowledge_store.DB, unitec_ingest.DB, buildingapp_ingest.DB, os.environ.get("MC_DB_PATH"), os.environ.get("SEED_DEMO_DATA"), knowledge_store._EV_DONE, knowledge_store._EV_DB_PATH)
+        orig_w_ts, orig_w_data = jefesito._WEATHER_CACHE["ts"], jefesito._WEATHER_CACHE["data"]
+        try:
+            jefesito.DB = knowledge_store.DB = unitec_ingest.DB = buildingapp_ingest.DB = p_db
+            os.environ["MC_DB_PATH"] = p_db
+            os.environ["SEED_DEMO_DATA"] = "0"
+            knowledge_store._EV_DONE = False
+            knowledge_store._EV_DB_PATH = ""
+            jefesito._WEATHER_CACHE["ts"] = 0
+            jefesito._WEATHER_CACHE["data"] = None
+            with mock.patch.object(urllib.request, "urlopen", side_effect=urllib.error.URLError("blocked")), \
+                 mock.patch.object(unitec_ingest, "_sync_firestore_escalations", return_value=None), \
+                 mock.patch.object(cameras, "status", side_effect=RuntimeError("offline")):
+                assert len(knowledge_store.list_events()) == 0, "Fresh DB with SEED_DEMO_DATA=0 must yield 0 events"
+                built = daily_pdf.build(pdf_out, lang="es")
+            raw_b = Path(built).read_bytes()
+            chunks = []
+            for m in re.finditer(rb"stream\r?\n(.*?)endstream", raw_b, flags=re.S):
+                blob = m.group(1).strip()
+                try:
+                    chunks.append(zlib.decompress(base64.a85decode(blob, adobe=True) if b"~>" in blob else blob).decode("latin-1", errors="ignore"))
+                except Exception:
+                    pass
+            assert len(chunks) >= 3
+            txt = "\n".join(chunks)
+            pdf_text = " ".join(re.findall(r"\(([^()]*(?:\\.[^()]*)*)\)\s*Tj", txt))
+            # Check raw text stream operators (so PDF layout coords like `130.5 cm` never false-positive)
+            for banned in ("4,665", "4665", "98.7%", "130", "81\\260F", "23\\260C", "21\\260C", "Despachado autom", "Snapshot verificado", "53/55", "96.4%"):
+                assert banned not in pdf_text, f"Banned preset/false string in fresh offline PDF text: {banned}"
+            assert "No disponible" in pdf_text and "N/D" in pdf_text and ("PAUSADOS" in txt or "PAUSADO" in txt or "Env\\355os" in txt)
+        finally:
+            jefesito.DB, knowledge_store.DB, unitec_ingest.DB, buildingapp_ingest.DB, env_db, env_sd, knowledge_store._EV_DONE, knowledge_store._EV_DB_PATH = orig
+            jefesito._WEATHER_CACHE["ts"], jefesito._WEATHER_CACHE["data"] = orig_w_ts, orig_w_data
+            if env_db is None: os.environ.pop("MC_DB_PATH", None)
+            else: os.environ["MC_DB_PATH"] = env_db
+            if env_sd is None: os.environ.pop("SEED_DEMO_DATA", None)
+            else: os.environ["SEED_DEMO_DATA"] = env_sd
+
+    # P0-3: SMS early failure/delivered across ALL 3 send paths + 10x concurrent BEGIN IMMEDIATE race test
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+        s_db = os.path.join(td, "p03_sms.db")
+        orig_tm_seed = getattr(text_messaging, "ensure_seeded", None)
+        with mock.patch.object(text_messaging, "ensure_seeded", return_value=None):
+            # Path A: create_outgoing_text_draft(auto_send=True) with early failure
+            text_messaging.reconcile_telnyx_sms_status("TLX-E-FAIL-1", "delivery_failed", event_id="EV-EF-1", db_path=s_db)
+            with mock.patch.object(text_messaging, "_dispatch_via_telnyx_sms", return_value={"accepted": True, "delivered": False, "message_id": "TLX-E-FAIL-1"}):
+                r_auto = text_messaging.create_outgoing_text_draft("Juan", "Hola", to_phone="+13055550101", channel="sms", auto_send=True, db_path=s_db)
+            assert r_auto["ok"] is False and r_auto["status"] == "failed" and r_auto["delivery_confirmed"] is False
+
+            # Path B: send_text_message with early failure AND early delivered
+            text_messaging.reconcile_telnyx_sms_status("TLX-E-FAIL-2", "failed", event_id="EV-EF-2", db_path=s_db)
+            with mock.patch.object(text_messaging, "_dispatch_via_telnyx_sms", return_value={"accepted": True, "delivered": False, "message_id": "TLX-E-FAIL-2"}):
+                r_dir_f = text_messaging.send_text_message("+13055550101", "Hola 2", channel="sms", db_path=s_db)
+            assert r_dir_f["ok"] is False and r_dir_f["status"] == "failed" and r_dir_f["delivery_confirmed"] is False
+
+            text_messaging.reconcile_telnyx_sms_status("TLX-E-OK-2", "delivered", event_id="EV-EO-2", db_path=s_db)
+            with mock.patch.object(text_messaging, "_dispatch_via_telnyx_sms", return_value={"accepted": True, "delivered": False, "message_id": "TLX-E-OK-2"}):
+                r_dir_ok = text_messaging.send_text_message("+13055550101", "Hola ok", channel="sms", db_path=s_db)
+            assert r_dir_ok["ok"] is True and r_dir_ok["status"] == "delivered" and r_dir_ok["delivery_confirmed"] is True
+
+            # Path C: approve_text_draft with early failure (inbound must NOT become 'replied')
+            d_in = sqlite3.connect(s_db)
+            d_in.execute("INSERT INTO text_messages (company, channel, direction, contact_name, contact_phone, chat_type, message_text, ai_draft_reply, status, ts) VALUES ('unitec', 'sms', 'in', 'Ana', '+13055550102', 'direct', 'Info?', 'Te envío info', 'drafted', ?)", (_t.time(),))
+            in_id = d_in.execute("SELECT last_insert_rowid()").fetchone()[0]
+            d_in.commit(); d_in.close()
+            text_messaging.reconcile_telnyx_sms_status("TLX-E-FAIL-3", "undelivered", event_id="EV-EF-3", db_path=s_db)
+            with mock.patch.object(text_messaging, "_dispatch_via_telnyx_sms", return_value={"accepted": True, "delivered": False, "message_id": "TLX-E-FAIL-3"}):
+                r_app_f = text_messaging.approve_text_draft(in_id, db_path=s_db)
+            assert r_app_f["ok"] is False and r_app_f["status"] == "failed" and r_app_f["delivery_confirmed"] is False
+            chk = sqlite3.connect(s_db)
+            in_st = chk.execute("SELECT status FROM text_messages WHERE id=?", (in_id,)).fetchone()[0]
+            chk.close()
+            assert in_st == "failed", f"Inbound message must be 'failed' after early failure, got {in_st}"
+
+            # Controlled 10x concurrent race: webhook vs _record_sms_receipt
+            for i in range(10):
+                mid = f"TLX-RACE-{i}"
+                c_r = sqlite3.connect(s_db)
+                c_r.execute("INSERT INTO text_messages (company, channel, direction, contact_name, contact_phone, chat_type, message_text, ai_draft_reply, status, ts) VALUES ('unitec', 'sms', 'out', 'Race', '+13055550199', 'direct', 'Hi', '', 'accepted', ?)", (_t.time(),))
+                tid = c_r.execute("SELECT last_insert_rowid()").fetchone()[0]
+                c_r.commit(); c_r.close()
+                bar = threading.Barrier(2)
+                def _wh():
+                    bar.wait()
+                    text_messaging.reconcile_telnyx_sms_status(mid, "delivered", event_id=f"EV-RACE-{i}", db_path=s_db)
+                def _snd():
+                    bar.wait()
+                    cs = text_messaging._db(s_db)
+                    try:
+                        text_messaging._ensure_sms_tables(cs)
+                        cs.execute("BEGIN IMMEDIATE")
+                        text_messaging._record_sms_receipt(cs, mid, tid, "accepted")
+                        cs.commit()
+                    finally:
+                        cs.close()
+                t1, t2 = threading.Thread(target=_wh), threading.Thread(target=_snd)
+                t1.start(); t2.start(); t1.join(); t2.join()
+                c_r = sqlite3.connect(s_db)
+                pend = c_r.execute("SELECT COUNT(*) FROM sms_pending_webhook_events WHERE provider_msg_id=?", (mid,)).fetchone()[0]
+                st_m = c_r.execute("SELECT status FROM text_messages WHERE id=?", (tid,)).fetchone()[0]
+                st_r = c_r.execute("SELECT status FROM sms_provider_receipts WHERE provider_msg_id=?", (mid,)).fetchone()[0]
+                c_r.close()
+                assert pend == 0 and st_m == "delivered" and st_r == "delivered", f"Race failed iter {i}: pend={pend} m={st_m} r={st_r}"
+
+    # P1-2: H8 waiting_credentials and empty extra dict must NOT advance success timestamps
+    prev_ok = demo_server._SYNC_JOB_STATE["last_success_ts"]
+    prev_ex = demo_server._SYNC_JOB_STATE["last_success_by_source"]["extra"]
+    try:
+        demo_server._SYNC_JOB_STATE["last_success_ts"] = 555.0
+        demo_server._SYNC_JOB_STATE["last_success_by_source"]["extra"] = 666.0
+        demo_server._record_sync_outcomes({"ok": True, "status": "waiting_credentials", "errors": []}, {})
+        assert demo_server._SYNC_JOB_STATE["last_success_ts"] == 555.0
+        assert demo_server._SYNC_JOB_STATE["last_success_by_source"]["extra"] == 666.0
+    finally:
+        demo_server._SYNC_JOB_STATE["last_success_ts"] = prev_ok
+        demo_server._SYNC_JOB_STATE["last_success_by_source"]["extra"] = prev_ex
+
+    # P1-3: H11 child restore rejected when parent closed newer; valid parent restore clears done=0 & preserves prior child states
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+        h_db = os.path.join(td, "p13_h11.db")
+        c = sqlite3.connect(h_db)
+        c.execute("CREATE TABLE tasks (id TEXT PRIMARY KEY, title TEXT, status TEXT, done REAL)")
+        c.execute("INSERT INTO tasks (id, title, status, done) VALUES ('TP', 'Parent Task', 'open', 0)")
+        c.commit(); c.close()
+        a1 = yellow_note_checklist.add_checklist_item("TP", "Child 1", db_path=h_db)
+        c1_id = a1["items"][0]["item_id"]
+        a2 = yellow_note_checklist.add_checklist_item("TP", "Child 2", db_path=h_db)
+        c2_id = [x["item_id"] for x in a2["items"] if x["item_id"] != c1_id][0]
+        cl_c1 = yellow_note_checklist.approve_and_close_item(c1_id, actor="CEO", db_path=h_db)
+        cl_tp = yellow_note_checklist.approve_and_close_task("TP", actor="CEO", db_path=h_db)
+        c = sqlite3.connect(h_db)
+        done_ts = c.execute("SELECT done FROM tasks WHERE id='TP'").fetchone()[0]
+        c.close()
+        assert done_ts > 0
+        # Trying to restore child C1 after parent TP closed must fail cleanly with zero writes
+        r_child_stale = audit_ledger.restore_event(cl_c1["audit_event_id"], db_path=h_db)
+        assert r_child_stale["ok"] is False and r_child_stale["error"] == "parent_task_closed_newer"
+        c = sqlite3.connect(h_db)
+        p_st, p_done = c.execute("SELECT status, done FROM tasks WHERE id='TP'").fetchone()
+        c.close()
+        assert p_st == "done" and p_done == done_ts
+        # Valid parent restore clears done=0, reopens C2, and keeps previously closed C1 archived=1
+        r_par = audit_ledger.restore_event(cl_tp["audit_event_id"], db_path=h_db)
+        assert r_par["ok"] is True
+        c = sqlite3.connect(h_db)
+        p_st2, p_done2 = c.execute("SELECT status, done FROM tasks WHERE id='TP'").fetchone()
+        c1_arch = c.execute("SELECT archived FROM task_checklists WHERE item_id=?", (c1_id,)).fetchone()[0]
+        c2_arch = c.execute("SELECT archived FROM task_checklists WHERE item_id=?", (c2_id,)).fetchone()[0]
+        c.close()
+        assert p_st2 == "pending" and p_done2 == 0 and c1_arch == 1 and c2_arch == 0
+
+    # P1-1 + P0-1 frontend contracts & P2 Zillow preview leak cleanup
+    cw_src = Path(ROOT, "widgets", "clean-workspace-ui.js").read_text(encoding="utf-8")
+    assert "selectedEmailKey" in cw_src and "emailDraftEdits" in cw_src and "replyBox.oninput" in cw_src
+    assert ") || {}).value || sel.draft" not in cw_src
+    zillow_clean = google_workspace.clean_email_preview("table, td, tr, div, font, 96 Your home estimate is ready")
+    assert "table, td" not in zillow_clean and "Your home estimate is ready" in zillow_clean
+    print("PASS: test_batch4_5afc886_fixes")
+
+
 def run_all():
     test_cross_device_bridge_smoke()
     test_local_companion_agent_dry_run_and_sandbox()
@@ -982,7 +1229,8 @@ def run_all():
     test_chatgpt_containment_fixes_c1_c3_h3_h4_h7()
     test_phase2_blockers_and_atomicity()
     test_batch3_bd5f60c_fixes()
-    print("ALL CROSS-DEVICE & UI/UX SMOKE TESTS PASSED (8/8)")
+    test_batch4_5afc886_fixes()
+    print("ALL CROSS-DEVICE & UI/UX SMOKE TESTS PASSED (9/9)")
 
 
 if __name__ == "__main__":

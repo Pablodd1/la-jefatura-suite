@@ -24,6 +24,8 @@
     emailFilter: "all", // "all" | "pending" | "sent"
     emailSearch: "",
     selectedEmailIdx: 0,
+    selectedEmailKey: "",
+    emailDraftEdits: {},
     emailsCache: [],
     emailProviders: null,
     osSpaceCache: null,
@@ -516,6 +518,13 @@
     .lj-item-sender { font-size: 12.5px; font-weight: 800; color: var(--txt); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .lj-item-subj { font-size: 12px; font-weight: 700; color: var(--txt2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .lj-item-prev { font-size: 11.5px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    @media (max-height: 820px) {
+      .lj-list-top { padding: 8px 10px !important; gap: 5px !important; }
+      .lj-filter-row { gap: 4px !important; }
+      .lj-fpill { padding: 2px 7px !important; font-size: 10px !important; }
+      .lj-search-in { padding: 5px 9px !important; font-size: 11px !important; }
+      .lj-item-row { padding: 7px 10px !important; gap: 2px !important; }
+    }
 
     .lj-detail-pane {
       background: var(--panel);
@@ -4109,6 +4118,7 @@
       .replace(/\[(?:cid|image):[^\]]*(?:\]|$)/gi, " ")
       .replace(/@(?:media|font-face|keyframes|supports)[^{]*\{[^{}]*(?:\{[^{}]*\}[^{}]*)*(?:\}|$)/gi, " ")
       .replace(/(?:(?:[.#@*a-z0-9_:\-\[\]=,"'>+~()]*(?:\.[a-z0-9_-]+|#[a-z0-9_-]+|:[a-z0-9_-]+|\b(?:html|body|ul|ol|li|p|a|div|span|table|tbody|thead|tr|td|th|img|h[1-6]|pre|code|button|input)\b)[a-z0-9_.*#:\-\[\]=,"'>+~()]*)\s*){1,4}\{[^{}]*(?:margin|padding|font-|color\s*:|background|display\s*:|border|width\s*:|height\s*:|text-align|line-height|!important|mso-|overflow|visibility|opacity)[^{}]*(?:\}|$)/gi, " ")
+      .replace(/(?:^|\s)(?:(?:html|body|table|tbody|thead|tfoot|tr|td|th|div|span|font|img|p|a|ul|ol|li|h[1-6]|br|hr|style|script)\s*,\s*){2,}(?:html|body|table|tbody|thead|tfoot|tr|td|th|div|span|font|img|p|a|ul|ol|li|h[1-6]|br|hr|style|script)(?:\s*,?\s*\d{1,3})?(?=\s|$|[.;:])/gi, " ")
       .replace(/&(?:zwnj|zwj|nbsp|shy|lrm|rlm|lt|gt|amp|quot|apos|mdash|ndash|hellip|copy|reg|trade|#\d+|#x[0-9a-f]+)\b;?/gi, " ")
       .replace(/[\u200b-\u200f\u2028-\u202f\u2060\ufeff\u034f\u00ad]+/g, " ")
       .replace(/\s+/g, " ")
@@ -4189,8 +4199,18 @@
       if (q && !(em.sender + " " + em.subject + " " + em.body).toLowerCase().includes(q)) return false;
       return true;
     });
-    if (UI_STATE.selectedEmailIdx >= filtered.length) UI_STATE.selectedEmailIdx = 0;
-    const sel = filtered[UI_STATE.selectedEmailIdx] || null;
+    const emailKey = (em) => em ? `${String(em.provider || "email").toLowerCase()}:${String(em.id || "")}` : "";
+    let selIdx = UI_STATE.selectedEmailKey
+      ? filtered.findIndex((em) => emailKey(em) === UI_STATE.selectedEmailKey)
+      : UI_STATE.selectedEmailIdx;
+    if (selIdx < 0 || selIdx >= filtered.length) selIdx = 0;
+    UI_STATE.selectedEmailIdx = selIdx;
+    const sel = filtered[selIdx] || null;
+    if (sel) UI_STATE.selectedEmailKey = emailKey(sel);
+    const selKey = sel ? emailKey(sel) : "";
+    const selDraftVal = sel
+      ? (Object.prototype.hasOwnProperty.call(UI_STATE.emailDraftEdits, selKey) ? UI_STATE.emailDraftEdits[selKey] : sel.draft)
+      : "";
 
     const pInfo = (UI_STATE.emailProviders && UI_STATE.emailProviders.providers) || {};
     const gP = pInfo.gmail || {};
@@ -4295,7 +4315,7 @@
 
               <div>
                 <div class="muted" style="font-size:10.5px;font-weight:800;text-transform:uppercase;margin-bottom:6px">✍️ Borrador de Respuesta en tu Voz (Editable)</div>
-                <textarea id="ljCleanEmailReplyBox" class="lj-reply-box" placeholder="${sel.triage === "vip_human" ? "Escribe o edita tu respuesta…" : "Correo informativo / newsletter (no requiere respuesta). Escribe aquí solo si deseas responder."} ">${esc(sel.draft)}</textarea>
+                <textarea id="ljCleanEmailReplyBox" class="lj-reply-box" placeholder="${sel.triage === "vip_human" ? "Escribe o edita tu respuesta…" : "Correo informativo / newsletter (no requiere respuesta). Escribe aquí solo si deseas responder."} ">${esc(selDraftVal)}</textarea>
               </div>
 
               <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
@@ -4430,6 +4450,7 @@
           UI_STATE.selectedEmailIdx = Number(b.dataset.eidx);
           const em = rowList[UI_STATE.selectedEmailIdx];
           if (em) {
+            UI_STATE.selectedEmailKey = emailKey(em);
             fetch("/api/audit/log_read", {
               method: "POST", headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ action: "read_email", title: `Leído email: ${em.subject || ""}`, detail: `De: ${em.sender || ""} (${em.provider || "email"})`, entity_type: "email", entity_id: String(em.id || ""), channel: "email" }),
@@ -4475,19 +4496,72 @@
     setTimeout(fitEmailListToViewportDock, 120);
 
     if (sel) {
+      const replyBox = document.getElementById("ljCleanEmailReplyBox");
+      if (replyBox) {
+        replyBox.oninput = (e) => {
+          UI_STATE.emailDraftEdits[selKey] = e.target.value;
+        };
+      }
       const sendBtn = document.getElementById("ljSendCleanEmailBtn");
       if (sendBtn) sendBtn.onclick = () => {
-        const txt = (document.getElementById("ljCleanEmailReplyBox") || {}).value || sel.draft;
+        const note = document.getElementById("ljEmailActionNote");
+        const boxNow = document.getElementById("ljCleanEmailReplyBox");
+        const rawTxt = boxNow ? boxNow.value : (Object.prototype.hasOwnProperty.call(UI_STATE.emailDraftEdits, selKey) ? UI_STATE.emailDraftEdits[selKey] : "");
+        const trimmed = String(rawTxt || "").trim();
+        if (!trimmed) {
+          if (note) {
+            note.style.display = "block";
+            note.style.background = "rgba(239,68,68,0.12)";
+            note.style.borderColor = "#ef4444";
+            note.textContent = "⚠️ Escribe un mensaje antes de enviar (borrador vacío).";
+          }
+          return;
+        }
+        if (UI_STATE.selectedEmailKey && UI_STATE.selectedEmailKey !== selKey) {
+          if (note) {
+            note.style.display = "block";
+            note.style.background = "rgba(245,158,11,0.14)";
+            note.style.borderColor = "#f59e0b";
+            note.textContent = "⚠️ La selección cambió. Verifica el destinatario antes de enviar.";
+          }
+          return;
+        }
+        UI_STATE.emailDraftEdits[selKey] = rawTxt;
         sendBtn.disabled = true; sendBtn.textContent = "Enviando…";
         fetch("/api/assistant/item_action", {
           method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "approve_send", kind: "email", id: sel.id, channel: "email", target: sel.sender, draft_text: txt, company: sel.company }),
-        }).then((r) => r.json()).then((res) => {
-          sel.status = "sent"; sel.draft = txt;
-          const note = document.getElementById("ljEmailActionNote");
+          body: JSON.stringify({ action: "approve_send", kind: "email", id: sel.id, channel: "email", target: sel.sender, draft_text: trimmed, company: sel.company }),
+        }).then(async (r) => {
+          const res = await r.json().catch(() => ({}));
+          const dOk = !!(r.ok && res && res.ok === true && (!res.dispatch || res.dispatch.ok !== false));
+          const stLow = String((res && (res.status || (res.dispatch && res.dispatch.status))) || (dOk ? "sent" : "failed")).toLowerCase();
+          if (!dOk || !["sent", "accepted", "delivered"].includes(stLow)) {
+            if (note) {
+              note.style.display = "block";
+              note.style.background = "rgba(239,68,68,0.12)";
+              note.style.borderColor = "#ef4444";
+              note.textContent = "❌ Error al enviar correo a " + sel.sender + ": " + ((res && (res.error || (res.dispatch && res.dispatch.summary))) || `HTTP ${r.status}`);
+            }
+            return;
+          }
+          sel.status = stLow; sel.draft = trimmed;
+          delete UI_STATE.emailDraftEdits[selKey];
           const fTag = (res && res.followup_id) ? ` (${res.followup_id} · Recordatorio ${res.reminder_id || "activo"})` : "";
-          if (note) { note.style.display = "block"; note.textContent = "✅ Correo enviado · Registrado en Bitácora + Monitor de Seguimiento y Tarea Pendiente" + fTag + "."; }
+          const lbl = stLow === "accepted" ? "🟡 Correo aceptado por proveedor (confirmación pendiente)" : "✅ Correo enviado";
+          if (note) {
+            note.style.display = "block";
+            note.style.background = "rgba(16,185,129,0.14)";
+            note.style.borderColor = "var(--ok)";
+            note.textContent = `${lbl} · Registrado en Bitácora + Seguimiento${fTag}.`;
+          }
           if (window.LJCopilot) window.LJCopilot.syncFromServer();
+        }).catch(() => {
+          if (note) {
+            note.style.display = "block";
+            note.style.background = "rgba(239,68,68,0.12)";
+            note.style.borderColor = "#ef4444";
+            note.textContent = "❌ Sin conexión al servidor. Tu borrador quedó guardado.";
+          }
         }).finally(() => { sendBtn.disabled = false; sendBtn.textContent = "✓ Aprobar y Enviar Correo"; });
       };
       const rdBtn = document.getElementById("ljReadCleanEmailBtn");
@@ -4516,17 +4590,29 @@
 
     const newBtn = document.getElementById("ljNewMailSendBtn");
     if (newBtn) newBtn.onclick = () => {
-      const to = (document.getElementById("ljNewMailTo") || {}).value || "";
-      const subj = (document.getElementById("ljNewMailSubj") || {}).value || "Mensaje Ejecutivo";
-      const body = (document.getElementById("ljNewMailBody") || {}).value || "";
-      if (!to || !body) return;
+      const to = String((document.getElementById("ljNewMailTo") || {}).value || "").trim();
+      const subj = String((document.getElementById("ljNewMailSubj") || {}).value || "Mensaje Ejecutivo").trim() || "Mensaje Ejecutivo";
+      const body = String((document.getElementById("ljNewMailBody") || {}).value || "").trim();
+      if (!to || !body) {
+        if (typeof window.showToast === "function") window.showToast("⚠️ Completa destinatario y mensaje.");
+        return;
+      }
+      newBtn.disabled = true;
       fetch("/api/assistant/item_action", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "approve_send", kind: "email", channel: "email", target: to, draft_text: `${subj}\n\n${body}` }),
-      }).then(() => {
+      }).then(async (r) => {
+        const res = await r.json().catch(() => ({}));
+        const okMail = !!(r.ok && res && res.ok === true && (!res.dispatch || res.dispatch.ok !== false));
+        if (!okMail) {
+          if (typeof window.showToast === "function") window.showToast("❌ No se envió: " + ((res && res.error) || `HTTP ${r.status}`));
+          return;
+        }
         if (typeof window.showToast === "function") window.showToast("✉️ Correo enviado a " + to);
         renderCleanEmailHub();
-      });
+      }).catch(() => {
+        if (typeof window.showToast === "function") window.showToast("❌ Error de red al enviar correo.");
+      }).finally(() => { newBtn.disabled = false; });
     };
   }
   window.ljRefreshCleanEmail = () => renderCleanEmailHub(true);
@@ -4719,29 +4805,66 @@
     if (sel) {
       const appBtn = document.getElementById("ljApproveCleanTextBtn");
       if (appBtn) appBtn.onclick = () => {
-        const body = (document.getElementById("ljCleanTextReplyBox") || {}).value || sel.draft;
+        const note = document.getElementById("ljTextActionNote");
+        const boxNow = document.getElementById("ljCleanTextReplyBox");
+        const body = boxNow ? boxNow.value : "";
+        const trimmed = String(body || "").trim();
+        if (!trimmed) {
+          if (note) {
+            note.style.display = "block";
+            note.style.background = "rgba(239,68,68,0.12)";
+            note.style.borderColor = "#ef4444";
+            note.textContent = "⚠️ Escribe un mensaje antes de enviar.";
+          }
+          return;
+        }
         appBtn.disabled = true; appBtn.textContent = "Enviando…";
         const p = sel.channel === "whatsapp"
           ? fetch("/api/assistant/item_action", {
               method: "POST", headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ action: "approve_send", kind: "whatsapp_reply", channel: "whatsapp", target: sel.contact, draft_text: body }),
+              body: JSON.stringify({ action: "approve_send", kind: "whatsapp_reply", channel: "whatsapp", target: sel.contact, draft_text: trimmed }),
             })
           : fetch("/api/texts/approve_send", {
               method: "POST", headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ id: sel.id, body }),
+              body: JSON.stringify({ id: sel.id, body: trimmed }),
             });
-        p.then((r) => r.json().catch(() => ({}))).then((res) => {
-          sel.status = "sent"; sel.draft = body;
-          const note = document.getElementById("ljTextActionNote");
+        p.then(async (r) => {
+          const res = await r.json().catch(() => ({}));
+          const okSend = !!(r.ok && res && res.ok === true && ["sent", "accepted", "delivered"].includes(String(res.status || "").toLowerCase()));
+          if (!okSend) {
+            if (note) {
+              note.style.display = "block";
+              note.style.background = "rgba(239,68,68,0.12)";
+              note.style.borderColor = "#ef4444";
+              note.textContent = "❌ Error al enviar mensaje: " + ((res && res.error) || `HTTP ${r.status}`);
+            }
+            return;
+          }
+          sel.status = String(res.status).toLowerCase(); sel.draft = trimmed;
           const fTag = (res && res.followup_id) ? ` (${res.followup_id} · Recordatorio ${res.reminder_id || "activo"})` : "";
-          if (note) { note.style.display = "block"; note.textContent = "✅ Mensaje enviado · Registrado en Bitácora + Monitor de Seguimiento y Tarea Pendiente" + fTag + "."; }
+          const lbl = sel.status === "accepted" ? "🟡 Mensaje aceptado (confirmación pendiente)" : "✅ Mensaje enviado";
+          if (note) {
+            note.style.display = "block";
+            note.style.background = "rgba(16,185,129,0.14)";
+            note.style.borderColor = "var(--ok)";
+            note.textContent = `${lbl} · Registrado en Bitácora + Seguimiento${fTag}.`;
+          }
           if (window.LJCopilot) window.LJCopilot.syncFromServer();
           refreshLivePaneBadges();
+        }).catch(() => {
+          if (note) {
+            note.style.display = "block";
+            note.style.background = "rgba(239,68,68,0.12)";
+            note.style.borderColor = "#ef4444";
+            note.textContent = "❌ Error de red. Tu borrador quedó guardado.";
+          }
         }).finally(() => { appBtn.disabled = false; appBtn.textContent = "✓ Aprobar y Enviar"; });
       };
       const lBtn = document.getElementById("ljListenCleanTextBtn");
       if (lBtn) lBtn.onclick = () => {
-        if (window.LJ && window.LJ.speak) window.LJ.speak((document.getElementById("ljCleanTextReplyBox") || {}).value || sel.draft, false, "es");
+        const bx = document.getElementById("ljCleanTextReplyBox");
+        const toRead = bx ? bx.value : sel.draft;
+        if (window.LJ && window.LJ.speak && String(toRead || "").trim()) window.LJ.speak(toRead, false, "es");
       };
       const fBtn = document.getElementById("ljFollowCleanTextBtn");
       if (fBtn) fBtn.onclick = () => {
@@ -4759,9 +4882,13 @@
     const ntBtn = document.getElementById("ljNewTxtSendBtn");
     if (ntBtn) ntBtn.onclick = () => {
       const ch = (document.getElementById("ljNewTxtChannel") || {}).value || "telegram";
-      const tg = (document.getElementById("ljNewTxtTarget") || {}).value || "Grupo Ejecutivo";
-      const mg = (document.getElementById("ljNewTxtMsg") || {}).value || "";
-      if (!mg) return;
+      const tg = String((document.getElementById("ljNewTxtTarget") || {}).value || "Grupo Ejecutivo").trim();
+      const mg = String((document.getElementById("ljNewTxtMsg") || {}).value || "").trim();
+      if (!tg || !mg) {
+        if (typeof window.showToast === "function") window.showToast("⚠️ Completa destinatario y mensaje.");
+        return;
+      }
+      ntBtn.disabled = true;
       const req = ch === "whatsapp"
         ? fetch("/api/assistant/item_action", {
             method: "POST", headers: { "Content-Type": "application/json" },
@@ -4771,11 +4898,21 @@
             method: "POST", headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ to_phone: tg, message: mg, channel: ch, contact_name: tg }),
           });
-      req.then(() => {
-        if (typeof window.showToast === "function") window.showToast(`💬 ${ch.toUpperCase()} enviado a ${tg}`);
+      req.then(async (r) => {
+        const res = await r.json().catch(() => ({}));
+        const stLow = String((res && res.status) || "").toLowerCase();
+        const okTxt = !!(r.ok && res && res.ok === true && ["sent", "accepted", "delivered"].includes(stLow));
+        if (!okTxt) {
+          if (typeof window.showToast === "function") window.showToast("❌ No se envió: " + ((res && res.error) || `HTTP ${r.status}`));
+          return;
+        }
+        const lbl = stLow === "accepted" ? "aceptado (pendiente entrega)" : "enviado";
+        if (typeof window.showToast === "function") window.showToast(`💬 ${ch.toUpperCase()} ${lbl} a ${tg}`);
         renderCleanTextsHub();
         refreshLivePaneBadges();
-      });
+      }).catch(() => {
+        if (typeof window.showToast === "function") window.showToast("❌ Error de red al enviar mensaje.");
+      }).finally(() => { ntBtn.disabled = false; });
     };
   }
   window.ljRefreshCleanTexts = renderCleanTextsHub;

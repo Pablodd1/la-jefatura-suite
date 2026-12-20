@@ -56,20 +56,22 @@ _DAYS_EN = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", 
 
 
 _SCHEMA_DONE = False
+_SCHEMA_DB_PATH = ""
 
 
 def _con():
-    global _SCHEMA_DONE
+    global _SCHEMA_DONE, _SCHEMA_DB_PATH
     c = sqlite3.connect(DB, timeout=30.0)
     c.row_factory = sqlite3.Row
     c.execute("PRAGMA busy_timeout=30000")
-    if not _SCHEMA_DONE:
+    if not _SCHEMA_DONE or _SCHEMA_DB_PATH != DB:
         try:
             c.execute("PRAGMA journal_mode=WAL")
         except Exception:
             pass
         c.executescript(SCHEMA)
         _SCHEMA_DONE = True
+        _SCHEMA_DB_PATH = DB
     return c
 
 
@@ -242,9 +244,9 @@ def get_live_weather() -> dict:
         return cached
     import urllib.request
     out = {
-        "miami": {"temp_f": 81, "temp_c": 27, "cond_es": "parcialmente nublado", "cond_en": "partly cloudy", "humidity": 68, "wind_mph": 9},
-        "colombia": {"temp_c": 23, "temp_f": 73, "cond_es": "agradable y templado", "cond_en": "pleasant and mild", "humidity": 64, "wind_kmh": 11},
-        "chile": {"temp_c": 21, "temp_f": 70, "cond_es": "cielo despejado", "cond_en": "clear sky", "humidity": 48, "wind_kmh": 12},
+        "miami": {"temp_f": None, "temp_c": None, "cond_es": "sin datos en vivo", "cond_en": "no live data", "humidity": None, "wind_mph": None},
+        "colombia": {"temp_c": None, "temp_f": None, "cond_es": "sin datos en vivo", "cond_en": "no live data", "humidity": None, "wind_kmh": None},
+        "chile": {"temp_c": None, "temp_f": None, "cond_es": "sin datos en vivo", "cond_en": "no live data", "humidity": None, "wind_kmh": None},
         "timezones": tzs,
         "as_of": time.strftime("%Y-%m-%d %H:%M"),
         "live": False,
@@ -253,66 +255,71 @@ def get_live_weather() -> dict:
         url_mia = "https://api.open-meteo.com/v1/forecast?latitude=25.7617&longitude=-80.1918&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m&temperature_unit=fahrenheit&wind_speed_unit=mph"
         with urllib.request.urlopen(url_mia, timeout=4) as r:
             d = json.loads(r.read().decode("utf-8")).get("current", {})
-            tf = round(float(d.get("temperature_2m", 81)))
-            tc = round((tf - 32) * 5 / 9)
-            wcode = int(d.get("weather_code", 2))
-            out["miami"] = {
-                "temp_f": tf,
-                "temp_c": tc,
-                "cond_es": _WMO_ES.get(wcode, "parcialmente nublado"),
-                "cond_en": _WMO_EN.get(wcode, "partly cloudy"),
-                "humidity": int(d.get("relative_humidity_2m", 68)),
-                "wind_mph": round(float(d.get("wind_speed_10m", 9))),
-            }
-            out["live"] = True
+            if d.get("temperature_2m") is not None:
+                tf = round(float(d["temperature_2m"]))
+                tc = round((tf - 32) * 5 / 9)
+                wcode = int(d.get("weather_code", 2))
+                out["miami"] = {
+                    "temp_f": tf,
+                    "temp_c": tc,
+                    "cond_es": _WMO_ES.get(wcode, "parcialmente nublado"),
+                    "cond_en": _WMO_EN.get(wcode, "partly cloudy"),
+                    "humidity": int(d["relative_humidity_2m"]) if d.get("relative_humidity_2m") is not None else None,
+                    "wind_mph": round(float(d["wind_speed_10m"])) if d.get("wind_speed_10m") is not None else None,
+                }
+                out["live"] = True
     except Exception:
         pass
     try:
         url_col = "https://api.open-meteo.com/v1/forecast?latitude=6.2442&longitude=-75.5812&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m"
         with urllib.request.urlopen(url_col, timeout=4) as r:
             d = json.loads(r.read().decode("utf-8")).get("current", {})
-            tc = round(float(d.get("temperature_2m", 23)))
-            tf = round(tc * 9 / 5 + 32)
-            wcode = int(d.get("weather_code", 2))
-            out["colombia"] = {
-                "temp_c": tc,
-                "temp_f": tf,
-                "cond_es": _WMO_ES.get(wcode, "parcialmente nublado"),
-                "cond_en": _WMO_EN.get(wcode, "partly cloudy"),
-                "humidity": int(d.get("relative_humidity_2m", 64)),
-                "wind_kmh": round(float(d.get("wind_speed_10m", 11))),
-            }
-            out["live"] = True
+            if d.get("temperature_2m") is not None:
+                tc = round(float(d["temperature_2m"]))
+                tf = round(tc * 9 / 5 + 32)
+                wcode = int(d.get("weather_code", 2))
+                out["colombia"] = {
+                    "temp_c": tc,
+                    "temp_f": tf,
+                    "cond_es": _WMO_ES.get(wcode, "parcialmente nublado"),
+                    "cond_en": _WMO_EN.get(wcode, "partly cloudy"),
+                    "humidity": int(d["relative_humidity_2m"]) if d.get("relative_humidity_2m") is not None else None,
+                    "wind_kmh": round(float(d["wind_speed_10m"])) if d.get("wind_speed_10m") is not None else None,
+                }
+                out["live"] = True
     except Exception:
         pass
     try:
         url_chl = "https://api.open-meteo.com/v1/forecast?latitude=-33.4489&longitude=-70.6693&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m"
         with urllib.request.urlopen(url_chl, timeout=4) as r:
             d = json.loads(r.read().decode("utf-8")).get("current", {})
-            tc = round(float(d.get("temperature_2m", 21)))
-            tf = round(tc * 9 / 5 + 32)
-            wcode = int(d.get("weather_code", 0))
-            out["chile"] = {
-                "temp_c": tc,
-                "temp_f": tf,
-                "cond_es": _WMO_ES.get(wcode, "cielo despejado"),
-                "cond_en": _WMO_EN.get(wcode, "clear sky"),
-                "humidity": int(d.get("relative_humidity_2m", 48)),
-                "wind_kmh": round(float(d.get("wind_speed_10m", 12))),
-            }
-            out["live"] = True
+            if d.get("temperature_2m") is not None:
+                tc = round(float(d["temperature_2m"]))
+                tf = round(tc * 9 / 5 + 32)
+                wcode = int(d.get("weather_code", 0))
+                out["chile"] = {
+                    "temp_c": tc,
+                    "temp_f": tf,
+                    "cond_es": _WMO_ES.get(wcode, "cielo despejado"),
+                    "cond_en": _WMO_EN.get(wcode, "clear sky"),
+                    "humidity": int(d["relative_humidity_2m"]) if d.get("relative_humidity_2m") is not None else None,
+                    "wind_kmh": round(float(d["wind_speed_10m"])) if d.get("wind_speed_10m") is not None else None,
+                }
+                out["live"] = True
     except Exception:
         pass
+    def _wt(val, unit):
+        return f"{val}{unit}" if val is not None else "N/D"
     out["text_es"] = (
-        f"Clima y Husos Horarios Sudamérica en vivo ({out['as_of']}): "
-        f"Miami ({tzs['miami']['time_12']}): {out['miami']['temp_f']}°F ({out['miami']['temp_c']}°C), {out['miami']['cond_es']}. "
-        f"Colombia / Perú / Ecuador ({tzs['colombia']['time_12']}): {out['colombia']['temp_c']}°C ({out['colombia']['temp_f']}°F), {out['colombia']['cond_es']}. "
-        f"Chile ({tzs['chile']['time_12']}): {out['chile']['temp_c']}°C ({out['chile']['temp_f']}°F), {out['chile']['cond_es']}. "
+        f"Clima y Husos Horarios Sudamérica ({'en vivo' if out['live'] else 'no disponible'} · {out['as_of']}): "
+        f"Miami ({tzs['miami']['time_12']}): {_wt(out['miami']['temp_f'], '°F')} ({_wt(out['miami']['temp_c'], '°C')}), {out['miami']['cond_es']}. "
+        f"Colombia / Perú / Ecuador ({tzs['colombia']['time_12']}): {_wt(out['colombia']['temp_c'], '°C')} ({_wt(out['colombia']['temp_f'], '°F')}), {out['colombia']['cond_es']}. "
+        f"Chile ({tzs['chile']['time_12']}): {_wt(out['chile']['temp_c'], '°C')} ({_wt(out['chile']['temp_f'], '°F')}), {out['chile']['cond_es']}. "
         f"Argentina / Brasil / Uruguay: {tzs['argentina']['time_12']}; Venezuela / Bolivia: {tzs['venezuela']['time_12']}."
     )
     out["text_en"] = (
-        f"Live Weather & South America Timezones ({out['as_of']}): "
-        f"Miami ({tzs['miami']['time_12']}): {out['miami']['temp_f']}°F ({out['miami']['temp_c']}°C), {out['miami']['cond_en']}. "
+        f"Weather & South America Timezones ({'live' if out['live'] else 'unavailable'} · {out['as_of']}): "
+        f"Miami ({tzs['miami']['time_12']}): {_wt(out['miami']['temp_f'], '°F')} ({_wt(out['miami']['temp_c'], '°C')}), {out['miami']['cond_en']}. "
         f"Colombia / Peru / Ecuador ({tzs['colombia']['time_12']}): {out['colombia']['temp_c']}°C ({out['colombia']['temp_f']}°F), {out['colombia']['cond_en']}. "
         f"Chile ({tzs['chile']['time_12']}): {out['chile']['temp_c']}°C ({out['chile']['temp_f']}°F), {out['chile']['cond_en']}. "
         f"Argentina / Brazil / Uruguay: {tzs['argentina']['time_12']}; Venezuela / Bolivia: {tzs['venezuela']['time_12']}."

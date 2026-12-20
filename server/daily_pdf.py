@@ -255,31 +255,40 @@ def build(out_path: str, lang: str = None, day: str = None, today=None, focus_co
         story.append(header_tbl)
         story.append(Spacer(1, 6))
 
-        # 2. LIVE WEATHER & SOUTH AMERICA TIMEZONES BAR
-        chl = w.get("chile") or {"temp_c": "N/D", "temp_f": "N/D", "cond_es": "sin datos en vivo", "cond_en": "no live data"}
+        # 2. LIVE WEATHER & SOUTH AMERICA TIMEZONES BAR (honest N/D when offline)
+        def _fmt_w(city_obj, first_c=False):
+            c_obj = city_obj or {}
+            tf, tc, hum = c_obj.get("temp_f"), c_obj.get("temp_c"), c_obj.get("humidity")
+            cond = c_obj.get("cond_es") or "sin datos en vivo"
+            if tf is None or tc is None:
+                return f"<b>N/D</b> · {cond}"
+            t_lbl = f"<b>{tc}°C ({tf}°F)</b>" if first_c else f"<b>{tf}°F ({tc}°C)</b>"
+            h_lbl = f" · Hum {hum}%" if hum is not None else ""
+            return f"{t_lbl} · {cond}{h_lbl}"
+        chl = w.get("chile") or {"temp_c": None, "temp_f": None, "cond_es": "sin datos en vivo", "cond_en": "no live data"}
         tz_rows = [
             [
                 Paragraph("<b>HUSO HORARIO / PAÍS</b>", st_small),
                 Paragraph("<b>HORA LOCAL</b>", st_small),
-                Paragraph("<b>TEMPERATURA & CLIMA EN VIVO</b>", st_small),
+                Paragraph("<b>TEMPERATURA & CLIMA</b>", st_small),
                 Paragraph("<b>OPERACIÓN / SEDE</b>", st_small),
             ],
             [
                 Paragraph("🇺🇸 <b>Miami, USA</b> (EST / UTC-5)", st_body),
                 Paragraph(f"<b>{tzs['miami']['time_12']}</b>", st_body),
-                Paragraph(f"<b>{w['miami']['temp_f']}°F ({w['miami']['temp_c']}°C)</b> · {w['miami']['cond_es']} · Hum {w['miami']['humidity']}%", st_body),
+                Paragraph(_fmt_w(w.get("miami"), first_c=False), st_body),
                 Paragraph("UNITEC USA · Building Innovation", st_small),
             ],
             [
                 Paragraph("🇨🇴 <b>Colombia · Perú · Ecuador</b> (UTC-5)", st_body),
                 Paragraph(f"<b>{tzs['colombia']['time_12']}</b>", st_body),
-                Paragraph(f"<b>{w['colombia']['temp_c']}°C ({w['colombia']['temp_f']}°F)</b> · {w['colombia']['cond_es']} · Hum {w['colombia']['humidity']}%", st_body),
+                Paragraph(_fmt_w(w.get("colombia"), first_c=True), st_body),
                 Paragraph("Espacios Importados · Planta Pick-In", st_small),
             ],
             [
                 Paragraph("🇨🇱 <b>Chile (Santiago)</b> (UTC-3)", st_body),
                 Paragraph(f"<b>{tzs['chile']['time_12']}</b>", st_body),
-                Paragraph(f"<b>{chl['temp_c']}°C ({chl['temp_f']}°F)</b> · {chl['cond_es']}", st_body),
+                Paragraph(_fmt_w(chl, first_c=True), st_body),
                 Paragraph("Reloj Ejecutivo Cono Sur & Proveedores", st_small),
             ],
             [
@@ -328,8 +337,17 @@ def build(out_path: str, lang: str = None, day: str = None, today=None, focus_co
         ga4_st = "Conectado En Vivo" if ga4_data.get("live") else f"No conectado (Propiedad #{ga4_data.get('property_id', 'N/D')})"
         def _nd(v):
             return "N/D" if v is None or v == "" else str(v)
-        has_u = bool(u_kpis or u_fk)
-        has_b = bool(b_fk)
+        def _src_badge(data_obj, has_metrics: bool):
+            src = str((data_obj or {}).get("source") or "unavailable").strip()
+            obs = str((data_obj or {}).get("observed_at") or (data_obj or {}).get("generatedAt") or "").strip()[:16].replace("T", " ")
+            if not has_metrics or src == "unavailable":
+                return "⚪ <b>No disponible</b>"
+            today_str = datetime.date.today().isoformat()
+            if obs and obs[:10] < today_str:
+                return f"🟡 <b>Caché fechado ({obs})</b>"
+            return f"🟢 <b>Snapshot ({obs or src})</b>"
+        has_u = bool(u_kpis or u_fk) and str(u_data.get("source") or "unavailable") != "unavailable"
+        has_b = bool(b_fk) and str(b_data.get("source") or "unavailable") != "unavailable"
         tot_ch = hik_sum.get("total_channels")
         on_ch = hik_sum.get("live_signal_channels")
         has_cam = isinstance(tot_ch, (int, float)) and tot_ch > 0 and isinstance(on_ch, (int, float))
@@ -350,7 +368,7 @@ def build(out_path: str, lang: str = None, day: str = None, today=None, focus_co
                     f"• <b>Escalaciones:</b> {_nd(u_kpis.get('assigned_to_advisor'))} · <b>SLA Telegram:</b> {_nd((u_fk.get('alert_delivery') or {}).get('delivery_rate_pct'))}%.",
                     st_body
                 ),
-                Paragraph(("🟢 <b>Snapshot verificado</b>" if has_u else "⚪ <b>No disponible</b>") + "<br/>Firestore <i>chatbot-bi-front-desk</i>", st_small),
+                Paragraph(_src_badge(u_data, has_u) + "<br/>Firestore <i>chatbot-bi-front-desk</i>", st_small),
             ],
             [
                 Paragraph("<b>2. BUILDING INNOVATION</b><br/><font size='7' color='#475569'>buildingapp.us &amp; buildinginnovation.us</font>", st_body),
@@ -361,7 +379,7 @@ def build(out_path: str, lang: str = None, day: str = None, today=None, focus_co
                     f"• <b>Google Analytics 4:</b> {ga4_st}.",
                     st_body
                 ),
-                Paragraph(("🟢 <b>Snapshot verificado</b>" if has_b else "⚪ <b>No disponible</b>") + "<br/>Firestore <i>building-app-1212e</i>", st_small),
+                Paragraph(_src_badge(b_data, has_b) + "<br/>Firestore <i>building-app-1212e</i>", st_small),
             ],
             [
                 Paragraph("<b>3. CÁMARAS CCTV</b><br/><font size='7' color='#475569'>Hik-Connect Cloud API v3</font>", st_body),
@@ -470,10 +488,15 @@ def build(out_path: str, lang: str = None, day: str = None, today=None, focus_co
 
         story.append(Spacer(1, 8))
         story.append(HRFlowable(width="100%", thickness=0.8, color=colors.HexColor("#94A3B8")))
+        try:
+            import alerts_pause as _ap
+            _disp_lbl = "Envíos automáticos por correo PAUSADOS." if _ap.is_email_paused() else "Estado de despacho: consultar recibos en Auditoría."
+        except Exception:
+            _disp_lbl = "Estado de despacho: consultar recibos en Auditoría."
         story.append(Paragraph(
             "<b>LA JEFATURA — Made &amp; Powered by Building Innovation</b> · "
-            "Política Estricta Cero Adivinanzas (Zero Guessing): Cada cifra proviene exclusivamente de bases de datos en vivo "
-            "(Firestore, Hik-Connect Cloud API, GA4 y SQLite mc.db). Despachado automáticamente cada mañana por Correo y Telegram.",
+            "Política Estricta Cero Adivinanzas (Zero Guessing): Cada cifra proviene exclusivamente de snapshots observados "
+            f"(Firestore, Hik-Connect Cloud API, GA4 y SQLite mc.db). {_disp_lbl}",
             st_small
         ))
 

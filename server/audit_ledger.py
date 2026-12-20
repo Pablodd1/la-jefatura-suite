@@ -248,13 +248,41 @@ def restore_event(event_id: str, db_path: str | None = None) -> dict[str, Any]:
             if not iid:
                 conn.rollback()
                 return {"ok": False, "error": "missing_entity_id"}
+            if tid:
+                # P1-3: Never reopen a child item if its parent task was closed more recently (active close event or done>=child ts)
+                newer_parent = conn.execute(
+                    """SELECT event_id, ts FROM mc_audit_events
+                       WHERE category='approved_closed' AND entity_type='yellow_note_task' AND entity_id=?
+                         AND COALESCE(undone, 0)=0
+                         AND (ts > ? OR (ts = ? AND rowid > ?))
+                       ORDER BY ts DESC, rowid DESC LIMIT 1""",
+                    (tid, d["ts"], d["ts"], d["_rid"]),
+                ).fetchone()
+                if newer_parent:
+                    conn.rollback()
+                    return {
+                        "ok": False,
+                        "error": "parent_task_closed_newer",
+                        "event_id": eid,
+                        "task_id": tid,
+                        "newer_event_id": str(newer_parent["event_id"]),
+                    }
+                p_row = conn.execute("SELECT status, done FROM tasks WHERE id=?", (tid,)).fetchone()
+                if p_row and str(p_row["status"] or "").lower() == "done" and float(p_row["done"] or 0) >= float(d["ts"] or 0):
+                    conn.rollback()
+                    return {
+                        "ok": False,
+                        "error": "parent_task_closed_newer",
+                        "event_id": eid,
+                        "task_id": tid,
+                    }
             conn.execute(
                 "UPDATE task_checklists SET archived=0, checked=0, resolution_status='pending', updated_at=? WHERE item_id=?",
                 (now, iid),
             )
             if tid:
                 conn.execute(
-                    "UPDATE tasks SET status='pending' WHERE id=?",
+                    "UPDATE tasks SET status='pending', done=0 WHERE id=?",
                     (tid,),
                 )
                 conn.execute(
@@ -267,11 +295,29 @@ def restore_event(event_id: str, db_path: str | None = None) -> dict[str, Any]:
             if not tid:
                 conn.rollback()
                 return {"ok": False, "error": "missing_entity_id"}
-            conn.execute("UPDATE tasks SET status='pending' WHERE id=?", (tid,))
-            conn.execute(
-                "UPDATE task_checklists SET archived=0, updated_at=? WHERE task_id=?",
-                (now, tid),
-            )
+            conn.execute("UPDATE tasks SET status='pending', done=0 WHERE id=?", (tid,))
+            prev_children = payload.get("child_prev_states")
+            if isinstance(prev_children, list) and prev_children:
+                for ch in prev_children:
+                    ciid = str(ch.get("item_id") or "").strip()
+                    if not ciid:
+                        continue
+                    conn.execute(
+                        "UPDATE task_checklists SET archived=?, checked=?, resolution_status=?, updated_at=? WHERE item_id=? AND task_id=?",
+                        (
+                            int(ch.get("archived") or 0),
+                            int(ch.get("checked") or 0),
+                            str(ch.get("resolution_status") or "pending"),
+                            now,
+                            ciid,
+                            tid,
+                        ),
+                    )
+            else:
+                conn.execute(
+                    "UPDATE task_checklists SET archived=0, updated_at=? WHERE task_id=?",
+                    (now, tid),
+                )
             conn.execute(
                 """INSERT INTO yellow_sticky_notes (task_id, pinned_on_screen, minimized, expanded_big, paper_note_text, pos_x, pos_y, updated_at)
                    VALUES (?, 1, 0, 1, '', -1, -1, ?)

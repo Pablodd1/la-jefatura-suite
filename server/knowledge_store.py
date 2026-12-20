@@ -662,8 +662,9 @@ def _evdb():
     c = _db()
     if not _EV_DONE or _EV_DB_PATH != DB:
         c.executescript(_EV_SCHEMA)
+        seed_demo = os.environ.get("SEED_DEMO_DATA", "").strip().lower() in ("1", "true", "yes")
         n = c.execute("SELECT COUNT(*) FROM events").fetchone()[0]
-        if n == 0:
+        if n == 0 and seed_demo:
             now = time.time()
             for eid, title, d, tm, dur, co, notes, src, st in DEMO_EVENTS_SEED:
                 c.execute("INSERT OR IGNORE INTO events VALUES(?,?,?,?,?,?,?,?,?,?)",
