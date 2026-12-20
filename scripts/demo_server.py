@@ -1169,7 +1169,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, {
                 "ok": True,
                 "service": "la-jefatura-suite",
-                "version": "20261220c",
+                "version": "20261220d",
                 "commit_sha": commit_sha,
                 "deployment_id": os.environ.get("RAILWAY_DEPLOYMENT_ID", ""),
                 "port": PORT,
@@ -1183,7 +1183,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, {
                 "ok": True,
                 "service": "la-jefatura-suite",
-                "version": "20261220c",
+                "version": "20261220d",
                 "commit_sha": commit_sha,
                 "deployment_id": os.environ.get("RAILWAY_DEPLOYMENT_ID", ""),
                 "ts": time.time(),
@@ -1788,7 +1788,11 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                         entity_id=str(t_out.get("outbound_id") or mid),
                     )
                     if mon.get("followup_id") and t_out.get("outbound_id"):
-                        text_messaging.link_sms_followup(int(t_out["outbound_id"]), str(mon["followup_id"]))
+                        text_messaging.link_sms_followup(
+                            int(t_out["outbound_id"]),
+                            str(mon["followup_id"]),
+                            reminder_id=str(mon.get("reminder_id") or ""),
+                        )
                     t_out.update(mon)
                 except Exception:
                     pass
@@ -2372,21 +2376,31 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             import spark_followup_engine
             self._send(200, spark_followup_engine.run_sweep())
         elif path == "/api/assistant/company_delegate":
-            import uuid, datetime
+            import uuid, datetime, outbound_auth
             co = str(body.get("company") or "all").strip()
             who = str(body.get("who") or "Equipo").strip()
-            contact = str(body.get("contact") or "").strip()
-            msg_txt = str(body.get("message") or "").strip()
-            ch = str(body.get("channel") or "telegram").strip().lower()
+            raw_contact = str(body.get("contact") or "").strip()
+            raw_msg = str(body.get("message") or "").strip()
+            raw_ch = str(body.get("channel") or "telegram").strip().lower()
             auto_chase = bool(body.get("auto_chase", True))
-            if not msg_txt:
-                self._send(400, {"ok": False, "error": "Mensaje vacío"})
+            val = outbound_auth.validate_delegation_request(raw_ch, raw_contact, raw_msg)
+            if not val["ok"]:
+                self._send(val.get("http_code", 400), {
+                    "ok": False,
+                    "dispatched": False,
+                    "status": "rejected",
+                    "channel": raw_ch,
+                    "error": val["error"],
+                    "summary": val["summary"],
+                })
                 return
+            ch = val["channel"]
+            contact = val["destination"]
+            msg_txt = val["message"]
             now_s = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             due_s = (datetime.datetime.now() + datetime.timedelta(hours=2)).strftime("%Y-%m-%d %H:%M")
             fid = "F-" + uuid.uuid4().hex[:8]
-            tid = "T-" + uuid.uuid4().hex[:8]
-            chase_note = f"[AUTO-CHASE={'ON' if auto_chase else 'OFF'} · Canal={ch.upper()} · Contacto={contact or who}] {msg_txt[:220]}"
+            chase_note = f"[AUTO-CHASE={'ON' if auto_chase else 'OFF'} · Canal={ch.upper()} · Contacto={contact}] {msg_txt[:220]}"
             try:
                 knowledge_store.add_task(f"[{co.upper()}] {who}: {msg_txt[:110]}", company=co, owner=who, due=due_s[:10], severity="high", notes=chase_note)
             except Exception:
@@ -2397,58 +2411,93 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                 with sqlite3.connect(db_p, timeout=20.0) as conn:
                     conn.execute("CREATE TABLE IF NOT EXISTS followups (id TEXT PRIMARY KEY, who TEXT, what TEXT, deadline TEXT, company TEXT, status TEXT, notes TEXT, created_at TEXT)")
                     conn.execute("INSERT OR IGNORE INTO followups (id, who, what, deadline, company, status, notes, created_at) VALUES (?,?,?,?,?,?,?,?)",
-                                 (fid, f"{who} ({contact})" if contact else who, msg_txt[:220], due_s, co, "open", chase_note, now_s))
+                                 (fid, f"{who} ({contact})", msg_txt[:220], due_s, co, "open", chase_note, now_s))
                     conn.commit()
             except Exception:
                 pass
             dispatch_ok = False
+            dispatch_status = "failed"
             dispatch_detail = ""
+            dispatch_err = ""
+            outbound_id = None
             if ch == "call":
-                if not contact:
-                    self._send(200, {"ok": False, "followup_id": fid, "summary": f"📌 Tarea y seguimiento {fid} registrados, pero falta el teléfono (+57/+1) de {who} para marcar."})
-                    return
                 c_res = voice_calls_engine.initiate_ai_phone_call(contact_name=who, to_phone=contact, objective=msg_txt, company=co, auto_execute=True)
                 dispatch_ok = bool(c_res.get("ok"))
-                dispatch_detail = f"Llamada IA #{c_res.get('call_id')} ({'en vivo' if c_res.get('live_dispatched') else c_res.get('error', 'registrada')})"
+                dispatch_status = "initiated" if dispatch_ok else "failed"
+                dispatch_err = "" if dispatch_ok else str(c_res.get("error") or "call_failed")
+                dispatch_detail = f"Llamada IA #{c_res.get('call_id')} ({'en vivo' if c_res.get('live_dispatched') else dispatch_err or 'registrada'})"
             elif ch == "sms":
                 s_res = text_messaging.send_text_message(to_phone=contact, message=f"[{co.upper()}] {msg_txt}", contact_name=who, company=co, channel="sms")
-                dispatch_ok = bool(s_res.get("ok"))
-                dispatch_detail = f"SMS enviado a {contact}" if dispatch_ok else f"SMS no entregado ({s_res.get('error', 'verificar número')}); seguimiento {fid} activo"
+                s_st = str(s_res.get("status") or "").strip().lower()
+                dispatch_ok = bool(s_res.get("ok")) and s_st in ("accepted", "delivered", "sent")
+                dispatch_status = s_st if s_st else ("accepted" if dispatch_ok else "failed")
+                outbound_id = s_res.get("id")
+                dispatch_err = "" if dispatch_ok else str((s_res.get("gateway") or {}).get("error") or s_res.get("error") or "sms_failed")
+                if dispatch_ok and outbound_id:
+                    try:
+                        text_messaging.link_sms_followup(int(outbound_id), fid)
+                    except Exception:
+                        pass
+                dispatch_detail = f"SMS {dispatch_status} a {contact}" if dispatch_ok else f"SMS no entregado ({dispatch_err}); seguimiento {fid} guardado (sin reenvío automático)"
             elif ch == "whatsapp":
-                t_res = text_messaging.send_text_message(to_phone=contact or "8897658040", message=f"⚡ [{co.upper()}] Para {who}:\n{msg_txt}", contact_name=who, company=co, channel="telegram")
-                dispatch_ok = bool(t_res.get("ok"))
-                dispatch_detail = "Enviado vía Telegram (canal activo sin Meta)" if dispatch_ok else f"Seguimiento {fid} activo"
+                try:
+                    import meta_whatsapp
+                    wa_res = meta_whatsapp.approve_and_send_reply(target=contact, reply_text=f"⚡ [{co.upper()}] Para {who}:\n{msg_txt}", human_delay_sec=0)
+                    dispatch_ok = bool(wa_res and wa_res.get("ok"))
+                    dispatch_status = "sent" if dispatch_ok else "failed"
+                    dispatch_err = "" if dispatch_ok else str((wa_res or {}).get("error") or "whatsapp_unavailable")
+                except Exception as _wa_exc:
+                    dispatch_ok = False
+                    dispatch_status = "failed"
+                    dispatch_err = str(_wa_exc)
+                dispatch_detail = f"WhatsApp enviado a {contact}" if dispatch_ok else f"WhatsApp no enviado ({dispatch_err}); no se usó Telegram como reemplazo"
             elif ch == "email":
-                if "@" not in contact:
-                    self._send(200, {"ok": False, "followup_id": fid, "summary": f"📌 Tarea y seguimiento {fid} registrados, pero falta correo válido (@) de {who}."})
-                    return
                 e_id = google_workspace.send_gmail_smtp(contact, f"[{co.upper()}] Tarea Delegada — Building AI", msg_txt)
                 dispatch_ok = bool(e_id)
-                dispatch_detail = f"Correo enviado a {contact}" if dispatch_ok else f"Correo en cola para {contact}"
-            else:
-                t_res = text_messaging.send_text_message(to_phone=contact or "8897658040", message=f"⚡ [{co.upper()}] Para {who}:\n{msg_txt}", contact_name=who, company=co, channel="telegram")
-                dispatch_ok = bool(t_res.get("ok"))
-                dispatch_detail = "Telegram enviado" if dispatch_ok else "Telegram registrado"
+                dispatch_status = "sent" if dispatch_ok else "failed"
+                dispatch_err = "" if dispatch_ok else "email_send_failed"
+                dispatch_detail = f"Correo enviado a {contact}" if dispatch_ok else f"Correo no enviado a {contact}; seguimiento {fid} guardado"
+            else:  # telegram ONLY
+                t_res = text_messaging.send_text_message(to_phone=contact, message=f"⚡ [{co.upper()}] Para {who}:\n{msg_txt}", contact_name=who, company=co, channel="telegram")
+                t_st = str(t_res.get("status") or "").strip().lower()
+                dispatch_ok = bool(t_res.get("ok")) and t_st in ("sent", "accepted", "delivered")
+                dispatch_status = t_st if t_st else ("sent" if dispatch_ok else "failed")
+                outbound_id = t_res.get("id")
+                dispatch_err = "" if dispatch_ok else str((t_res.get("gateway") or {}).get("error") or t_res.get("error") or "telegram_failed")
+                dispatch_detail = f"Telegram enviado a {contact}" if dispatch_ok else f"Telegram no entregado ({dispatch_err}); seguimiento {fid} guardado"
             try:
                 import audit_ledger
+                aud_cat = ("call" if ch == "call" else "sent") if dispatch_ok else "change"
+                aud_act = f"company_delegate_{ch}" if dispatch_ok else f"company_delegate_{ch}_failed"
                 audit_ledger.log_event(
-                    "call" if ch == "call" else "sent",
-                    f"company_delegate_{ch}",
-                    f"Delegado a {who} ({ch.upper()}) — {co.upper()}",
+                    aud_cat,
+                    aud_act,
+                    f"{'Delegado' if dispatch_ok else 'Fallo delegación'} a {who} ({ch.upper()}) — {co.upper()}",
                     f"{dispatch_detail} · {msg_txt[:200]}",
                     "followup",
                     fid,
                     channel=ch,
-                    status="ok" if dispatch_ok else "pending",
+                    status=dispatch_status,
                 )
             except Exception:
                 pass
-            self._send(200, {
-                "ok": True,
+            resp_code = 200 if dispatch_ok else 502
+            self._send(resp_code, {
+                "ok": dispatch_ok,
                 "dispatched": dispatch_ok,
+                "task_created": True,
+                "status": dispatch_status,
+                "channel": ch,
+                "to": contact,
+                "outbound_id": outbound_id,
                 "followup_id": fid,
-                "auto_chase": auto_chase,
-                "summary": f"✅ {dispatch_detail} · Seguimiento {fid} registrado ({'Auto-reenvío ON' if auto_chase else 'Manual'}).",
+                "auto_chase": False if not dispatch_ok else auto_chase,
+                "error": dispatch_err,
+                "summary": (
+                    f"✅ {dispatch_detail} · Seguimiento {fid} registrado ({'Auto-reenvío ON' if auto_chase else 'Manual'})."
+                    if dispatch_ok
+                    else f"❌ {dispatch_detail}."
+                ),
             })
         elif path == "/api/cameras/cv_analyze":
             import camera_cv_engine

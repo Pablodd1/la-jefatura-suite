@@ -1298,27 +1298,27 @@
     <button type="button" class="lj-sb-btn" data-sb-co="unitec" onclick="selectCompanyFromMenu('unitec')">
       <span class="lj-sb-ico">🏛️</span>
       <span class="lj-sb-text">UNITEC USA</span>
-      <span class="lj-sb-badge" id="sbBadgeUnitec">29 Tel</span>
+      <span class="lj-sb-badge" id="sbBadgeUnitec">N/D</span>
     </button>
     <button type="button" class="lj-sb-btn" data-sb-co="building" onclick="selectCompanyFromMenu('building')">
       <span class="lj-sb-ico">🏗️</span>
       <span class="lj-sb-text">Building Innovation</span>
-      <span class="lj-sb-badge" id="sbBadgeBuilding">180 IA</span>
+      <span class="lj-sb-badge" id="sbBadgeBuilding">N/D</span>
     </button>
     <button type="button" class="lj-sb-btn" data-sb-co="cameras" onclick="selectCompanyFromMenu('cameras')">
       <span class="lj-sb-ico">📹</span>
       <span class="lj-sb-text">55 Cámaras CCTV</span>
-      <span class="lj-sb-badge" id="sbBadgeCameras">53/55</span>
+      <span class="lj-sb-badge" id="sbBadgeCameras">N/D</span>
     </button>
     <button type="button" class="lj-sb-btn" data-sb-co="espacios" onclick="selectCompanyFromMenu('espacios')">
       <span class="lj-sb-ico">🏭</span>
       <span class="lj-sb-text">Espacios Importados</span>
-      <span class="lj-sb-badge" id="sbBadgeEspacios">45 Cám</span>
+      <span class="lj-sb-badge" id="sbBadgeEspacios">N/D</span>
     </button>
     <button type="button" class="lj-sb-btn" data-sb-co="saleinn" onclick="selectCompanyFromMenu('saleinn')">
       <span class="lj-sb-ico">💼</span>
       <span class="lj-sb-text">Nexus CRM (Contactos)</span>
-      <span class="lj-sb-badge" id="sbBadgeNexus">12 Leads</span>
+      <span class="lj-sb-badge" id="sbBadgeNexus">N/D</span>
     </button>
   </div>
 
@@ -1375,11 +1375,11 @@
 
   <div class="ardena-sb-footer lj-sb-text">
     <div class="ardena-networth-card" onclick="selectCompanyFromMenu('all')" style="cursor:pointer" title="Clic para ver el Resumen Global en Vivo de Todas las Empresas">
-      <div class="ardena-nw-lbl" id="sbNetWorthLbl">Telemetría 100% Real en Vivo</div>
-      <div class="ardena-nw-val" id="sbNetWorthVal">4,718 Ses · 180 IA</div>
+      <div class="ardena-nw-lbl" id="sbNetWorthLbl">Telemetría (Snapshot)</div>
+      <div class="ardena-nw-val" id="sbNetWorthVal">N/D</div>
       <div class="ardena-nw-sub">
         <span class="ardena-nw-dot"></span>
-        <span id="sbNetWorthSub">53/55 cámaras en vivo · Cero datos inventados</span>
+        <span id="sbNetWorthSub">Sin datos observados aún</span>
       </div>
     </div>
 
@@ -1619,18 +1619,18 @@
           <div style="font-size:15px;font-weight:800;color:var(--txt);margin-bottom:10px" id="ardenaSimTitle">Telemetría Operativa Real &amp; Escenarios</div>
           <div style="font-size:11.5px;color:var(--dim);margin-bottom:6px">Selecciona empresa conectada en vivo</div>
           <select id="ardenaSimPreset" class="inp" style="margin-bottom:16px;border-radius:11px;padding:9px 12px;font-weight:600" onchange="onArdenaPresetChange(this.value)">
-            <option value="all">🌐 Portafolio en Vivo (4,665 Sesiones · 621 Renders · 53/55 Cám)</option>
-            <option value="unitec">🏛️ UNITEC USA — 4,665 Sesiones · 193 Conv · 25 Teléfonos Reales</option>
-            <option value="building">🏗️ Building Innovation — 21 Usuarios · 621 Renders IA ($38.79 API)</option>
-            <option value="cameras">📹 55 Cámaras CCTV — 53/55 Canales en Vivo (11.04 TB HDD)</option>
-            <option value="espacios">🏭 Espacios Importados — 45/45 Cámaras Medellín (10.04 TB HDD)</option>
-            <option value="saleinn">💼 Nexus CRM — 46 Contactos Verificados (UNITEC + BuildingApp)</option>
+            <option value="all">🌐 Portafolio (Datos observados)</option>
+            <option value="unitec">🏛️ UNITEC USA (Datos observados)</option>
+            <option value="building">🏗️ Building Innovation (Datos observados)</option>
+            <option value="cameras">📹 Cámaras CCTV (Datos observados)</option>
+            <option value="espacios">🏭 Espacios Importados (Datos observados)</option>
+            <option value="saleinn">💼 Nexus CRM (Datos observados)</option>
           </select>
 
           <div class="ardena-slider-group">
             <div class="ardena-slider-head">
               <span>Sesiones &amp; Eventos Auditados en Vivo</span>
-              <b id="ardSimPipeLbl">4,665</b>
+              <b id="ardSimPipeLbl">N/D</b>
             </div>
             <input type="range" id="ardSimPipe" class="ardena-range" min="50" max="10000" step="25" value="4665" oninput="updateArdenaSimulator()">
           </div>
@@ -1638,7 +1638,7 @@
           <div class="ardena-slider-group">
             <div class="ardena-slider-head">
               <span>Conversaciones / Renders / Canales Activos</span>
-              <b id="ardSimConvLbl">621 IA · 193 Conv</b>
+              <b id="ardSimConvLbl">N/D</b>
             </div>
             <input type="range" id="ardSimConv" class="ardena-range" min="1" max="100" step="1" value="96" oninput="updateArdenaSimulator()">
           </div>
@@ -1646,7 +1646,7 @@
           <div class="ardena-slider-group">
             <div class="ardena-slider-head">
               <span>Disponibilidad &amp; SLA en Vivo (Telegram / CCTV)</span>
-              <b id="ardSimSlaLbl">98.3%</b>
+              <b id="ardSimSlaLbl">N/D</b>
             </div>
             <input type="range" id="ardSimSla" class="ardena-range" min="60" max="100" step="0.5" value="98.3" oninput="updateArdenaSimulator()">
           </div>
@@ -1664,21 +1664,21 @@
         <div style="display:flex;flex-direction:column;gap:14px">
           <div class="card" style="background:var(--panel)!important;padding:18px 20px">
             <div style="font-size:11.5px;color:var(--dim)">Estado de Facturación ERP vs Telemetría Operativa en Vivo</div>
-            <div style="font-size:28px;font-weight:800;color:var(--txt);letter-spacing:-0.03em;margin:2px 0" id="ardSimMonthlyHero">53/55 Cám · 621 IA · 25 Leads</div>
-            <div style="font-size:11.5px;color:var(--dim);margin-bottom:14px" id="ardSimHorizonSub">Facturación ERP: $0 USD (Sin ERP conectado — Cero datos inventados)</div>
+            <div style="font-size:28px;font-weight:800;color:var(--txt);letter-spacing:-0.03em;margin:2px 0" id="ardSimMonthlyHero">N/D</div>
+            <div style="font-size:11.5px;color:var(--dim);margin-bottom:14px" id="ardSimHorizonSub">Esperando telemetría observada (sin valores simulados)</div>
 
             <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:14px">
               <div style="background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.07);border-radius:11px;padding:9px 11px">
                 <div style="font-size:10px;color:var(--dim)">Contactos Reales</div>
-                <div style="font-size:14px;font-weight:800;color:var(--txt);margin-top:2px" id="ardSimBoxClosed">25 Tel + 21 Users</div>
+                <div style="font-size:14px;font-weight:800;color:var(--txt);margin-top:2px" id="ardSimBoxClosed">N/D</div>
               </div>
               <div style="background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.07);border-radius:11px;padding:9px 11px">
                 <div style="font-size:10px;color:var(--dim)">Renders &amp; Asesores</div>
-                <div style="font-size:14px;font-weight:800;color:var(--txt);margin-top:2px" id="ardSimBoxOpen">621 IA · 101 Asesor</div>
+                <div style="font-size:14px;font-weight:800;color:var(--txt);margin-top:2px" id="ardSimBoxOpen">N/D</div>
               </div>
               <div style="background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.07);border-radius:11px;padding:9px 11px">
                 <div style="font-size:10px;color:var(--dim)">Facturación ERP</div>
-                <div style="font-size:14px;font-weight:800;color:var(--txt);margin-top:2px" id="ardSimBoxTotal">$0 (Sin ERP)</div>
+                <div style="font-size:14px;font-weight:800;color:var(--txt);margin-top:2px" id="ardSimBoxTotal">N/D</div>
               </div>
             </div>
 
@@ -1688,8 +1688,8 @@
               <div id="ardSimSplitOrange" style="width:3.6%;background:#2e8b57;border-radius:999px;transition:width .25s ease"></div>
             </div>
             <div style="display:flex;gap:14px;font-size:11px;color:var(--dim)">
-              <span><b style="color:#2e8b57">●</b> <span id="ardSimLegendGreen">Sistemas Online 96.4% (53/55 Cám · 155/157 TG)</span></span>
-              <span><b style="color:#c8cdd2">●</b> <span id="ardSimLegendOrange">Errores Activos 3.6% (2 Cám IDEO · 2 Fallos Email/SMS)</span></span>
+              <span><b style="color:#2e8b57">●</b> <span id="ardSimLegendGreen">Sistemas Online: N/D</span></span>
+              <span><b style="color:#c8cdd2">●</b> <span id="ardSimLegendOrange">Alertas Activas: N/D</span></span>
             </div>
           </div>
 
@@ -1907,19 +1907,19 @@
     <!-- 4 Executive KPI Cards (100% Real Live Telemetry — Zero Mock Data) -->
     <div class="card kpi-card" id="kpiCardRev" style="grid-column:span 3" onclick="trackBehavior('click','kpi_projected_revenue')">
       <h3><span class="lhs"><span class="dot" style="background:var(--acc)"></span><span data-i18n="k1">Facturación ERP en Vivo</span></span></h3>
-      <div class="kpi" id="kpiRev">$0<small class="down"><span>Sin ERP conectado</span></small></div>
+      <div class="kpi" id="kpiRev">N/D<small><span>Esperando fuente</span></small></div>
     </div>
     <div class="card kpi-card" id="kpiCardPipe" style="grid-column:span 3" onclick="trackBehavior('click','kpi_pipeline_total')">
       <h3><span class="lhs"><span class="dot" style="background:var(--acc2)"></span><span data-i18n="k2">Contactos &amp; Leads en Vivo</span></span></h3>
-      <div class="kpi" id="kpiPipe">46<small><span id="kpiLeadsCount">25 Tel UNITEC + 21 Users</span></small></div>
+      <div class="kpi" id="kpiPipe">N/D<small><span id="kpiLeadsCount">Sin snapshot</span></small></div>
     </div>
     <div class="card kpi-card" id="kpiCardClosed" style="grid-column:span 3" onclick="trackBehavior('click','kpi_closed_sales')">
       <h3><span class="lhs"><span class="dot" style="background:var(--vio)"></span><span data-i18n="k3">Renders IA &amp; Cámaras Live</span></span></h3>
-      <div class="kpi" id="kpiClosed">621 IA<small class="up"><span id="kpiConvRate">53/55</span> <span>Cámaras Online</span></small></div>
+      <div class="kpi" id="kpiClosed">N/D<small><span id="kpiConvRate">N/D</span> <span>Cámaras</span></small></div>
     </div>
     <div class="card kpi-card" id="kpiCardCrit" style="grid-column:span 3" onclick="trackBehavior('click','kpi_critical_tasks')">
       <h3><span class="lhs"><span class="dot" style="background:var(--crit)"></span><span data-i18n="k4">Errores &amp; Alertas Activas</span></span></h3>
-      <div class="kpi" id="kpiCrit">2<small class="down"><span>2 Cám IDEO + 2 Fallos Env</span></small></div>
+      <div class="kpi" id="kpiCrit">N/D<small><span>Esperando alertas</span></small></div>
     </div>
 
     <!-- Daily Executive Summary Across Connected Apps -->
@@ -2074,7 +2074,7 @@
         <span class="lhs">
           <span class="dot" style="background:var(--crit)"></span>
           <span data-i18n="cams">Cámaras — IA</span>
-          <span class="tag ok" id="hikLiveBadge">HIK-CONNECT EN VIVO · 5 EQUIPOS · 53/55 CANALES ONLINE</span>
+          <span class="tag medium" id="hikLiveBadge">HIK-CONNECT · CARGANDO N/D</span>
         </span>
         <div style="display:flex;gap:6px;align-items:center">
           <select id="hikDeviceFilter" class="inp" style="padding:4px 8px;font-size:11px;width:auto" onchange="renderHikConnectCameras()">
@@ -2487,7 +2487,7 @@
             <span class="tag ok">BUILDINGAPP.US + GA4 #543661675</span>
           </div>
           <p class="muted" style="font-size:11.5px;line-height:1.45;margin-bottom:10px">
-            Incluye: Crecimiento de miembros (12 totales · +2 hoy · 6 Luxury/VIP), Uso y Latencia de IA (132 renders · 14 hoy · 8 análisis de espacio · 100% éxito), Costo API exacto ($2.40 USD · ~$0.018/render), Catálogo de 322 SKUs y Tráfico en vivo GA4 (Stream <code>G-4TYC7224J7</code>) + Gráfica PNG y PDF adjunto.
+            Incluye: Crecimiento de miembros, uso y latencia de IA, costo API y catálogo tomados del último snapshot observado + tráfico GA4 (Stream <code>G-4TYC7224J7</code>, requiere permiso Viewer).
           </p>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             <button class="btn sm" type="button" onclick="sendCompanyDailyReportNow(['building'])">📧📲 Enviar Informe Building Innovation</button>
@@ -2501,7 +2501,7 @@
             <span class="tag ok">CHATBOT IA + 55 CÁMARAS + NEXUS</span>
           </div>
           <p class="muted" style="font-size:11.5px;line-height:1.45;margin-bottom:10px">
-            Incluye: Recepcionista IA (4,665 sesiones · 193 conversaciones reales · 29 teléfonos capturados · 55 asignaciones a asesor · 98.3% entrega Telegram), Flota de 55 Cámaras Hik-Connect (53/55 en vivo · 12.92 TB HDD · Alerta 2 cámaras Wi-Fi IDEO) y Nuevo Nexus CRM en Vivo (Task-Nexus-manager-upgraded · Firestore) + Gráfica PNG y PDF adjunto.
+            Incluye: Recepcionista IA UNITEC, flota Hik-Connect (estado en vivo o caché fechado) y Nexus CRM (Task-Nexus-manager-upgraded · Firestore), sin cifras predeterminadas.
           </p>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             <button class="btn sm" type="button" onclick="sendCompanyDailyReportNow(['unitec'])">📧📲 Enviar Informe UNITEC USA</button>
@@ -2783,16 +2783,16 @@
   <a href="/website" target="_blank" rel="noopener" class="btn ghost sm" id="footerWebsiteBtn" style="text-decoration:none" title="Abrir Sitio Web Oficial de La Jefatura">🌐 Sitio Web</a>
 </div>
 
-<script src="/widgets/lajefatura-widget.js?v=20261220c"></script>
+<script src="/widgets/lajefatura-widget.js?v=20261220d"></script>
 <script>
 /* ── 100% Real Audited Multi-Company Dataset (Zero Mock Data — We Are Live) ── */
 const COMPANIES = [
-  {id:'all', name:'Todas / All', color:'#2e8b57', rev:0, pipe:4718, leads:46, closed:180, conv:98.7, crit:2, kpiRevStr:'$0 (Sin ERP)', kpiPipeStr:'$50,930 EV CRM', kpiClosedStr:'180 IA · 53/55 Cám', kpiCritStr:'2 Fallos Canal + 2 Cám'},
-  {id:'unitec', name:'UNITEC USA', color:'#00e5ff', rev:0, pipe:4718, leads:29, closed:213, conv:98.7, crit:2, kpiRevStr:'$0 (Sin ERP)', kpiPipeStr:'29 Teléfonos (34 cap)', kpiClosedStr:'213 Reales · 101 Asesor', kpiCritStr:'95.7% Abandono · Email 0%'},
-  {id:'building', name:'BUILDING INNOVATION', color:'#feca57', rev:0, pipe:180, leads:12, closed:180, conv:99, crit:0, kpiRevStr:'$0 (Sin Stripe)', kpiPipeStr:'12 Miembros', kpiClosedStr:'180 IA ($3.83 USD)', kpiCritStr:'0 Logins Hoy · OpenAI 2x Costo'},
-  {id:'cameras', name:'55 CÁMARAS CCTV', color:'#2e8b57', rev:0, pipe:55, leads:53, closed:53, conv:96, crit:2, kpiRevStr:'11.04 TB HDD', kpiPipeStr:'53/55 En Vivo', kpiClosedStr:'5 Grabadores NVR', kpiCritStr:'2 Cám IDEO Offline'},
-  {id:'espacios', name:'ESPACIOS IMPORTADOS', color:'#7c6cff', rev:0, pipe:45, leads:45, closed:45, conv:100, crit:1, kpiRevStr:'$0 (Sin ERP)', kpiPipeStr:'45/45 Cám Medellín', kpiClosedStr:'10.04 TB HDD', kpiCritStr:'2 Cám IDEO Offline'},
-  {id:'saleinn', name:'NEXUS CRM', color:'#ff6b81', rev:0, pipe:46, leads:46, closed:25, conv:98, crit:1, kpiRevStr:'$0 (Bridge Off)', kpiPipeStr:'46 Contactos Reales', kpiClosedStr:'25 UNITEC + 21 BApp', kpiCritStr:'Bridge IndexedDB Off'}
+  {id:'all', name:'Todas / All', color:'#2e8b57', rev:null, pipe:null, leads:null, closed:null, conv:null, crit:null, kpiRevStr:'N/D', kpiPipeStr:'N/D', kpiClosedStr:'N/D', kpiCritStr:'N/D'},
+  {id:'unitec', name:'UNITEC USA', color:'#00e5ff', rev:null, pipe:null, leads:null, closed:null, conv:null, crit:null, kpiRevStr:'N/D', kpiPipeStr:'N/D', kpiClosedStr:'N/D', kpiCritStr:'N/D'},
+  {id:'building', name:'BUILDING INNOVATION', color:'#feca57', rev:null, pipe:null, leads:null, closed:null, conv:null, crit:null, kpiRevStr:'N/D', kpiPipeStr:'N/D', kpiClosedStr:'N/D', kpiCritStr:'N/D'},
+  {id:'cameras', name:'CÁMARAS CCTV', color:'#2e8b57', rev:null, pipe:null, leads:null, closed:null, conv:null, crit:null, kpiRevStr:'N/D', kpiPipeStr:'N/D', kpiClosedStr:'N/D', kpiCritStr:'N/D'},
+  {id:'espacios', name:'ESPACIOS IMPORTADOS', color:'#7c6cff', rev:null, pipe:null, leads:null, closed:null, conv:null, crit:null, kpiRevStr:'N/D', kpiPipeStr:'N/D', kpiClosedStr:'N/D', kpiCritStr:'N/D'},
+  {id:'saleinn', name:'NEXUS CRM', color:'#ff6b81', rev:null, pipe:null, leads:null, closed:null, conv:null, crit:null, kpiRevStr:'N/D', kpiPipeStr:'N/D', kpiClosedStr:'N/D', kpiCritStr:'N/D'}
 ];
 
 let AGENDA = [
@@ -2812,7 +2812,7 @@ const PIPE = [
 
 const COUNTRIES = [
   {name:"USA (Miami · UNITEC + BuildingApp)", val:4665, leads:25},
-  {name:"Colombia (Medellín · 45/45 Cámaras)", val:621, leads:21}
+  {name:"Colombia (Medellín)", val:621, leads:21}
 ];
 
 let TASKS = [
@@ -2881,7 +2881,7 @@ const CLIENT_MONITOR = [
   {client:"UNITEC USA · 25 Leads con Teléfono Real (Firestore)", country:"USA", arr:0, health:98, stage:"193 Conversaciones Reales · 101 con Asesor", visit:"chatbot-bi-front-desk En Vivo"},
   {client:"BuildingApp.us · 21 Cuentas Registradas (Firestore)", country:"USA", arr:0, health:100, stage:"621 Renders IA (519 Pro + 102 Flash)", visit:"building-app-1212e En Vivo"},
   {client:"Sede USA Miami · NVR GC5348382 (8/8 Cámaras)", country:"USA", arr:0, health:100, stage:"8/8 Canales IP Online · 1.00 TB HDD", visit:"Hik-Connect En Vivo"},
-  {client:"Sede Medellín · Espacios Importados + Pick-In (45/45 Cám)", country:"Colombia", arr:0, health:100, stage:"Muelles 1–4, Despachos y Planta Pick-In", visit:"10.04 TB HDD En Vivo"},
+  {client:"Sede Medellín · Espacios Importados + Pick-In", country:"Colombia", arr:0, health:100, stage:"Muelles 1–4, Despachos y Planta Pick-In", visit:"10.04 TB HDD En Vivo"},
   {client:"Sede IDEO · Salón y Oficina IDEO (0/2 Cámaras Wi-Fi)", country:"Colombia", arr:0, health:0, stage:"ERROR EN VIVO: Offline desde 2026-10-26 22:59", visit:"Requiere reconexión Wi-Fi UNITECUSA"}
 ];
 
@@ -4798,10 +4798,10 @@ function renderOutcomesTab() {
 
   // 4. Connected Apps ROI & Studies
   $('#appsOutcomeStudyBox').innerHTML = `
-    <div class="row"><div><b>BuildingApp.us AI Visualizer (Firebase + Gemini)</b><div class="t">12 miembros totales · 180 renders IA generados · 322 SKUs en catálogo ($3.83 USD)</div></div><span class="tag ok">99% Éxito</span></div>
-    <div class="row"><div><b>Recepcionista IA UNITEC USA (Firestore)</b><div class="t">4,718 sesiones · 213 conversaciones reales · 29 teléfonos capturados</div></div><span class="tag ok">98.7% Alertas Bot</span></div>
+    <div class="row"><div><b>BuildingApp.us AI Visualizer (Firebase + Gemini)</b><div class="t">Consultar panel BuildingApp para usuarios, renders y costo observados.</div></div><span class="tag medium">Dinámico</span></div>
+    <div class="row"><div><b>Recepcionista IA UNITEC USA (Firestore)</b><div class="t">Consultar panel UNITEC para sesiones, conversaciones y teléfonos observados.</div></div><span class="tag medium">Dinámico</span></div>
     <div class="row"><div><b>Google Analytics 4 (buildinginnovation.us &amp; unitecusadesign.com)</b><div class="t">Propiedad 543661675 conectada en vivo · tráfico orgánico y referidos</div></div><span class="tag ok">GA4 Conectado</span></div>
-    <div class="row"><div><b>Hik-Connect Cloud &amp; Cámaras IA (5 Equipos · 55 Canales)</b><div class="t">3 NVR/DVR ONLINE (53 canales en vivo: USA, Pick-In, Espacios Importados) · 2 IPC Wi-Fi OFFLINE (IDEO)</div></div><span class="tag ok">53/55 en línea</span></div>
+    <div class="row"><div><b>Hik-Connect Cloud &amp; Cámaras IA</b><div class="t">Consultar pestaña Cámaras para estado observado (en vivo o caché fechado).</div></div><span class="tag medium">Dinámico</span></div>
   `;
   loadKnowledgeVault(false);
 }
@@ -5704,22 +5704,56 @@ function syncBuildingAppLive(force = false) {
 /* ── HIK-CONNECT CLOUD LIVE INVENTORY (5 DEVICES · 55 CHANNELS) ── */
 let HIKCONNECT_DATA = null;
 
+function _obsNum(v) {
+  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  if (v !== null && v !== undefined && v !== '' && typeof v !== 'boolean') {
+    const n = Number(v);
+    if (Number.isFinite(n)) return n;
+  }
+  return null;
+}
+function _fmtRatio(num, den) {
+  const a = _obsNum(num);
+  const b = _obsNum(den);
+  return (a === null || b === null) ? 'N/D' : `${a}/${b}`;
+}
 function renderHikConnectCameras() {
   const stripEl = document.getElementById('hikDevicesSummaryStrip');
   const tblEl = document.getElementById('hikChannelsTable');
   const badgeEl = document.getElementById('hikLiveBadge');
+  const camsBoxEl = document.getElementById('cams');
   const filterEl = document.getElementById('hikDeviceFilter');
   const selFilter = (filterEl && filterEl.value) || 'ALL';
 
-  if (!HIKCONNECT_DATA || !HIKCONNECT_DATA.ok) return;
+  if (!HIKCONNECT_DATA || !HIKCONNECT_DATA.ok) {
+    if (badgeEl) {
+      badgeEl.className = 'tag critical';
+      badgeEl.textContent = lang === 'es' ? 'HIK-CONNECT · NO DISPONIBLE (N/D)' : 'HIK-CONNECT · UNAVAILABLE (N/D)';
+    }
+    if (stripEl) stripEl.innerHTML = '<div class="muted" style="grid-column:1/-1;font-size:11.5px;padding:6px">N/D — fuente Hik-Connect no disponible en este momento.</div>';
+    if (tblEl) tblEl.innerHTML = '<div class="muted" style="font-size:11.5px;padding:6px">N/D — sin inventario de canales observado.</div>';
+    if (camsBoxEl) camsBoxEl.innerHTML = '';
+    const sbCam = document.getElementById('sbBadgeCameras');
+    if (sbCam) sbCam.textContent = 'N/D';
+    if (typeof renderAllCompaniesSummaryCards === 'function') renderAllCompaniesSummaryCards();
+    return;
+  }
   const sum = HIKCONNECT_DATA.summary || {};
   const devs = HIKCONNECT_DATA.devices || [];
   const chs = HIKCONNECT_DATA.channels || [];
+  const devRatio = _fmtRatio(sum.online_devices, sum.total_devices);
+  const chRatio = _fmtRatio(sum.live_signal_channels, sum.total_channels);
+  const isFreshLive = (HIKCONNECT_DATA.source === 'live' || HIKCONNECT_DATA.is_live === true) && !HIKCONNECT_DATA.is_stale && !HIKCONNECT_DATA.cached;
+  const syncStamp = HIKCONNECT_DATA.synced_at || HIKCONNECT_DATA.observed_at || '';
 
   if (badgeEl) {
+    badgeEl.className = isFreshLive ? 'tag ok' : 'tag medium';
+    const modeLbl = isFreshLive
+      ? (lang === 'es' ? 'EN VIVO' : 'LIVE')
+      : (lang === 'es' ? `CACHÉ${syncStamp ? ' · ' + syncStamp : ''}` : `CACHED${syncStamp ? ' · ' + syncStamp : ''}`);
     badgeEl.textContent = lang === 'es'
-      ? `HIK-CONNECT EN VIVO · ${sum.online_devices || 3}/${sum.total_devices || 5} EQUIPOS · ${sum.live_signal_channels || 53}/${sum.total_channels || 55} CANALES ONLINE`
-      : `HIK-CONNECT LIVE · ${sum.online_devices || 3}/${sum.total_devices || 5} DEVICES · ${sum.live_signal_channels || 53}/${sum.total_channels || 55} CHANNELS ONLINE`;
+      ? `HIK-CONNECT ${modeLbl} · ${devRatio} EQUIPOS · ${chRatio} CANALES ONLINE`
+      : `HIK-CONNECT ${modeLbl} · ${devRatio} DEVICES · ${chRatio} CHANNELS ONLINE`;
   }
 
   if (stripEl) {
@@ -6721,12 +6755,12 @@ function triggerArdenaPageAnimation() {
 }
 
 const ARDENA_PRESETS = {
-  all:      { pipe: 46, conv: 53, sla: 96.4, months: 621, nwVal: '53/55 Cámaras · 46 Leads', nwSub: '4,665 sesiones IA · 621 renders · 0 datos simulados' },
-  unitec:   { pipe: 25, conv: 8,  sla: 98.3, months: 193, nwVal: '4,665 Sesiones · 25 Tel', nwSub: '193 conversaciones reales · 155/157 Telegram (98.3%)' },
-  building: { pipe: 21, conv: 0,  sla: 100,  months: 621, nwVal: '21 Usuarios · 621 Renders IA', nwSub: '54 proyectos · 42 productos · $38.79 USD costo API' },
-  cameras:  { pipe: 55, conv: 53, sla: 96.4, months: 5,   nwVal: '53/55 Cámaras En Vivo (96.4%)', nwSub: '5 NVRs · 11.04 TB HDD · 2 Wi-Fi IDEO offline' },
-  espacios: { pipe: 45, conv: 45, sla: 100,  months: 45,  nwVal: '45/45 Cámaras Medellín (100%)', nwSub: 'Muelles 1–4 · Despachos · Planta Pick-In (10.04 TB)' },
-  saleinn:  { pipe: 46, conv: 8,  sla: 98.3, months: 25,  nwVal: '46 Contactos Verificados', nwSub: '25 leads UNITEC + 21 cuentas BuildingApp en vivo' }
+  all:      { pipe: 0, conv: 0, sla: 0, months: 0, nwVal: 'N/D', nwSub: 'Esperando telemetría observada' },
+  unitec:   { pipe: 0, conv: 0, sla: 0, months: 0, nwVal: 'N/D', nwSub: 'Consultar panel UNITEC USA' },
+  building: { pipe: 0, conv: 0, sla: 0, months: 0, nwVal: 'N/D', nwSub: 'Consultar panel BuildingApp' },
+  cameras:  { pipe: 0, conv: 0, sla: 0, months: 0, nwVal: 'N/D', nwSub: 'Consultar pestaña Cámaras' },
+  espacios: { pipe: 0, conv: 0, sla: 0, months: 0, nwVal: 'N/D', nwSub: 'Consultar operación Espacios' },
+  saleinn:  { pipe: 0, conv: 0, sla: 0, months: 0, nwVal: 'N/D', nwSub: 'Consultar pestaña Nexus CRM' }
 };
 
 function _syncRangeFill(inp) {
@@ -6747,42 +6781,39 @@ function updateArdenaSimulator() {
 
   [_syncRangeFill(pEl), _syncRangeFill(cEl), _syncRangeFill(sEl), _syncRangeFill(mEl)];
 
-  const contacts = parseInt(pEl.value || 46, 10);
-  const camsOnline = parseInt(cEl.value || 53, 10);
-  const sla = parseFloat(sEl.value || 96.4);
-  const renders = parseInt(mEl.value || 621, 10);
-
-  const greenPct = Math.max(15, Math.min(96, Math.round(sla)));
-  const orangePct = Math.max(4, 100 - greenPct);
-
+  const camsLive = (HIKCONNECT_DATA && HIKCONNECT_DATA.ok && HIKCONNECT_DATA.summary) ? HIKCONNECT_DATA.summary : null;
+  const cOnline = camsLive ? _obsNum(camsLive.live_signal_channels) : null;
+  const cTotal = camsLive ? _obsNum(camsLive.total_channels) : null;
   const setTxt = (id, v) => { const e = document.getElementById(id); if (e) e.textContent = v; };
-  setTxt('ardSimPipeLbl', `${contacts} verificados`);
-  setTxt('ardSimConvLbl', `${camsOnline}/55 (${Math.round((camsOnline / 55) * 1000) / 10}%)`);
-  setTxt('ardSimSlaLbl', `${sla}%`);
-  setTxt('ardSimMonthsLbl', `${renders} renders ($38.79 USD)`);
+  const cRatio = (cOnline !== null && cTotal !== null) ? `${cOnline}/${cTotal}` : 'N/D';
+  const cPct = (cOnline !== null && cTotal !== null && cTotal > 0) ? Math.round((cOnline / cTotal) * 1000) / 10 : null;
+  setTxt('ardSimPipeLbl', 'N/D');
+  setTxt('ardSimConvLbl', cPct !== null ? `${cRatio} (${cPct}%)` : 'N/D');
+  setTxt('ardSimSlaLbl', cPct !== null ? `${cPct}%` : 'N/D');
+  setTxt('ardSimMonthsLbl', 'N/D');
 
-  setTxt('ardSimMonthlyHero', `${camsOnline}/55 Cámaras · ${contacts} Contactos`);
-  setTxt('ardSimHorizonSub', `4,665 sesiones IA · ${renders} renders ($38.79 USD) · SLA ${sla}%`);
-  setTxt('ardSimBoxClosed', '4,665 (25 Tel)');
-  setTxt('ardSimBoxOpen', `${renders} ($38.79)`);
-  setTxt('ardSimBoxTotal', `${camsOnline}/55 (11.04 TB)`);
+  setTxt('ardSimMonthlyHero', cRatio !== 'N/D' ? `${cRatio} Cámaras` : 'N/D');
+  setTxt('ardSimHorizonSub', 'Sin valores predeterminados — solo datos observados');
+  setTxt('ardSimBoxClosed', 'N/D');
+  setTxt('ardSimBoxOpen', 'N/D');
+  setTxt('ardSimBoxTotal', cRatio);
 
   const gBar = document.getElementById('ardSimSplitGreen');
   const oBar = document.getElementById('ardSimSplitOrange');
-  if (gBar) gBar.style.width = greenPct + '%';
-  if (oBar) oBar.style.width = orangePct + '%';
-  setTxt('ardSimLegendGreen', `Conexiones Operativas En Vivo ${greenPct}%`);
-  setTxt('ardSimLegendOrange', `Alertas / Pendientes ${orangePct}% (2 Wi-Fi IDEO + 2 Esc. Fallidas)`);
+  if (gBar) gBar.style.width = (cPct !== null ? Math.max(0, Math.min(100, cPct)) : 0) + '%';
+  if (oBar) oBar.style.width = (cPct !== null ? Math.max(0, 100 - cPct) : 0) + '%';
+  setTxt('ardSimLegendGreen', cPct !== null ? `Cámaras Online ${cPct}%` : 'Cámaras Online: N/D');
+  setTxt('ardSimLegendOrange', cPct !== null ? `Cámaras Offline ${(100 - cPct).toFixed(1)}%` : 'Alertas: N/D');
 
   const chartEl = document.getElementById('ardSimBarChart');
   if (chartEl) {
     const livePillars = [
-      { label: 'UNITEC', val: '4,665', hTotal: 92, hGreen: 90 },
-      { label: 'Leads Tel', val: '25', hTotal: 64, hGreen: 62 },
-      { label: 'Telegram', val: '98.3%', hTotal: 94, hGreen: 92 },
-      { label: 'Renders IA', val: String(renders), hTotal: 88, hGreen: 88 },
-      { label: 'CCTV Vivo', val: `${camsOnline}/55`, hTotal: 95, hGreen: Math.round(95 * (camsOnline / 55)) },
-      { label: 'Discos NVR', val: '11.0TB', hTotal: 86, hGreen: 86 }
+      { label: 'UNITEC', val: 'N/D', hTotal: 92, hGreen: 0 },
+      { label: 'Leads Tel', val: 'N/D', hTotal: 64, hGreen: 0 },
+      { label: 'Telegram', val: 'N/D', hTotal: 94, hGreen: 0 },
+      { label: 'Renders IA', val: 'N/D', hTotal: 88, hGreen: 0 },
+      { label: 'CCTV', val: cRatio, hTotal: 95, hGreen: cPct !== null ? Math.round(95 * (cPct / 100)) : 0 },
+      { label: 'Discos NVR', val: 'N/D', hTotal: 86, hGreen: 0 }
     ];
     chartEl.innerHTML = livePillars.map(p => `
       <div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:4px">
@@ -6803,7 +6834,7 @@ function syncArdenaSidebarAndBreadcrumb() {
   const nwSub = document.getElementById('sbNetWorthSub');
   const nwLbl = document.getElementById('sbNetWorthLbl');
   if (nwLbl) nwLbl.textContent = cur === 'all' ? 'Telemetría Real En Vivo (Cero Mock)' : `En Vivo · ${coMeta.name}`;
-  if (nwVal) nwVal.textContent = preset.nwVal || '53/55 Cámaras · 46 Leads';
+  if (nwVal) nwVal.textContent = preset.nwVal || 'N/D';
   if (nwSub) nwSub.textContent = preset.nwSub;
 
   const bcRoot = document.getElementById('ardenaBreadcrumbRoot');
@@ -6874,60 +6905,81 @@ function switchArdenaSubPill(mode) {
 function renderAllCompaniesSummaryCards() {
   const grid = document.getElementById('allCompaniesSummaryGrid');
   if (!grid) return;
+  const bd = (typeof window._ljCsuiteData === 'object' && window._ljCsuiteData && window._ljCsuiteData.ok) ? window._ljCsuiteData : null;
+  const lenses = (bd && bd.lenses) || {};
+  const cfo = lenses.cfo || {}, crm = lenses.crm || {}, cmo = lenses.cmo || {}, cto = lenses.cto || {};
+  const ba = cfo.buildingapp || {}, uf = cmo.unitec_funnel || {}, cams = cto.cameras || {};
+  const hikSum = (HIKCONNECT_DATA && HIKCONNECT_DATA.ok && HIKCONNECT_DATA.summary) ? HIKCONNECT_DATA.summary : null;
+  const cOnline = _obsNum(hikSum ? hikSum.live_signal_channels : cams.live_signal_channels);
+  const cTotal = _obsNum(hikSum ? hikSum.total_channels : cams.total_channels);
+  const cPct = _obsNum(cams.uptime_pct);
+  const cIsLive = (HIKCONNECT_DATA && HIKCONNECT_DATA.ok && (HIKCONNECT_DATA.source === 'live' || HIKCONNECT_DATA.is_live === true) && !HIKCONNECT_DATA.is_stale && !HIKCONNECT_DATA.cached) || (cams.is_live === true && !cams.is_stale);
+  const cMode = (cOnline === null || cTotal === null) ? 'N/D' : (cIsLive ? 'EN VIVO' : 'CACHÉ');
+  const uSes = _obsNum(uf.total_raw !== undefined ? uf.total_raw : uf.total_sessions);
+  const uTel = _obsNum(uf.contacts_phone_all_time);
+  const bUsers = _obsNum(ba.members_total);
+  const bGen = _obsNum(ba.generations_total);
+  const bCost = _obsNum(ba.cost_total_usd);
+  const nxLeads = _obsNum(crm.leads_activos);
   const summaryCards = [
     {
       id: 'unitec',
       icon: '🏛️',
       name: 'UNITEC USA',
-      badge: '4,665 Sesiones · 25 Tel',
+      badge: (uSes !== null || uTel !== null) ? `${uSes !== null ? uSes.toLocaleString('en-US') : 'N/D'} Ses · ${uTel !== null ? uTel : 'N/D'} Tel` : 'N/D',
+      tagCls: (uSes !== null || uTel !== null) ? 'ok' : 'medium',
       color: '#00e5ff',
-      rev: '$0 (Sin ERP conectado)',
-      pipe: '193 Conv · 98.3% SLA',
-      summary: 'Recepcionista IA Front-Desk en vivo · 193 conversaciones reales · 101 handoffs · 155/157 Telegram · 8/8 cámaras Miami activas.',
+      rev: cfo.erp_connected ? fmtUsd(cfo.erp_revenue_usd) : 'Sin ERP conectado',
+      pipe: _obsNum(uf.real_interactions) !== null ? `${uf.real_interactions} Conv reales` : 'N/D',
+      summary: 'Métricas tomadas únicamente del último snapshot de Firestore UNITEC (N/D si no hay conexión).',
       pdfUrl: '/api/reports/company_daily/html?company=unitec'
     },
     {
       id: 'building',
       icon: '🏗️',
       name: 'Building Innovation',
-      badge: '21 Usuarios · 621 IA',
+      badge: (bUsers !== null || bGen !== null) ? `${bUsers !== null ? bUsers : 'N/D'} Usuarios · ${bGen !== null ? bGen : 'N/D'} IA` : 'N/D',
+      tagCls: (bUsers !== null || bGen !== null) ? 'ok' : 'medium',
       color: '#feca57',
-      rev: '$38.79 USD Costo API',
-      pipe: '54 Proyectos · 42 Prod',
-      summary: '621 renders arquitectónicos IA (519 Gemini 2.5 Pro + 102 Gemini 3.1 Flash · 100% éxito) · GA4 #543661675 activo.',
+      rev: bCost !== null ? `$${bCost.toFixed(2)} USD Costo API` : 'N/D',
+      pipe: _obsNum(ba.projects_total) !== null ? `${ba.projects_total} Proyectos` : 'N/D',
+      summary: 'Resumen dinámico de BuildingApp AI (Firestore building-app-1212e). Valores ausentes aparecen como N/D.',
       pdfUrl: '/api/reports/company_daily/html?company=building'
     },
     {
       id: 'cameras',
       icon: '📹',
-      name: '55 Cámaras CCTV',
-      badge: '53/55 En Vivo (96.4%)',
+      name: 'Cámaras CCTV',
+      badge: (cOnline !== null && cTotal !== null) ? `${cOnline}/${cTotal} ${cMode}${cPct !== null ? ' (' + cPct + '%)' : ''}` : 'N/D',
+      tagCls: cMode === 'EN VIVO' ? 'ok' : 'medium',
       color: '#2e8b57',
-      rev: '11.04 TB HDD',
-      pipe: '5 Grabadores NVR',
-      summary: 'USA Miami (8/8), Planta Pick-In (16/16), Espacios Importados (29/29) 100% online. 2 cámaras Wi-Fi IDEO offline por reconectar.',
+      rev: _obsNum(cams.storage_tb) !== null ? `${cams.storage_tb} TB HDD` : 'N/D',
+      pipe: _obsNum(hikSum ? hikSum.total_devices : cams.total_devices) !== null ? `${hikSum ? hikSum.total_devices : cams.total_devices} Grabadores` : 'N/D',
+      summary: cMode === 'N/D' ? 'Sin telemetría de cámaras observada en este momento.' : `Estado reportado como ${cMode} desde Hik-Connect; abrir Cámaras para ver detalle.`,
       pdfUrl: '/api/cameras/report.pdf?lang=es'
     },
     {
       id: 'espacios',
       icon: '🏭',
       name: 'Espacios Importados',
-      badge: '45/45 Cámaras (100%)',
+      badge: cMode === 'N/D' ? 'N/D' : `${cMode} · Medellín`,
+      tagCls: 'medium',
       color: '#7c6cff',
-      rev: '$0 (Sin ERP conectado)',
-      pipe: '10.04 TB Grabando',
-      summary: 'Operación logística en Medellín · Muelles de carga 1–4, Despachos y Planta Pick-In al 100% (45/45 cámaras) · Departamento ERP vacío.',
+      rev: 'Sin ERP conectado',
+      pipe: 'Agenda en mc.db',
+      summary: 'Operación logística en Medellín · Abrir pestaña Espacios o Cámaras para conteos observados más recientes.',
       pdfUrl: '/api/report.pdf?company=espacios&lang=es'
     },
     {
       id: 'saleinn',
       icon: '💼',
       name: 'Nexus CRM (Contactos)',
-      badge: '46 Contactos Reales',
+      badge: nxLeads !== null ? `${nxLeads} Leads activos` : 'N/D',
+      tagCls: nxLeads !== null ? 'ok' : 'medium',
       color: '#ff6b81',
-      rev: '25 Leads UNITEC',
-      pipe: '21 Cuentas Building',
-      summary: '46 contactos verificados en bases de datos reales + tareas y citas en mc.db. Embudo IndexedDB externo vacío (0 datos falsos).',
+      rev: _obsNum(crm.cotizacion_count) !== null ? `${crm.cotizacion_count} Cotiz.` : 'N/D',
+      pipe: _obsNum(crm.ventas_cerradas_total_usd) !== null ? `$${Number(crm.ventas_cerradas_total_usd).toLocaleString('en-US')}` : 'N/D',
+      summary: 'Datos sincronizados desde Task-Nexus-manager-upgraded (Firestore); sin valores fijos.',
       pdfUrl: '/api/report.pdf?company=saleinn&lang=es'
     }
   ];
@@ -6936,7 +6988,7 @@ function renderAllCompaniesSummaryCards() {
       <div>
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px">
           <strong style="font-size:14px;color:var(--txt)">${c.icon} ${c.name}</strong>
-          <span class="tag ok" style="font-size:9.5px">${c.badge}</span>
+          <span class="tag ${c.tagCls}" style="font-size:9.5px">${c.badge}</span>
         </div>
         <div style="display:flex;gap:10px;font-size:11.5px;margin-bottom:6px;color:var(--acc);font-weight:800">
           <span>📊 ${c.rev}</span>
@@ -8130,11 +8182,11 @@ setTimeout(() => {
     const isEn = (l === 'en');
     return {
       text: isEn
-        ? 'Hello Juan. You are in the Minimalist Super Assistant (Voice & Text Only · 100% Real Live Data, Zero Mock Data). I see all live connections, tasks, projects, staff, and company departments ("arms and legs"): UNITEC USA (4,665 sessions · 25 phone leads · 98.3% Telegram SLA · 8/8 Miami cameras), Building Innovation (21 users · 621 AI renders · $38.79 USD cost), 55 CCTV Cameras (53/55 online · 2 Wi-Fi IDEO offline), Espacios Importados (45/45 Medellín cameras online), and Nexus CRM (46 verified contacts). Detailed reports are dispatched twice daily (08:00 AM & 06:00 PM) and reminders are sent via Email and Telegram. You can also teach me about the company by saying "learn that...".'
-        : 'Hola Juan. Estás en el Super Asistente Minimalista (Solo Voz y Texto · 100% Datos Reales En Vivo, Cero Datos Simulados). Veo todas tus conexiones, tareas, proyectos, personal y departamentos («brazos y piernas») en tiempo real: UNITEC USA (4,665 sesiones · 25 leads con teléfono · 98.3% SLA Telegram · 8/8 cámaras Miami), Building Innovation (21 usuarios · 621 renders IA · $38.79 USD costo), 55 Cámaras CCTV (53/55 en vivo · 2 Wi-Fi IDEO desconectadas), Espacios Importados (45/45 cámaras Medellín en vivo) y Nexus CRM (46 contactos verificados). Envío reportes detallados 2 veces al día (08:00 AM y 06:00 PM) y recordatorios por Correo y Telegram. También puedes enseñarme diciendo «aprende que...».',
+        ? 'Hello Juan. You are in the Minimalist Super Assistant (Voice & Text Only). Ask for any company, camera status, email, task, or report — I pull observed data from your connected services and show N/D when a source is unavailable.'
+        : 'Hola Juan. Estás en el Super Asistente Minimalista (Solo Voz y Texto). Pregúntame por cualquier empresa, cámaras, correos, tareas o reportes — consulto los datos observados de tus servicios y muestro N/D cuando una fuente no está disponible.',
       meta: {
         badge: isEn ? '100% LIVE DATA · 2X/DAY REPORTS · ZERO MOCK' : '100% DATOS EN VIVO · REPORTES 2X/DÍA · CERO MOCK',
-        sources: isEn ? ['mc.db', 'Firestore Live', 'Hik-Connect 53/55', 'Email + Telegram 2x/Day', 'Company Learning'] : ['mc.db', 'Firestore En Vivo', 'Hik-Connect 53/55', 'Email + Telegram 2x/Día', 'Aprendizaje Empresa'],
+        sources: isEn ? ['mc.db', 'Firestore', 'Hik-Connect (N/D if offline)', 'Email + Telegram', 'Company Learning'] : ['mc.db', 'Firestore', 'Hik-Connect (N/D sin conexión)', 'Email + Telegram', 'Aprendizaje Empresa'],
         isWelcome: true
       }
     };
@@ -8558,7 +8610,7 @@ setTimeout(() => {
       </div>`;
     return {
       title: '⚙️ Infraestructura CCTV, Control Planta & Router IA',
-      sub: `${(cto.cameras||{}).live_signal_channels||0}/${(cto.cameras||{}).total_channels||55} canales activos · ${br.individuals_tracked||0} personas rastreadas`,
+      sub: `${_fmtRatio((cto.cameras||{}).live_signal_channels, (cto.cameras||{}).total_channels)} canales · ${br.individuals_tracked ?? 'N/D'} personas rastreadas`,
       primary: svgSites,
       secondary: secHtml
     };
@@ -8609,7 +8661,7 @@ setTimeout(() => {
       ];
     } else if (_activeLens === 'cto') {
       miniStats = [
-        {k:'Cámaras Online', v: `${cto.cameras?.live_signal_channels||0}/${cto.cameras?.total_channels||55}`},
+        {k:'Cámaras Online', v: _fmtRatio(cto.cameras?.live_signal_channels, cto.cameras?.total_channels)},
         {k:'IDEO Wi-Fi', v: `${cto.cameras?.offline_channels||0} Offline`},
         {k:'Personas sin Nombre', v: String(cto.breaks?.pending_id_count||0)},
         {k:'Alertas Watchdog', v: String(cto.watchdog_count||0)}
@@ -8619,7 +8671,7 @@ setTimeout(() => {
         {k:'Salud Ejecutiva', v: `${d.health_score||0} / 100`},
         {k:'EV Ponderado CRM', v: fmtUsd(cfo.nexus_weighted_ev_usd)},
         {k:'BuildingApp Logins Hoy', v: `${cfo.buildingapp?.customer_logins_today||0} (${cfo.buildingapp?.generations_today||0} IA)`},
-        {k:'Cámaras En Vivo', v: `${cto.cameras?.live_signal_channels||0}/${cto.cameras?.total_channels||55}`}
+        {k: (cto.cameras?.is_live === true && !cto.cameras?.is_stale) ? 'Cámaras En Vivo' : 'Cámaras (Caché/N/D)', v: _fmtRatio(cto.cameras?.live_signal_channels, cto.cameras?.total_channels)}
       ];
     }
     const msEl = document.getElementById('csLensMetrics');
@@ -8699,64 +8751,94 @@ setTimeout(() => {
     fetch('/api/ceo/csuite_intelligence?ai=1' + (force ? '&refresh=1' : ''))
       .then(r => r.json())
       .then(d => {
-        if (!d || !d.ok) return;
+        const clearAllObs = (msg) => {
+          window._ljCsuiteData = null;
+          setText('csSyncTs', msg);
+          ['sbBadgeUnitec','sbBadgeBuilding','sbBadgeCameras','sbBadgeEspacios','sbBadgeNexus','sbNetWorthVal','ardSimMonthlyHero','csKpiCamVal'].forEach(id => setText(id, 'N/D'));
+          setText('sbNetWorthSub', msg);
+          setText('csKpiCamBadge', 'N/D');
+          setText('csKpiCamSub', 'Sin datos observados');
+          if (typeof renderAllCompaniesSummaryCards === 'function') renderAllCompaniesSummaryCards();
+        };
+        if (!d || !d.ok) { clearAllObs('Telemetría no disponible (N/D)'); return; }
         _boardroomData = d;
+        window._ljCsuiteData = d;
         const cfo = d.lenses.cfo || {}, crm = d.lenses.crm || {}, cmo = d.lenses.cmo || {}, cto = d.lenses.cto || {};
         const ba = cfo.buildingapp || {}, uf = cmo.unitec_funnel || {}, cams = cto.cameras || {}, br = cto.breaks || {};
 
-        setText('csHealthBadge', `SALUD EJECUTIVA: ${d.health_score}/100`);
-        setText('csHeadline', `👑 ${d.narratives?.headline || d.ceo_name}`);
-        setText('csSyncTs', `Actualizado ${d.generated_at || ''} · Datos 100% verificados`);
+        const obs = (v) => (typeof v === 'number' && Number.isFinite(v)) ? v : ((v !== null && v !== undefined && v !== '' && typeof v !== 'boolean' && Number.isFinite(Number(v))) ? Number(v) : null);
+        const obsStr = (v, suffix = '') => { const n = obs(v); return n === null ? 'N/D' : `${n}${suffix}`; };
+        const obsRatio = (a, b) => { const x = obs(a), y = obs(b); return (x === null || y === null) ? 'N/D' : `${x}/${y}`; };
+        const camIsLive = (cams.is_live === true || cams.source === 'live') && !cams.is_stale && !cams.cached;
+        const camTag = obs(cams.live_signal_channels) === null ? 'N/D' : (camIsLive ? 'en vivo' : 'caché');
 
-        const llmPrimary = ((cto.llm && cto.llm.primary_chain) || ['gemini-3-flash-preview'])[0];
+        setText('csHealthBadge', obs(d.health_score) !== null ? `SALUD EJECUTIVA: ${d.health_score}/100` : 'SALUD EJECUTIVA: N/D');
+        setText('csHeadline', `👑 ${d.narratives?.headline || d.ceo_name || 'CEO'}`);
+        setText('csSyncTs', `Actualizado ${d.generated_at || 'N/D'} · Solo datos observados`);
+
+        const llmPrimary = ((cto.llm && cto.llm.primary_chain) || ['N/D'])[0];
         const ollamaUp = (cto.llm && cto.llm.ollama && cto.llm.ollama.reachable);
         setText('csRouterBadge', `IA: ${llmPrimary}${ollamaUp ? ' + Ollama OK' : ''}`);
 
-        // 5 Calm KPI Cards
+        // 5 Calm KPI Cards (zero fabricated fallbacks; explicit 0 preserved!)
         setText('csKpiCfoBadge', cfo.erp_connected ? 'ERP ON' : 'SIN ERP');
-        setText('csKpiCfoVal', `${fmtUsd(cfo.erp_revenue_usd)} ERP`);
-        setText('csKpiCfoSub', `EV CRM ${fmtUsd(cfo.nexus_weighted_ev_usd)} · $${Number(ba.cost_total_usd||0).toFixed(2)} IA`);
+        setText('csKpiCfoVal', obs(cfo.erp_revenue_usd) !== null ? `${fmtUsd(cfo.erp_revenue_usd)} ERP` : 'N/D ERP');
+        setText('csKpiCfoSub', `EV CRM ${obs(cfo.nexus_weighted_ev_usd) !== null ? fmtUsd(cfo.nexus_weighted_ev_usd) : 'N/D'} · ${obs(ba.cost_total_usd) !== null ? '$' + Number(ba.cost_total_usd).toFixed(2) : 'N/D'} IA`);
         const spCfo = document.getElementById('csSparkCfo');
-        if (spCfo) spCfo.innerHTML = svgSparkline((cfo.pipeline_stage_ev||[]).map(x => x.ev_usd), '#2e8b57');
+        const cfoSeries = (cfo.pipeline_stage_ev || []).map(x => obs(x.ev_usd)).filter(v => v !== null);
+        if (spCfo) spCfo.innerHTML = cfoSeries.length > 1 ? svgSparkline(cfoSeries, '#2e8b57') : '<span class="muted" style="font-size:10px">N/D</span>';
 
-        setText('csKpiCrmBadge', `${crm.leads_activos||0} LEADS`);
-        setText('csKpiCrmVal', `${fmtUsd(crm.ventas_cerradas_total_usd)} Cerrado`);
-        setText('csKpiCrmSub', `${crm.cotizacion_count||0} cotizaciones (${fmtUsd(crm.cotizacion_usd)})`);
+        setText('csKpiCrmBadge', `${obsStr(crm.leads_activos)} LEADS`);
+        setText('csKpiCrmVal', obs(crm.ventas_cerradas_total_usd) !== null ? `${fmtUsd(crm.ventas_cerradas_total_usd)} Cerrado` : 'N/D');
+        setText('csKpiCrmSub', `${obsStr(crm.cotizacion_count)} cotizaciones (${obs(crm.cotizacion_usd) !== null ? fmtUsd(crm.cotizacion_usd) : 'N/D'})`);
         const spCrm = document.getElementById('csSparkCrm');
-        if (spCrm) spCrm.innerHTML = svgSparkline([18, 22, 24, 21, 25, 28, Math.round((crm.nexus_weighted_ev_usd||cfo.nexus_weighted_ev_usd||50000)/1000)], '#0ea5e9');
+        const crmSeries = Array.isArray(crm.trend_points) ? crm.trend_points.map(obs).filter(v => v !== null) : [];
+        if (spCrm) spCrm.innerHTML = crmSeries.length > 1 ? svgSparkline(crmSeries, '#0ea5e9') : '<span class="muted" style="font-size:10px">N/D</span>';
 
-        setText('csKpiCmoBadge', `${uf.real_interaction_rate_pct||0}% REAL`);
-        setText('csKpiCmoVal', `${uf.abandon_rate_pct||0}% Abandono`);
-        const topSkuClean = (((cmo.demand?.top_materials||[])[0]?.name || 'WPC').replace(/\s*\(\d+\)\s*$/g, '')).slice(0, 20);
-        setText('csKpiCmoSub', `${uf.contacts_phone_all_time||0} teléfonos · Top: ${topSkuClean}`);
+        setText('csKpiCmoBadge', `${obsStr(uf.real_interaction_rate_pct, '%')} REAL`);
+        setText('csKpiCmoVal', `${obsStr(uf.abandon_rate_pct, '%')} Abandono`);
+        const topSkuClean = (((cmo.demand?.top_materials || [])[0]?.name || 'N/D').replace(/\s*\(\d+\)\s*$/g, '')).slice(0, 20);
+        setText('csKpiCmoSub', `${obsStr(uf.contacts_phone_all_time)} teléfonos · Top: ${topSkuClean}`);
         const spCmo = document.getElementById('csSparkCmo');
-        if (spCmo) spCmo.innerHTML = svgSparkline([uf.total_raw||4665, uf.greeting_only||2122, uf.real_interactions||213, uf.human_assigned||55, uf.contacts_phone_all_time||29], '#8b5cf6');
+        const cmoSeries = [obs(uf.total_raw), obs(uf.greeting_only), obs(uf.real_interactions), obs(uf.human_assigned), obs(uf.contacts_phone_all_time)].filter(v => v !== null);
+        if (spCmo) spCmo.innerHTML = cmoSeries.length > 1 ? svgSparkline(cmoSeries, '#8b5cf6') : '<span class="muted" style="font-size:10px">N/D</span>';
 
-        setText('csKpiAiBadge', `${ba.success_rate_pct||0}% ÉXITO`);
-        setText('csKpiAiVal', `${ba.generations_total||0} IA (${ba.generations_today||0} hoy)`);
-        setText('csKpiAiSub', `${ba.members_total||0} cuentas · ${ba.customer_logins_today||0} logins · Ahorro $${Number(ba.openai_to_gemini_savings_usd||0).toFixed(2)}`);
+        setText('csKpiAiBadge', `${obsStr(ba.success_rate_pct, '%')} ÉXITO`);
+        setText('csKpiAiVal', obs(ba.generations_total) !== null ? `${ba.generations_total} IA (${obsStr(ba.generations_today)} hoy)` : 'N/D');
+        setText('csKpiAiSub', `${obsStr(ba.members_total)} cuentas · ${obsStr(ba.customer_logins_today)} logins · Ahorro ${obs(ba.openai_to_gemini_savings_usd) !== null ? '$' + Number(ba.openai_to_gemini_savings_usd).toFixed(2) : 'N/D'}`);
         const spAi = document.getElementById('csSparkAi');
-        if (spAi) spAi.innerHTML = svgSparkline([12, 24, 41, 68, 95, 132, ba.generations_total||180], '#f59e0b');
+        const aiSeries = Array.isArray(ba.trend_points) ? ba.trend_points.map(obs).filter(v => v !== null) : [];
+        if (spAi) spAi.innerHTML = aiSeries.length > 1 ? svgSparkline(aiSeries, '#f59e0b') : '<span class="muted" style="font-size:10px">N/D</span>';
 
-        setText('csKpiCamBadge', `${cams.uptime_pct||0}%`);
-        setText('csKpiCamVal', `${cams.live_signal_channels||0}/${cams.total_channels||55} Cámaras`);
-        setText('csKpiCamSub', `${cams.offline_channels||0} IDEO offline · ${br.all_break_minutes_total||0}m pausas hoy`);
+        const camRatio = obsRatio(cams.live_signal_channels, cams.total_channels);
+        setText('csKpiCamBadge', obs(cams.uptime_pct) !== null ? `${cams.uptime_pct}% (${camTag.toUpperCase()})` : 'N/D');
+        setText('csKpiCamVal', camRatio !== 'N/D' ? `${camRatio} Cámaras` : 'N/D');
+        setText('csKpiCamSub', `${obsStr(cams.offline_channels)} offline · ${obsStr(br.all_break_minutes_total, 'm')} pausas hoy`);
         const spCam = document.getElementById('csSparkCam');
-        if (spCam) spCam.innerHTML = svgSparkline([53, 53, 52, 53, 53, 53, cams.live_signal_channels||53], '#10b981');
+        const camSeries = Array.isArray(cams.trend_points) ? cams.trend_points.map(obs).filter(v => v !== null) : [];
+        if (spCam) spCam.innerHTML = camSeries.length > 1 ? svgSparkline(camSeries, '#10b981') : '<span class="muted" style="font-size:10px">N/D</span>';
 
-        // Hydrate Sidebar & Legacy Badges to prevent stale hardcoded counts
-        setText('sbBadgeUnitec', `${uf.contacts_phone_all_time||29} Tel`);
-        setText('sbBadgeBuilding', `${ba.generations_total||180} IA`);
-        setText('sbBadgeCameras', `${cams.live_signal_channels||53}/${cams.total_channels||55}`);
-        setText('sbBadgeNexus', `${crm.leads_activos||12} Leads`);
-        setText('sbNetWorthVal', `${Number(uf.total_sessions||4718).toLocaleString('en-US')} Ses · ${ba.generations_total||180} IA`);
-        setText('sbNetWorthSub', `${cams.live_signal_channels||53}/${cams.total_channels||55} cámaras en vivo · Cero datos inventados`);
-        setText('ardSimMonthlyHero', `${cams.live_signal_channels||53}/${cams.total_channels||55} Cám · ${ba.generations_total||180} IA · ${crm.leads_activos||12} Leads`);
+        // Hydrate Sidebar & Legacy Badges strictly from observed values (0 preserved, missing -> N/D)
+        const uTel = obs(uf.contacts_phone_all_time);
+        const uSes = obs(uf.total_sessions !== undefined ? uf.total_sessions : uf.total_raw);
+        const bGen = obs(ba.generations_total);
+        const cLeads = obs(crm.leads_activos);
+        setText('sbBadgeUnitec', uTel !== null ? `${uTel} Tel` : 'N/D');
+        setText('sbBadgeBuilding', bGen !== null ? `${bGen} IA` : 'N/D');
+        setText('sbBadgeCameras', camRatio);
+        setText('sbBadgeNexus', cLeads !== null ? `${cLeads} Leads` : 'N/D');
+        setText('sbNetWorthVal', `${uSes !== null ? uSes.toLocaleString('en-US') : 'N/D'} Ses · ${bGen !== null ? bGen : 'N/D'} IA`);
+        setText('sbNetWorthSub', camRatio !== 'N/D' ? `${camRatio} cámaras (${camTag})` : 'Sin telemetría de cámaras');
+        setText('ardSimMonthlyHero', `${camRatio} Cám · ${bGen !== null ? bGen : 'N/D'} IA · ${cLeads !== null ? cLeads : 'N/D'} Leads`);
 
         renderActiveLens();
+        if (typeof renderAllCompaniesSummaryCards === 'function') renderAllCompaniesSummaryCards();
       })
       .catch(() => {
+        window._ljCsuiteData = null;
         setText('csSyncTs', 'Error temporal consultando /api/ceo/csuite_intelligence');
+        ['sbBadgeUnitec','sbBadgeBuilding','sbBadgeCameras','sbBadgeEspacios','sbBadgeNexus','sbNetWorthVal','ardSimMonthlyHero','csKpiCamVal'].forEach(id => setText(id, 'N/D'));
+        setText('sbNetWorthSub', 'Error consultando telemetría');
       });
   };
 
@@ -8767,7 +8849,7 @@ setTimeout(() => {
   }
 })();
 </script>
-<script src="/widgets/ceo-splash-3d.js?v=20261220c"></script>
+<script src="/widgets/ceo-splash-3d.js?v=20261220d"></script>
 <script src="/widgets/live-review-beacon.js?v=1"></script>
 <style id="lj5themes">
 html[data-theme="swiss"]:root,html[data-theme="swiss"] body,html[data-theme="swiss"] body.ardena-light-glass{--bg:#f5f6f8 !important;--panel:#ffffff !important;--panel2:#f8f9fb !important;--panel3:#eef1f5 !important;--inset:#eef1f5 !important;--hair:rgba(15,23,42,.12) !important;--txt:#0f172a !important;--txt2:#334155 !important;--dim:#475569 !important;--acc:#0284c7 !important;--ok:#059669 !important;--warn:#d97706 !important;--crit:#dc2626 !important;--onacc:#ffffff !important;--hdr:rgba(255,255,255,.96) !important;--acc2:#0284c7 !important;--nav:rgba(255,255,255,.96) !important;--vio:#eef1f5 !important;}
@@ -9292,12 +9374,12 @@ code,pre,.lj-kbd{font-family:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,
   else window.loadCameraCvDeepPanel();
 })();
 </script>
-<script src="/widgets/spark-copilot.js?v=20261220c"></script>
-<script src="/widgets/clean-workspace-ui.js?v=20261220c"></script>
+<script src="/widgets/spark-copilot.js?v=20261220d"></script>
+<script src="/widgets/clean-workspace-ui.js?v=20261220d"></script>
 <script src="/widgets/yellow-note-and-web-skill.js?v=20261216a"></script>
 <script>
 (function(){
-  var CUR_VER = '20261220c';
+  var CUR_VER = '20261220d';
   window.__LJ_BUILD_VER = CUR_VER;
   function _checkPortalBuild(){
     try {

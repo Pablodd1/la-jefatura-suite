@@ -1179,6 +1179,7 @@ def _dispatch_to_channel(channel: str, target: str, message: str, company: str =
             ok = bool(r_sms.get("ok", False))
             dispatch_status = str(r_sms.get("status") or ("accepted" if ok else "failed"))
             gw = r_sms.get("gateway") or {}
+            extra["outbound_id"] = r_sms.get("id")
             extra["delivery_confirmed"] = bool(r_sms.get("delivery_confirmed", False))
             summary = (
                 f"SMS {'entregado' if dispatch_status == 'delivered' else 'aceptado'} vía {gw.get('provider', 'telnyx')} a {target_name} ({phone})."
@@ -1289,8 +1290,23 @@ def _dispatch_to_channel(channel: str, target: str, message: str, company: str =
             company=company,
             summary=summary,
             kind=ch,
+            entity_id=str(extra.get("outbound_id") or ""),
             create_pending_task=True,
         )
+        if ch == "sms" and extra.get("outbound_id") and mon.get("followup_id"):
+            try:
+                import text_messaging
+                link_res = text_messaging.link_sms_followup(
+                    int(extra["outbound_id"]),
+                    str(mon["followup_id"]),
+                    reminder_id=str(mon.get("reminder_id") or ""),
+                )
+                extra["followup_link"] = link_res
+                if link_res.get("reconciled_failed"):
+                    final_status = "failed"
+                    ok = False
+            except Exception as _lnk_e:
+                extra["followup_link"] = {"ok": False, "error": str(_lnk_e)}
         extra.update(mon)
     return {"ok": ok, "status": final_status, "channel": ch, "target": target_name, "summary": summary, **extra}
 
@@ -1596,14 +1612,23 @@ def handle_item_action(body: dict) -> dict:
                 ex_st = str(existing_idem[0] or "").lower()
                 stored_raw = existing_idem[1] or ""
                 ex_fp = str(existing_idem[2] or "")
-                if ex_fp and ex_fp != req_fp:
+                if (not ex_fp) or (ex_fp != req_fp):
                     c.rollback()
+                    prev_summary = ""
+                    if stored_raw:
+                        try:
+                            prev_obj = _json.loads(stored_raw)
+                            prev_summary = str(prev_obj.get("summary") or prev_obj.get("error") or prev_obj.get("status") or "")
+                        except Exception:
+                            prev_summary = ""
                     return {
                         "ok": False,
                         "conflict": True,
                         "action": "conflict",
                         "status": "conflict",
-                        "error": "idempotency_key_payload_mismatch",
+                        "error": "idempotency_key_unverified_legacy" if not ex_fp else "idempotency_key_payload_mismatch",
+                        "previous_status": ex_st,
+                        "previous_summary": prev_summary,
                         "idempotency_key": idem_key,
                     }
                 if ex_st in ("in_flight", "sent", "accepted", "delivered"):
@@ -2326,9 +2351,11 @@ def handle_live_turn(command: str, channel: str = "chat", lang: str = "es", samp
     target_co = classified.get("company") or _detect_company(cmd)
     if target_co == "all":
         target_co = _detect_company(cmd)
+    import outbound_auth as _oa
+    cmd_head_clean, cmd_body_verbatim = _oa.split_instruction_and_body(cmd)
     tc = classified.get("target_contact") or {}
     tc_clean_name = str(tc.get("name") or "").split("(")[0].strip()
-    tc_hint = " ".join(x for x in (cmd, tc_clean_name, str(tc.get("email") or ""), str(tc.get("phone") or "")) if x)
+    tc_hint = " ".join(x for x in (cmd_head_clean, tc_clean_name, str(tc.get("email") or "")) if x)
 
     if intent == "autofill_calendar":
         import unified_life_os
@@ -2604,82 +2631,92 @@ def handle_live_turn(command: str, channel: str = "chat", lang: str = "es", samp
         t_args = classified.get("text") or {}
         contact = _resolve_contact(tc_hint)
         t_to = str(t_args.get("to") or "").strip()
-        if t_to and (len(re.sub(r"\D", "", t_to)) >= 7 or t_to.startswith("@")):
-            contact["phone"] = t_to
-            contact["resolved"] = True
-            contact["source"] = "llm_to"
-        explicit_group = (not contact.get("phone")) and bool(
-            re.search(r"\b(al\s+grupo|to\s+the\s+group|to\s+everyone|a\s+todos|al\s+equipo|to\s+the\s+team|team\s+group|grupo\s+general)\b", low)
+        auth = _oa.authorize_message_dispatch(
+            cmd,
+            classified_channel=str(t_args.get("channel") or ""),
+            classified_to=t_to,
+            contact_info=contact,
+            draft_only_flag=t_args.get("draft_only"),
+            default_channel="whatsapp",
         )
-        if explicit_group and not contact.get("phone"):
-            contact["name"] = "Equipo Ejecutivo (@Pegantebot)" if contact.get("source") == "unresolved" else (contact.get("name") or "Equipo Ejecutivo (@Pegantebot)")
-            contact["phone"] = "8897658040"
-            contact["resolved"] = True
-        t_cname = str(t_args.get("contact_name") or "").strip()
-        if t_cname and not contact.get("phone") and not contact.get("resolved") and (explicit_group or "equipo ejecutivo" not in t_cname.lower()):
-            contact["name"] = t_cname
-            contact["source"] = "llm_name"
-        elif contact.get("source") == "unresolved" and not explicit_group:
-            contact["name"] = ""
-        c_disp = contact.get("name") or ("Equipo Ejecutivo" if explicit_group else "ese contacto")
-        extracted_body = ceo_action_brain._extract_text_message_body(cmd, c_disp)
-        raw_t_msg = str(t_args.get("message") or "").strip()
-        if raw_t_msg.startswith("["):
-            raw_t_msg = ""
-        is_confirm_or_np = bool(re.search(r"\b(confirm|confirmaci[óo]n|new\s+products|nuevos\s+productos)\b", low))
-        if (contact.get("phone") or explicit_group) and not extracted_body and not is_confirm_or_np:
-            exec_q = str(classified.get("executive_reply") or "").strip()
-            reply = exec_q if ("?" in exec_q or "¿" in exec_q) else (
-                f"💬 Listo para escribirle a {c_disp}. ¿Qué mensaje te gustaría enviarle?"
+        explicit_group = bool(auth.get("is_group"))
+        if auth.get("conflict") or auth.get("needs_confirmation"):
+            reply = auth.get("error") or "Confirma el destinatario exacto antes de enviar."
+            action = "needs_confirmation"
+            cards = [{"kind": "confirmation", "id": None, "title": "Confirmar destinatario", "summary": reply, "candidates": auth.get("candidates") or [], "status": "needs_confirmation", "can_complete": False, "can_remove": True}]
+        elif auth.get("needs_contact_info") or not auth.get("to"):
+            c_disp = contact.get("name") or "ese contacto"
+            reply = (
+                f"No tengo el teléfono o contacto de {c_disp} registrado. Compárteme su número para enviarle el mensaje."
                 if lang == "es"
-                else f"💬 Ready to message {c_disp}. What message would you like to send?"
+                else f"I don't have a verified phone number on file for {c_disp}. Please share their number before sending."
             )
-            action = "needs_message_body"
+            action = "needs_contact_info"
         else:
-            msg_body = raw_t_msg or extracted_body or cmd
-            is_draft_only = bool(t_args.get("draft_only", False)) or bool(re.search(r"\b(borrador|draft|prepara|preparar)\b", low))
-            req_ch = str(t_args.get("channel") or "").strip().lower()
-            if req_ch not in ("whatsapp", "telegram", "sms"):
-                req_ch = "telegram" if "telegram" in low else ("sms" if "sms" in low else "whatsapp")
-            disp = _dispatch_to_channel(
-                req_ch,
-                c_disp,
-                msg_body,
-                company=contact.get("company") or target_co,
-                contact=contact,
-                immediate=not is_draft_only,
-                is_group_target=explicit_group,
-            )
-            if disp.get("unresolved_contact"):
-                reply = disp["summary"]
-                action = "needs_contact_info"
+            contact["phone"] = str(auth["to"])
+            contact["resolved"] = True
+            t_cname = str(t_args.get("contact_name") or "").strip()
+            if t_cname and not contact.get("name") and (explicit_group or "equipo ejecutivo" not in t_cname.lower()):
+                contact["name"] = t_cname
+            if explicit_group and not contact.get("name"):
+                contact["name"] = "Equipo Ejecutivo (@Pegantebot)"
+            c_disp = contact.get("name") or ("Equipo Ejecutivo" if explicit_group else str(auth["to"]))
+            extracted_body = cmd_body_verbatim or ceo_action_brain._extract_text_message_body(cmd, c_disp)
+            raw_t_msg = str(t_args.get("message") or "").strip()
+            if raw_t_msg.startswith("["):
+                raw_t_msg = ""
+            is_np_only = bool(re.search(r"\b(new\s+products|nuevos\s+productos)\b", _oa._norm(cmd_head_clean))) and not cmd_body_verbatim
+            if not explicit_group and not extracted_body and not raw_t_msg and not is_np_only:
+                exec_q = str(classified.get("executive_reply") or "").strip()
+                reply = exec_q if ("?" in exec_q or "¿" in exec_q) else (
+                    f"💬 Listo para escribirle a {c_disp}. ¿Qué mensaje te gustaría enviarle?"
+                    if lang == "es"
+                    else f"💬 Ready to message {c_disp}. What message would you like to send?"
+                )
+                action = "needs_message_body"
             else:
-                d_ok = bool(disp.get("ok", False))
-                d_st = str(disp.get("status") or ("sent" if d_ok else "failed")).lower()
-                if (is_draft_only or d_st == "draft") and d_ok and disp.get("draft_id"):
-                    reply = (
-                        f"📝 Borrador guardado ({req_ch.upper()} #{disp.get('draft_id')}) para {disp['target']} (no enviado)."
-                        if lang == "es"
-                        else f"📝 Draft saved ({req_ch.upper()} #{disp.get('draft_id')}) for {disp['target']} (not sent)."
-                    )
-                    cards = [{"kind": "text_draft", "id": disp.get("draft_id"), "title": f"Borrador {req_ch.upper()} → {disp['target']}", "summary": msg_body, "status": "draft", "can_complete": False, "can_remove": True}]
-                    action = "draft_text"
-                elif not d_ok or d_st == "failed" or ((is_draft_only or d_st == "draft") and not disp.get("draft_id")):
-                    reply = (
-                        f"❌ No se pudo enviar por {req_ch.upper()} a {disp['target']}: {disp.get('summary') or 'error'}."
-                        if lang == "es"
-                        else f"❌ Could not send via {req_ch.upper()} to {disp['target']}: {disp.get('summary') or 'failed'}."
-                    )
-                    cards = [{"kind": "text", "id": disp.get("draft_id"), "title": f"Envío fallido {req_ch.upper()} → {disp['target']}", "summary": disp.get("summary", ""), "status": "failed", "can_complete": False, "can_remove": True}]
-                    action = "send_text_failed"
+                msg_body = raw_t_msg or extracted_body or cmd_body_verbatim or cmd
+                is_draft_only = bool(auth["is_draft"])
+                req_ch = str(auth["channel"])
+                disp = _dispatch_to_channel(
+                    req_ch,
+                    c_disp,
+                    msg_body,
+                    company=contact.get("company") or target_co,
+                    contact=contact,
+                    immediate=not is_draft_only,
+                    is_group_target=explicit_group,
+                )
+                if disp.get("unresolved_contact"):
+                    reply = disp["summary"]
+                    action = "needs_contact_info"
                 else:
-                    reply = (
-                        f"💬 {disp['summary']} Seguimiento programado en tu cola."
-                        if lang == "es"
-                        else f"💬 Sent to {disp['target']} via {req_ch.upper()}. Follow-up logged."
-                    )
-                    cards = [{"kind": "followup", "id": disp.get("followup_id"), "title": f"Mensaje → {disp['target']}", "summary": msg_body, "status": d_st, "can_complete": True, "can_remove": True}]
-                    action = "send_text_company"
+                    d_ok = bool(disp.get("ok", False))
+                    d_st = str(disp.get("status") or ("sent" if d_ok else "failed")).lower()
+                    if (is_draft_only or d_st == "draft") and d_ok and disp.get("draft_id"):
+                        reply = (
+                            f"📝 Borrador guardado ({req_ch.upper()} #{disp.get('draft_id')}) para {disp['target']} (no enviado)."
+                            if lang == "es"
+                            else f"📝 Draft saved ({req_ch.upper()} #{disp.get('draft_id')}) for {disp['target']} (not sent)."
+                        )
+                        cards = [{"kind": "text_draft", "id": disp.get("draft_id"), "title": f"Borrador {req_ch.upper()} → {disp['target']}", "summary": msg_body, "status": "draft", "can_complete": False, "can_remove": True}]
+                        action = "draft_text"
+                    elif not d_ok or d_st == "failed" or ((is_draft_only or d_st == "draft") and not disp.get("draft_id")):
+                        reply = (
+                            f"❌ No se pudo enviar por {req_ch.upper()} a {disp['target']}: {disp.get('summary') or 'error'}."
+                            if lang == "es"
+                            else f"❌ Could not send via {req_ch.upper()} to {disp['target']}: {disp.get('summary') or 'failed'}."
+                        )
+                        cards = [{"kind": "text", "id": disp.get("draft_id"), "title": f"Envío fallido {req_ch.upper()} → {disp['target']}", "summary": disp.get("summary", ""), "status": "failed", "can_complete": False, "can_remove": True}]
+                        action = "send_text_failed"
+                    else:
+                        reply = (
+                            f"💬 {disp['summary']} Seguimiento programado en tu cola."
+                            if lang == "es"
+                            else f"💬 Sent to {disp['target']} via {req_ch.upper()}. Follow-up logged."
+                        )
+                        cards = [{"kind": "followup", "id": disp.get("followup_id"), "title": f"Mensaje → {disp['target']}", "summary": msg_body, "status": d_st, "can_complete": True, "can_remove": True}]
+                        action = "send_text_company"
 
     elif intent == "list_queue":
         reply, cards, extra_ui = _build_all_pending_roll_up(lang=lang)

@@ -764,26 +764,31 @@ def resolve_contact_unified(
     db_path: str | None = None,
 ) -> dict:
     """Case-insensitive 4-tier contact resolver (static directories -> personal_contacts -> email_summaries -> coreference/STT)."""
-    raw = text or ""
+    raw_all = text or ""
+    try:
+        import outbound_auth as _oa
+        raw, _ = _oa.split_instruction_and_body(raw_all)
+        explicit_phone = _oa.extract_explicit_phone_from_head(raw)
+    except Exception:
+        raw = raw_all.split(":", 1)[0].strip() if ":" in raw_all else raw_all
+        explicit_phone = ""
     low = _norm_contact_text(raw)
     inferred_co = _infer_company_from_text(raw, company_hint or "all")
 
     em = re.search(r"([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})", raw)
-    ph = re.search(r"(\+?\d[\d\s\-]{7,15}\d)", raw)
     explicit_email = em.group(1).strip() if em else ""
-    explicit_phone = ""
-    if ph:
-        digits = re.sub(r"[^\d+]", "", ph.group(1))
-        if not digits.startswith("+"):
-            digits = "+1" + digits if len(digits) == 10 else "+" + digits
-        explicit_phone = digits
 
     def _apply_explicit(res: dict) -> dict:
         out = dict(res)
         if explicit_email:
             out["email"] = explicit_email
         if explicit_phone:
-            out["phone"] = explicit_phone
+            existing_p = str(out.get("phone") or "").strip()
+            if existing_p and re.sub(r"\D", "", existing_p) != re.sub(r"\D", "", explicit_phone):
+                # Never silently overwrite a directory phone — preserve both so outbound_auth flags conflict
+                out["typed_phone"] = explicit_phone
+            elif not existing_p:
+                out["phone"] = explicit_phone
         out.setdefault("company", inferred_co)
         out["resolved"] = True
         return out
@@ -1757,8 +1762,10 @@ def _execute_single_clause(
     exec_reply = extracted_json.get("executive_reply", "")
     action_result: dict = {}
 
+    import outbound_auth as _oa
+    msg_head_clean, msg_body_verbatim = _oa.split_instruction_and_body(msg)
     tc = extracted_json.get("target_contact") or {}
-    tc_hint = " ".join(x for x in (msg, str(tc.get("name") or ""), str(tc.get("email") or ""), str(tc.get("phone") or "")) if x)
+    tc_hint = " ".join(x for x in (msg_head_clean, str(tc.get("name") or ""), str(tc.get("email") or "")) if x)
 
     if intent == "schedule_calendar":
         c_args = extracted_json.get("calendar") or {}
@@ -1834,42 +1841,51 @@ def _execute_single_clause(
         t_args = extracted_json.get("text") or {}
         contact_info = resolve_contact_unified(tc_hint, company_hint=target_co, fallback_contact=shared_ctx.get("contact"))
         shared_ctx["contact"] = contact_info
-        low_msg = _norm_contact_text(msg)
         raw_to_ph = str(t_args.get("to") or "").strip()
-        valid_llm_to = raw_to_ph if (len(re.sub(r"\D", "", raw_to_ph)) >= 7 or raw_to_ph.startswith("@")) else ""
-        # Extract explicit phone from message header before considering group mode
-        msg_head = msg.split(":", 1)[0]
-        msg_head_low = _norm_contact_text(msg_head)
-        msg_phone_m = re.search(r"(\+?\d[\d\-\s\(\)]{6,}\d)", msg_head)
-        msg_phone = re.sub(r"[^\d+]", "", msg_phone_m.group(1)) if msg_phone_m else ""
-        to_ph = valid_llm_to or msg_phone or str(contact_info.get("phone") or "").strip()
-        is_group_all = (not to_ph) and bool(
-            re.search(r"\b(al\s+grupo|to\s+the\s+group|to\s+everyone|a\s+todos|al\s+equipo|to\s+the\s+team|team\s+group|grupo\s+general|nuevos\s+productos|new\s+products)\b", msg_head_low)
+        auth = _oa.authorize_message_dispatch(
+            msg,
+            classified_channel=str(t_args.get("channel") or ""),
+            classified_to=raw_to_ph,
+            contact_info=contact_info,
+            draft_only_flag=t_args.get("draft_only"),
+            default_channel="telegram",
         )
-        is_unresolved_contact = contact_info.get("source") == "unresolved"
+        is_group_all = bool(auth.get("is_group"))
+        is_unresolved_contact = contact_info.get("source") == "unresolved" and not bool(contact_info.get("resolved"))
         raw_c_name = "" if (is_unresolved_contact and not is_group_all) else str(contact_info.get("name") or "").strip()
         llm_c_name = str(t_args.get("contact_name") or "").strip()
         if not is_group_all and is_unresolved_contact and llm_c_name == "Equipo Ejecutivo":
             llm_c_name = ""
         c_name = llm_c_name or raw_c_name
-        if is_group_all and not to_ph:
-            to_ph = "8897658040"
-            c_name = c_name or "Grupo General Telegram (@Pegantebot)"
-        if not to_ph and not is_group_all:
+        if auth.get("conflict") or auth.get("needs_confirmation"):
+            action_result = {
+                "ok": False,
+                "conflict": bool(auth.get("conflict")),
+                "needs_confirmation": True,
+                "candidates": auth.get("candidates") or [],
+                "status": "needs_confirmation",
+                "error": auth.get("error") or "recipient_conflict",
+            }
+            exec_reply = auth.get("error") or "Confirma el destinatario exacto antes de enviar."
+        elif auth.get("needs_contact_info") or not auth.get("to"):
             c_disp = c_name or "ese contacto"
-            action_result = {"ok": False, "needs_contact_info": True, "contact_name": c_disp}
+            action_result = {"ok": False, "needs_contact_info": True, "contact_name": c_disp, "status": "needs_contact_info"}
             exec_reply = (
                 f"💬 Identifiqué el mensaje para {c_disp}, pero no tengo su teléfono o usuario registrado. Compárteme el número para enviarlo."
                 if lang != "en"
                 else f"💬 I prepared the message for {c_disp}, but don't have their phone number on file. Please share their number."
             )
         else:
-            to_addr = to_ph or "8897658040"
-            c_name = c_name or "Grupo General Telegram (@Pegantebot)"
-            extracted_body = _extract_text_message_body(msg, c_name)
+            to_addr = str(auth["to"])
+            ch_raw = str(auth["channel"])
+            is_draft = bool(auth["is_draft"])
+            c_name = c_name or ("Grupo General Telegram (@Pegantebot)" if is_group_all else to_addr)
+            extracted_body = msg_body_verbatim or _extract_text_message_body(msg, c_name)
             raw_t_msg = str(t_args.get("message") or "").strip()
-            is_confirm_or_np = bool(re.search(r"\b(confirm|confirmaci[óo]n|new\s+products|nuevos\s+productos)\b", low_msg))
-            if not is_group_all and not extracted_body and not is_confirm_or_np:
+            if raw_t_msg.startswith("["):
+                raw_t_msg = ""
+            is_np_only = bool(re.search(r"\b(new\s+products|nuevos\s+productos)\b", _norm_contact_text(msg_head_clean))) and not msg_body_verbatim
+            if not is_group_all and not extracted_body and not raw_t_msg and not is_np_only:
                 c_disp = c_name.split("(")[0].strip() or "ese contacto"
                 action_result = {"ok": True, "needs_message_body": True, "contact_name": c_name, "to": to_addr}
                 if not exec_reply or ("?" not in exec_reply and "¿" not in exec_reply):
@@ -1879,12 +1895,7 @@ def _execute_single_clause(
                         else f"💬 Ready to message {c_disp}. What message would you like to send?"
                     )
             else:
-                send_now = bool(re.search(r"\b(send\s+now|enviar\s+ahora|manda\s+ya|envia\s+ya)\b", low_msg))
-                is_draft = not send_now and bool(t_args.get("draft_only", True))
-                ch_raw = str(t_args.get("channel") or "").strip().lower()
-                if ch_raw not in ("sms", "telegram", "whatsapp"):
-                    ch_raw = "whatsapp" if re.search(r"\b(whatsapp|wa)\b", low_msg) else ("sms" if re.search(r"\bsms\b", low_msg) else "telegram")
-                final_text = raw_t_msg if (raw_t_msg and not raw_t_msg.startswith("[")) else (extracted_body or msg)
+                final_text = raw_t_msg or extracted_body or msg_body_verbatim or msg
                 if ch_raw == "whatsapp":
                     try:
                         import meta_whatsapp
@@ -1894,7 +1905,8 @@ def _execute_single_clause(
                                 contact_name=c_name, message_text=final_text, to_phone=to_addr,
                                 company=target_co, channel="whatsapp", auto_send=False,
                             )
-                            action_result = {"ok": bool(dr.get("ok")), "channel": "whatsapp", "to": to_addr, "message_id": dr.get("id"), "status": "drafted" if dr.get("ok") else "failed", "draft_only": True, "message": f"Borrador WhatsApp #{dr.get('id')} preparado para {c_name}."}
+                            dr_ok = bool(dr.get("ok") and dr.get("id"))
+                            action_result = {"ok": dr_ok, "channel": "whatsapp", "to": to_addr, "message_id": dr.get("id"), "status": "drafted" if dr_ok else "failed", "draft_only": True, "message": f"Borrador WhatsApp #{dr.get('id')} preparado para {c_name}." if dr_ok else f"No se pudo guardar borrador WhatsApp: {dr.get('error', 'sin ID')}."}
                         else:
                             wa_r = meta_whatsapp.approve_and_send_reply(target=to_addr, reply_text=final_text, human_delay_sec=5)
                             wa_ok = bool(wa_r and wa_r.get("ok"))
@@ -2259,8 +2271,10 @@ def _rule_based_fallback_intent(msg: str, company: str, lang: str, shared_ctx: d
     low = msg.lower()
     low_norm = _norm_contact_text(msg)
     ctx = shared_ctx or {}
-    inferred_co = _infer_company_from_text(msg, ctx.get("company") or company or "all")
-    contact_info = resolve_contact_unified(msg, company_hint=inferred_co, fallback_contact=ctx.get("contact"))
+    import outbound_auth as _oa
+    head_fb, body_fb = _oa.split_instruction_and_body(msg)
+    inferred_co = _infer_company_from_text(head_fb, ctx.get("company") or company or "all")
+    contact_info = resolve_contact_unified(head_fb, company_hint=inferred_co, fallback_contact=ctx.get("contact"))
     if inferred_co == "all" and contact_info.get("company"):
         inferred_co = contact_info["company"]
 
@@ -2374,31 +2388,32 @@ def _rule_based_fallback_intent(msg: str, company: str, lang: str, shared_ctx: d
         r"escr[íi]bele\s+(?:por\s+telegram|al|a)|(?:dile|av[íi]sale)\s+(?:a|al)|whatsapp)\b",
         low,
     ):
-        send_now = bool(re.search(r"\b(send\s+now|enviar\s+ahora|manda\s+ya|env[íi]a\s+ya)\b", low))
-        is_draft = not send_now
-        # Extract explicit recipient phone before considering group keywords (never treat 'all copies' as group!)
-        head_part = msg.split(":", 1)[0]
-        ph_m = re.search(r"(\+?\d[\d\-\s\(\)]{6,}\d)", head_part)
-        explicit_ph = re.sub(r"[^\d+]", "", ph_m.group(1)) if ph_m else ""
-        head_low = _norm_contact_text(head_part)
-        is_group_all = (not explicit_ph) and (not contact_info.get("phone")) and bool(
-            re.search(r"\b(al\s+grupo|to\s+the\s+group|to\s+everyone|a\s+todos|al\s+equipo|to\s+the\s+team|team\s+group|grupo\s+general|nuevos\s+productos|new\s+products)\b", head_low)
-        )
-        req_ch_fb = "whatsapp" if re.search(r"\b(whatsapp|wa)\b", head_low) else ("sms" if re.search(r"\bsms\b", head_low) else "telegram")
+        allow_send_fb, _ = _oa.evaluate_send_authorization(head_fb)
+        is_draft = not allow_send_fb
+        head_low = _norm_contact_text(head_fb)
+        explicit_ph = _oa.extract_explicit_phone_from_head(head_fb)
+        dir_ph = str(contact_info.get("phone") or "").strip() if contact_info.get("source") != "unresolved" else ""
+        is_group_all = (not explicit_ph) and (not dir_ph) and _oa.is_explicit_group_request(head_fb)
+        req_ch_fb = _oa.resolve_explicit_channel(head_fb, default="telegram")
         c_name = "" if (contact_info.get("source") == "unresolved" and not is_group_all) else contact_info.get("name", "")
-        to_ph = explicit_ph or contact_info.get("phone", "")
+        to_ph = explicit_ph or dir_ph
         if is_group_all:
             c_name = "Grupo General Nuevos Productos (@Pegantebot)"
             to_ph = "8897658040"
-        ev_time_ctx = ctx.get("time", "15:00")
-        ev_date_ctx = ctx.get("date", target_date)
         exec_rep = ""
-        if re.search(r"\b(confirm|confirmaci[óo]n)\b", low):
+        # Preserve supplied body verbatim! Never turn an invoice/non-meeting confirmation into an invented 15:00 meeting.
+        explicit_meeting_req = bool(re.search(r"\b(reunion|meeting|cita|appointment|sesion\s+ejecutiva|executive\s+session)\b", head_low))
+        verified_ev = ctx.get("verified_event") if isinstance(ctx.get("verified_event"), dict) else None
+        if body_fb:
+            wa_body = body_fb
+        elif explicit_meeting_req and verified_ev and verified_ev.get("date") and verified_ev.get("time"):
+            ev_date_v = verified_ev["date"]
+            ev_time_v = verified_ev["time"]
             if es:
-                wa_body = f"Hola {c_name or 'equipo'}, te confirmo nuestra reunión ejecutiva para el {ev_date_ctx} a las {ev_time_ctx}. Quedo atento. — Juan David García"
+                wa_body = f"Hola {c_name or 'equipo'}, te confirmo nuestra reunión ejecutiva para el {ev_date_v} a las {ev_time_v}. Quedo atento. — Juan David García"
             else:
-                wa_body = f"Hi {c_name or 'team'}, confirming our executive session scheduled for {ev_date_ctx} at {ev_time_ctx}. — Juan David García"
-        elif re.search(r"\b(new\s+products|nuevos\s+productos)\b", low):
+                wa_body = f"Hi {c_name or 'team'}, confirming our executive session scheduled for {ev_date_v} at {ev_time_v}. — Juan David García"
+        elif re.search(r"\b(new\s+products|nuevos\s+productos)\b", head_low):
             wa_body = (
                 "Equipo, por favor infórmenme de inmediato qué pasó con los nuevos productos, estatus de ingreso a bodega, precios mayoristas y muestras pendientes. — Juan David García (CEO)"
                 if es
@@ -2408,7 +2423,7 @@ def _rule_based_fallback_intent(msg: str, company: str, lang: str, shared_ctx: d
             clean_msg = _extract_text_message_body(msg, c_name)
             disp_name = (c_name or ("equipo" if is_group_all else "ese contacto")).split("(")[0].strip()
             if clean_msg:
-                wa_body = f"Hola {disp_name}, {clean_msg} — Juan David García" if es else f"Hi {disp_name}, {clean_msg} — Juan David García"
+                wa_body = clean_msg
             else:
                 wa_body = ""
                 exec_rep = (

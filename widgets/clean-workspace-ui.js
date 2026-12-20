@@ -4082,6 +4082,7 @@
       const data = await r.json();
       if (statusEl) {
         statusEl.style.display = "block";
+        statusEl.style.borderColor = data.ok ? "var(--ok)" : "#dc2626";
         statusEl.textContent = data.summary || (data.ok ? "✅ Delegado y monitoreado." : ("⚠️ " + (data.error || "Error al delegar.")));
       }
     } catch (e) {

@@ -293,11 +293,12 @@ _SMS_STATUS_RANK = {
 
 def _ensure_sms_tables(conn) -> None:
     conn.execute(
-        "CREATE TABLE IF NOT EXISTS sms_provider_receipts (provider_msg_id TEXT PRIMARY KEY, text_id INTEGER, status TEXT, updated_at REAL, reply_to_id INTEGER DEFAULT NULL, followup_id TEXT DEFAULT '')"
+        "CREATE TABLE IF NOT EXISTS sms_provider_receipts (provider_msg_id TEXT PRIMARY KEY, text_id INTEGER, status TEXT, updated_at REAL, reply_to_id INTEGER DEFAULT NULL, followup_id TEXT DEFAULT '', reminder_id TEXT DEFAULT '')"
     )
     for ddl in (
         "ALTER TABLE sms_provider_receipts ADD COLUMN reply_to_id INTEGER DEFAULT NULL",
         "ALTER TABLE sms_provider_receipts ADD COLUMN followup_id TEXT DEFAULT ''",
+        "ALTER TABLE sms_provider_receipts ADD COLUMN reminder_id TEXT DEFAULT ''",
     ):
         try:
             conn.execute(ddl)
@@ -311,27 +312,38 @@ def _ensure_sms_tables(conn) -> None:
     )
 
 
-def link_sms_followup(text_id: int, followup_id: str, db_path: str | None = None) -> dict[str, Any]:
-    """Attach an exact `followup_id` to an outbound SMS receipt; reconcile immediately if already failed."""
+def link_sms_followup(text_id: int, followup_id: str, reminder_id: str = "", db_path: str | None = None) -> dict[str, Any]:
+    """Attach exact `followup_id` (and optional `reminder_id`) to an outbound SMS receipt; reconcile immediately if already failed."""
     fid = str(followup_id or "").strip()
+    rid = str(reminder_id or "").strip()
     if not fid or not text_id:
         return {"ok": False, "error": "missing_ids"}
     c = _db(db_path)
     try:
         _ensure_sms_tables(c)
         c.execute("BEGIN IMMEDIATE")
-        c.execute("UPDATE sms_provider_receipts SET followup_id=? WHERE text_id=?", (fid, int(text_id)))
-        row = c.execute("SELECT status FROM sms_provider_receipts WHERE text_id=? ORDER BY updated_at DESC LIMIT 1", (int(text_id),)).fetchone()
+        c.execute(
+            "UPDATE sms_provider_receipts SET followup_id=?, reminder_id=? WHERE text_id=?",
+            (fid, rid, int(text_id)),
+        )
+        row = c.execute(
+            "SELECT status FROM sms_provider_receipts WHERE text_id=? ORDER BY updated_at DESC LIMIT 1",
+            (int(text_id),),
+        ).fetchone()
+        reconciled_failed = False
         if row and str(row[0] or "").strip().lower() == "failed":
+            reconciled_failed = True
             try:
-                c.execute(
-                    "UPDATE followups SET status='failed_delivery' WHERE id=? AND status='pending'",
-                    (fid,),
-                )
+                c.execute("UPDATE followups SET status='failed_delivery' WHERE id=? AND status='pending'", (fid,))
             except Exception:
                 pass
+            if rid:
+                try:
+                    c.execute("UPDATE reminders SET status='cancelled' WHERE id=? AND status='active'", (rid,))
+                except Exception:
+                    pass
         c.commit()
-        return {"ok": True, "text_id": int(text_id), "followup_id": fid}
+        return {"ok": True, "text_id": int(text_id), "followup_id": fid, "reminder_id": rid, "reconciled_failed": reconciled_failed}
     finally:
         c.close()
 
@@ -927,7 +939,7 @@ def reconcile_telnyx_sms_status(provider_msg_id: str, event_status: str, event_i
         if ev_id and c.execute("SELECT 1 FROM sms_webhook_events WHERE event_id=?", (ev_id,)).fetchone():
             c.rollback()
             return {"ok": True, "duplicate": True, "message_id": mid, "status": term_status}
-        row = c.execute("SELECT text_id, status, reply_to_id, followup_id FROM sms_provider_receipts WHERE provider_msg_id=?", (mid,)).fetchone()
+        row = c.execute("SELECT text_id, status, reply_to_id, followup_id, reminder_id FROM sms_provider_receipts WHERE provider_msg_id=?", (mid,)).fetchone()
         if not row:
             p_key = ev_id or f"early:{mid}:{term_status}"
             c.execute(
@@ -939,6 +951,7 @@ def reconcile_telnyx_sms_status(provider_msg_id: str, event_status: str, event_i
         tid = int(row[0])
         reply_to_id = row[2]
         linked_fid = str(row[3] or "").strip()
+        linked_rid = str(row[4] or "").strip()
         cur_st = _drain_pending_sms_events(c, mid, tid, str(row[1] or "pending").strip().lower())
         if ev_id:
             c.execute(
@@ -952,7 +965,12 @@ def reconcile_telnyx_sms_status(provider_msg_id: str, event_status: str, event_i
                 c.execute("UPDATE text_messages SET status='failed' WHERE id=? AND status='replied'", (int(reply_to_id),))
             if cur_st == "failed" and linked_fid:
                 try:
-                    c.execute("UPDATE followups SET status='failed_delivery' WHERE id=? AND status='pending'", (linked_fid,))
+                    c.execute("UPDATE followups SET status='failed_delivery' WHERE id=? AND status IN ('pending','open')", (linked_fid,))
+                except Exception:
+                    pass
+            if cur_st == "failed" and linked_rid:
+                try:
+                    c.execute("UPDATE reminders SET status='cancelled' WHERE id=? AND status='active'", (linked_rid,))
                 except Exception:
                     pass
             c.commit()
@@ -964,7 +982,12 @@ def reconcile_telnyx_sms_status(provider_msg_id: str, event_status: str, event_i
                 c.execute("UPDATE text_messages SET status='failed' WHERE id=? AND status='replied'", (int(reply_to_id),))
             if linked_fid:
                 try:
-                    c.execute("UPDATE followups SET status='failed_delivery' WHERE id=? AND status='pending'", (linked_fid,))
+                    c.execute("UPDATE followups SET status='failed_delivery' WHERE id=? AND status IN ('pending','open')", (linked_fid,))
+                except Exception:
+                    pass
+            if linked_rid:
+                try:
+                    c.execute("UPDATE reminders SET status='cancelled' WHERE id=? AND status='active'", (linked_rid,))
                 except Exception:
                     pass
         c.commit()
