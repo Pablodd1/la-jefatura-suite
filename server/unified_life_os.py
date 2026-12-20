@@ -87,6 +87,47 @@ CREATE TABLE IF NOT EXISTS browser_tasks (
     created_at REAL,
     updated_at REAL
 );
+
+CREATE TABLE IF NOT EXISTS personal_wellness_profile (
+    id TEXT PRIMARY KEY,
+    protein_target_g REAL,
+    carbs_target_g REAL,
+    hrv_baseline_ms REAL,
+    sleep_target_h REAL,
+    quiet_time_target_min REAL,
+    read_target_min REAL,
+    relax_target_min REAL,
+    training_days_per_week INTEGER,
+    wearable_source TEXT DEFAULT 'manual',
+    notes TEXT DEFAULT '',
+    updated_at REAL
+);
+
+CREATE TABLE IF NOT EXISTS personal_wellness_logs (
+    log_date TEXT PRIMARY KEY,
+    carbs_g REAL,
+    protein_g REAL,
+    hrv_ms REAL,
+    sleep_hours REAL,
+    sleep_quality INTEGER,
+    quiet_meditation_min REAL,
+    read_min REAL,
+    relax_min REAL,
+    notes TEXT DEFAULT '',
+    updated_at REAL
+);
+
+CREATE TABLE IF NOT EXISTS personal_wellness_reminders (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL DEFAULT 'supplement',
+    title TEXT NOT NULL,
+    time_hhmm TEXT DEFAULT '',
+    days TEXT DEFAULT 'daily',
+    dosage_or_notes TEXT DEFAULT '',
+    enabled INTEGER DEFAULT 1,
+    last_done_date TEXT DEFAULT '',
+    created_at REAL
+);
 """
 
 
@@ -742,11 +783,330 @@ def list_browser_tasks(db_path: str | None = None) -> dict[str, Any]:
     }
 
 
-# ── 8. Unified Space Overview + Walk-and-Talk Intake ─────────────────────────
+# ── 8. Personal Wellness, Baselines, Readiness & Recovery Reminders ───────────
+
+_WELLNESS_REM_KINDS = {"supplement", "training", "quiet_time", "meditation", "read", "relax", "sleep"}
+_WEARABLE_SOURCES = {"manual", "apple_health", "oura", "whoop", "garmin"}
+
+
+def _opt_nonneg_float(val: Any, max_val: float) -> tuple[float | None, bool]:
+    """Parse optional non-negative float; returns (value_or_None, is_valid)."""
+    if val is None or val == "":
+        return None, True
+    if isinstance(val, bool):
+        return None, False
+    try:
+        num = float(val)
+    except (TypeError, ValueError):
+        return None, False
+    if num < 0 or num > max_val or num != num:  # NaN guard
+        return None, False
+    return round(num, 2), True
+
+
+def _opt_int_range(val: Any, lo: int, hi: int) -> tuple[int | None, bool]:
+    if val is None or val == "":
+        return None, True
+    if isinstance(val, bool):
+        return None, False
+    try:
+        num = int(val)
+    except (TypeError, ValueError):
+        return None, False
+    if num < lo or num > hi:
+        return None, False
+    return num, True
+
+
+def _compute_readiness(log_row: dict[str, Any] | None, profile: dict[str, Any]) -> dict[str, Any]:
+    """Compute transparent 0–100 readiness from real sleep + HRV + recovery minutes.
+    Returns score=None when neither sleep_hours nor hrv_ms has been logged (zero fake scores)."""
+    if not log_row:
+        return {"score": None, "band": "sin_datos", "label_es": "Sin datos (N/D)", "label_en": "No data (N/D)", "basis": []}
+    sleep_h = log_row.get("sleep_hours")
+    sleep_q = log_row.get("sleep_quality")
+    hrv = log_row.get("hrv_ms")
+    quiet_m = log_row.get("quiet_meditation_min")
+    relax_m = log_row.get("relax_min")
+    if sleep_h is None and hrv is None:
+        return {"score": None, "band": "sin_datos", "label_es": "Sin datos (N/D)", "label_en": "No data (N/D)", "basis": []}
+
+    sleep_target = float(profile.get("sleep_target_h") or 8.0)
+    hrv_base = float(profile.get("hrv_baseline_ms") or 60.0)
+    calm_target = float(profile.get("quiet_time_target_min") or 20.0) + float(profile.get("relax_target_min") or 20.0)
+
+    weighted_sum = 0.0
+    total_weight = 0.0
+    basis: list[str] = []
+
+    if sleep_h is not None:
+        dur_ratio = min(1.0, float(sleep_h) / max(4.0, sleep_target))
+        if sleep_q is not None:
+            q_ratio = min(1.0, max(0.0, float(sleep_q) / 10.0))
+            sleep_component = 0.7 * dur_ratio + 0.3 * q_ratio
+        else:
+            sleep_component = dur_ratio
+        weighted_sum += sleep_component * 55.0
+        total_weight += 55.0
+        basis.append(f"Sueño {sleep_h}h / {sleep_target}h")
+
+    if hrv is not None:
+        # HRV at or above baseline scores high; 15%+ above caps at 1.0
+        hrv_ratio = min(1.0, max(0.25, float(hrv) / max(15.0, hrv_base)))
+        weighted_sum += hrv_ratio * 35.0
+        total_weight += 35.0
+        basis.append(f"HRV {hrv} ms / {hrv_base} ms")
+
+    if quiet_m is not None or relax_m is not None:
+        calm_done = float(quiet_m or 0.0) + float(relax_m or 0.0)
+        calm_ratio = min(1.0, calm_done / max(10.0, calm_target))
+        weighted_sum += calm_ratio * 10.0
+        total_weight += 10.0
+        basis.append(f"Calma {int(calm_done)} min")
+
+    score = int(round((weighted_sum / total_weight) * 100.0)) if total_weight > 0 else None
+    if score is None:
+        return {"score": None, "band": "sin_datos", "label_es": "Sin datos (N/D)", "label_en": "No data (N/D)", "basis": []}
+    if score >= 80:
+        band, lbl_es, lbl_en = "optimal", "Óptimo", "Optimal"
+    elif score >= 60:
+        band, lbl_es, lbl_en = "steady", "Estable", "Steady"
+    else:
+        band, lbl_es, lbl_en = "recover", "Recuperación", "Recovery"
+    return {"score": score, "band": band, "label_es": lbl_es, "label_en": lbl_en, "basis": basis}
+
+
+def save_wellness_profile(payload: dict[str, Any], db_path: str | None = None) -> dict[str, Any]:
+    """Save personal wellness baselines (macros, HRV, sleep, quiet/meditation, read, relax, training)."""
+    if not isinstance(payload, dict):
+        return {"ok": False, "error": "invalid_payload"}
+    specs = [
+        ("protein_target_g", 600.0),
+        ("carbs_target_g", 1200.0),
+        ("hrv_baseline_ms", 300.0),
+        ("sleep_target_h", 16.0),
+        ("quiet_time_target_min", 480.0),
+        ("read_target_min", 480.0),
+        ("relax_target_min", 480.0),
+    ]
+    parsed: dict[str, Any] = {}
+    for key, mx in specs:
+        val, ok = _opt_nonneg_float(payload.get(key), mx)
+        if not ok:
+            return {"ok": False, "error": f"invalid_{key}"}
+        parsed[key] = val
+    tr_days, ok_tr = _opt_int_range(payload.get("training_days_per_week"), 0, 7)
+    if not ok_tr:
+        return {"ok": False, "error": "invalid_training_days_per_week"}
+    parsed["training_days_per_week"] = tr_days
+    src = str(payload.get("wearable_source") or "manual").strip().lower()
+    if src not in _WEARABLE_SOURCES:
+        return {"ok": False, "error": "invalid_wearable_source"}
+    notes = str(payload.get("notes") or "").strip()[:400]
+    now = time.time()
+    c = _con(db_path)
+    c.execute(
+        """INSERT INTO personal_wellness_profile
+           (id, protein_target_g, carbs_target_g, hrv_baseline_ms, sleep_target_h,
+            quiet_time_target_min, read_target_min, relax_target_min,
+            training_days_per_week, wearable_source, notes, updated_at)
+           VALUES ('default', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET
+            protein_target_g=excluded.protein_target_g,
+            carbs_target_g=excluded.carbs_target_g,
+            hrv_baseline_ms=excluded.hrv_baseline_ms,
+            sleep_target_h=excluded.sleep_target_h,
+            quiet_time_target_min=excluded.quiet_time_target_min,
+            read_target_min=excluded.read_target_min,
+            relax_target_min=excluded.relax_target_min,
+            training_days_per_week=excluded.training_days_per_week,
+            wearable_source=excluded.wearable_source,
+            notes=excluded.notes,
+            updated_at=excluded.updated_at""",
+        (
+            parsed["protein_target_g"], parsed["carbs_target_g"], parsed["hrv_baseline_ms"],
+            parsed["sleep_target_h"], parsed["quiet_time_target_min"], parsed["read_target_min"],
+            parsed["relax_target_min"], parsed["training_days_per_week"], src, notes, now,
+        ),
+    )
+    c.commit()
+    c.close()
+    return {"ok": True, "profile": get_wellness_overview(db_path=db_path)["profile"]}
+
+
+def log_wellness_day(payload: dict[str, Any], db_path: str | None = None) -> dict[str, Any]:
+    """Upsert daily carbs, protein, HRV, sleep, quiet time/meditation, read, relax (partial updates supported)."""
+    if not isinstance(payload, dict):
+        return {"ok": False, "error": "invalid_payload"}
+    log_date = str(payload.get("log_date") or payload.get("date") or datetime.now().strftime("%Y-%m-%d")).strip()
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", log_date):
+        return {"ok": False, "error": "invalid_log_date"}
+    fspecs = [
+        ("carbs_g", 1500.0),
+        ("protein_g", 800.0),
+        ("hrv_ms", 300.0),
+        ("sleep_hours", 24.0),
+        ("quiet_meditation_min", 600.0),
+        ("read_min", 600.0),
+        ("relax_min", 600.0),
+    ]
+    c = _con(db_path)
+    existing = c.execute("SELECT * FROM personal_wellness_logs WHERE log_date=?", (log_date,)).fetchone()
+    cur_data = dict(existing) if existing else {}
+    updates: dict[str, Any] = {}
+    for key, mx in fspecs:
+        if key in payload:
+            val, ok = _opt_nonneg_float(payload.get(key), mx)
+            if not ok:
+                c.close()
+                return {"ok": False, "error": f"invalid_{key}"}
+            updates[key] = val
+        else:
+            updates[key] = cur_data.get(key)
+    if "sleep_quality" in payload:
+        sq, ok_sq = _opt_int_range(payload.get("sleep_quality"), 1, 10)
+        if not ok_sq:
+            c.close()
+            return {"ok": False, "error": "invalid_sleep_quality"}
+        updates["sleep_quality"] = sq
+    else:
+        updates["sleep_quality"] = cur_data.get("sleep_quality")
+    notes = str(payload.get("notes")).strip()[:400] if "notes" in payload and payload.get("notes") is not None else str(cur_data.get("notes") or "")
+    now = time.time()
+    c.execute(
+        """INSERT INTO personal_wellness_logs
+           (log_date, carbs_g, protein_g, hrv_ms, sleep_hours, sleep_quality,
+            quiet_meditation_min, read_min, relax_min, notes, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(log_date) DO UPDATE SET
+            carbs_g=excluded.carbs_g,
+            protein_g=excluded.protein_g,
+            hrv_ms=excluded.hrv_ms,
+            sleep_hours=excluded.sleep_hours,
+            sleep_quality=excluded.sleep_quality,
+            quiet_meditation_min=excluded.quiet_meditation_min,
+            read_min=excluded.read_min,
+            relax_min=excluded.relax_min,
+            notes=excluded.notes,
+            updated_at=excluded.updated_at""",
+        (
+            log_date, updates["carbs_g"], updates["protein_g"], updates["hrv_ms"],
+            updates["sleep_hours"], updates["sleep_quality"], updates["quiet_meditation_min"],
+            updates["read_min"], updates["relax_min"], notes, now,
+        ),
+    )
+    c.commit()
+    c.close()
+    ov = get_wellness_overview(log_date=log_date, db_path=db_path)
+    return {"ok": True, "date": log_date, "today": ov["today"], "readiness": ov["readiness"]}
+
+
+def add_wellness_reminder(
+    kind: str = "supplement",
+    title: str = "",
+    time_hhmm: str = "",
+    days: str = "daily",
+    dosage_or_notes: str = "",
+    db_path: str | None = None,
+) -> dict[str, Any]:
+    clean_title = (title or "").strip()[:180]
+    if not clean_title:
+        return {"ok": False, "error": "title_required"}
+    k = (kind or "supplement").strip().lower()
+    if k not in _WELLNESS_REM_KINDS:
+        return {"ok": False, "error": "invalid_kind"}
+    t_str = (time_hhmm or "").strip()
+    if t_str and not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", t_str):
+        return {"ok": False, "error": "invalid_time_hhmm"}
+    rid = "WREM-" + uuid.uuid4().hex[:8]
+    c = _con(db_path)
+    c.execute(
+        """INSERT INTO personal_wellness_reminders
+           (id, kind, title, time_hhmm, days, dosage_or_notes, enabled, last_done_date, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, 1, '', ?)""",
+        (rid, k, clean_title, t_str, (days or "daily").strip()[:40], (dosage_or_notes or "").strip()[:240], time.time()),
+    )
+    c.commit()
+    c.close()
+    return {"ok": True, "id": rid, "kind": k, "title": clean_title, "time_hhmm": t_str}
+
+
+def toggle_wellness_reminder_done(rem_id: str, log_date: str | None = None, db_path: str | None = None) -> dict[str, Any]:
+    rid = (rem_id or "").strip()
+    if not rid:
+        return {"ok": False, "error": "id_required"}
+    today = (log_date or datetime.now().strftime("%Y-%m-%d")).strip()
+    c = _con(db_path)
+    row = c.execute("SELECT last_done_date FROM personal_wellness_reminders WHERE id=?", (rid,)).fetchone()
+    if not row:
+        c.close()
+        return {"ok": False, "error": "reminder_not_found"}
+    new_done = "" if str(row["last_done_date"] or "") == today else today
+    c.execute("UPDATE personal_wellness_reminders SET last_done_date=? WHERE id=?", (new_done, rid))
+    c.commit()
+    c.close()
+    return {"ok": True, "id": rid, "done_today": new_done == today, "last_done_date": new_done}
+
+
+def delete_wellness_reminder(rem_id: str, db_path: str | None = None) -> dict[str, Any]:
+    rid = (rem_id or "").strip()
+    if not rid:
+        return {"ok": False, "error": "id_required"}
+    c = _con(db_path)
+    cur = c.execute("DELETE FROM personal_wellness_reminders WHERE id=?", (rid,))
+    c.commit()
+    c.close()
+    return {"ok": cur.rowcount > 0, "id": rid}
+
+
+def get_wellness_overview(log_date: str | None = None, db_path: str | None = None) -> dict[str, Any]:
+    today_str = (log_date or datetime.now().strftime("%Y-%m-%d")).strip()
+    c = _con(db_path)
+    prow = c.execute("SELECT * FROM personal_wellness_profile WHERE id='default'").fetchone()
+    profile = dict(prow) if prow else {
+        "id": "default",
+        "protein_target_g": None,
+        "carbs_target_g": None,
+        "hrv_baseline_ms": None,
+        "sleep_target_h": None,
+        "quiet_time_target_min": None,
+        "read_target_min": None,
+        "relax_target_min": None,
+        "training_days_per_week": None,
+        "wearable_source": "manual",
+        "notes": "",
+        "updated_at": None,
+    }
+    has_baseline = any(
+        profile.get(k) is not None
+        for k in ("protein_target_g", "carbs_target_g", "hrv_baseline_ms", "sleep_target_h", "quiet_time_target_min", "read_target_min", "relax_target_min")
+    )
+    lrow = c.execute("SELECT * FROM personal_wellness_logs WHERE log_date=?", (today_str,)).fetchone()
+    today_log = dict(lrow) if lrow else None
+    hist = [dict(r) for r in c.execute("SELECT * FROM personal_wellness_logs ORDER BY log_date DESC LIMIT 7").fetchall()]
+    rems_raw = [dict(r) for r in c.execute("SELECT * FROM personal_wellness_reminders WHERE enabled=1 ORDER BY time_hhmm ASC, created_at DESC").fetchall()]
+    c.close()
+    for r in rems_raw:
+        r["done_today"] = str(r.get("last_done_date") or "") == today_str
+    readiness = _compute_readiness(today_log, profile)
+    return {
+        "ok": True,
+        "date": today_str,
+        "has_baseline": has_baseline,
+        "profile": profile,
+        "today": today_log,
+        "readiness": readiness,
+        "reminders": rems_raw,
+        "history_7d": hist,
+    }
+
+
+# ── 9. Unified Space Overview + Walk-and-Talk Intake ─────────────────────────
 
 def get_space_overview(space: str = "all", db_path: str | None = None) -> dict[str, Any]:
     sp = (space or "all").strip().lower()
     personal = get_personal_space(db_path=db_path)
+    personal["wellness"] = get_wellness_overview(db_path=db_path)
     gatekeeper = get_email_gatekeeper_summary(db_path=db_path)
     prep = build_meeting_prep(db_path=db_path)
     memories = recall(space=sp, limit=15, db_path=db_path)

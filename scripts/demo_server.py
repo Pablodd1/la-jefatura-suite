@@ -1204,7 +1204,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, {
                 "ok": True,
                 "service": "la-jefatura-suite",
-                "version": "20261220k",
+                "version": "20261220l",
                 "commit_sha": commit_sha,
                 "deployment_id": os.environ.get("RAILWAY_DEPLOYMENT_ID", ""),
                 "port": PORT,
@@ -1218,7 +1218,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, {
                 "ok": True,
                 "service": "la-jefatura-suite",
-                "version": "20261220k",
+                "version": "20261220l",
                 "commit_sha": commit_sha,
                 "deployment_id": os.environ.get("RAILWAY_DEPLOYMENT_ID", ""),
                 "ts": time.time(),
@@ -1299,6 +1299,9 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, unified_life_os.build_meeting_prep(hours=hrs))
         elif path == "/api/os/browser_tasks":
             self._send(200, unified_life_os.list_browser_tasks())
+        elif path == "/api/os/wellness":
+            dt_q = (qs.get("date") or [None])[0]
+            self._send(200, unified_life_os.get_wellness_overview(log_date=dt_q))
         elif path == "/api/onboarding/state":
             self._send(200, _get_onboarding())
         elif path == "/api/report.pdf":
@@ -2129,6 +2132,27 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                     goal=body.get("goal", ""),
                     space=body.get("space", "business"),
                 ))
+        elif path == "/api/os/wellness/profile":
+            w_res = unified_life_os.save_wellness_profile(body)
+            self._send(200 if w_res.get("ok") else 400, w_res)
+        elif path == "/api/os/wellness/log":
+            w_res = unified_life_os.log_wellness_day(body)
+            self._send(200 if w_res.get("ok") else 400, w_res)
+        elif path == "/api/os/wellness/reminder":
+            act_wr = str(body.get("action") or "add").strip().lower()
+            if act_wr in ("toggle", "toggle_done", "done"):
+                w_res = unified_life_os.toggle_wellness_reminder_done(str(body.get("id") or ""), log_date=body.get("date"))
+            elif act_wr in ("delete", "remove"):
+                w_res = unified_life_os.delete_wellness_reminder(str(body.get("id") or ""))
+            else:
+                w_res = unified_life_os.add_wellness_reminder(
+                    kind=str(body.get("kind") or "supplement"),
+                    title=str(body.get("title") or ""),
+                    time_hhmm=str(body.get("time_hhmm") or body.get("time") or ""),
+                    days=str(body.get("days") or "daily"),
+                    dosage_or_notes=str(body.get("dosage_or_notes") or body.get("notes") or ""),
+                )
+            self._send(200 if w_res.get("ok") else 400, w_res)
         elif path == "/api/ceo/followups/resolve":
             self._send(200, ceo_action_brain.resolve_followup(body.get("id", "")))
         elif path == "/api/ceo/approve_inline":

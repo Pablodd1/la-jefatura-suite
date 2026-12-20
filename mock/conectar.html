@@ -271,6 +271,56 @@
     </div>
     <div id="deviceConnectOut" class="box" style="display:none"></div>
   </section>
+
+  <!-- PASO 6: PERFIL PERSONAL & BASELINES (MACROS · HRV · SUEÑO · DESCANSO · SUPLEMENTOS & ENTRENO) -->
+  <section class="step-card" id="wellnessBaselines">
+    <div class="step-head">
+      <h2>6️⃣ Perfil Personal &amp; Baselines (Macros · HRV · Sueño · Quiet Time · Suplementos &amp; Entreno)</h2>
+      <span id="badgeWellness" class="pill warn">⏳ CONFIGURAR BASELINES</span>
+    </div>
+    <p>Define tus metas personales de referencia para que <b>El Jefesito</b> calcule tu <b>Readiness diario</b> (sueño + HRV + descanso) y gestione recordatorios minimalistas en <b>🏡 Vida Privada</b>:</p>
+    <div class="row">
+      <input id="wlBaseProt" type="number" min="0" step="1" class="inp" style="max-width:155px" placeholder="Proteína meta (g)">
+      <input id="wlBaseCarb" type="number" min="0" step="1" class="inp" style="max-width:155px" placeholder="Carbs meta (g)">
+      <input id="wlBaseHrv" type="number" min="0" step="1" class="inp" style="max-width:155px" placeholder="HRV baseline (ms)">
+      <input id="wlBaseSleep" type="number" min="0" max="16" step="0.1" class="inp" style="max-width:155px" placeholder="Sueño meta (h)">
+    </div>
+    <div class="row">
+      <input id="wlBaseQuiet" type="number" min="0" step="1" class="inp" style="max-width:165px" placeholder="Quiet/Meditación (m)">
+      <input id="wlBaseRead" type="number" min="0" step="1" class="inp" style="max-width:155px" placeholder="Lectura (min/día)">
+      <input id="wlBaseRelax" type="number" min="0" step="1" class="inp" style="max-width:155px" placeholder="Relax (min/día)">
+      <input id="wlBaseTrain" type="number" min="0" max="7" step="1" class="inp" style="max-width:155px" placeholder="Entreno (días/sem)">
+      <select id="wlBaseSrc" class="inp" style="max-width:165px">
+        <option value="manual">Manual</option>
+        <option value="apple_health">Apple Health</option>
+        <option value="oura">Oura Ring</option>
+        <option value="whoop">WHOOP</option>
+        <option value="garmin">Garmin</option>
+      </select>
+    </div>
+    <div class="row">
+      <button class="btn primary" type="button" onclick="saveWellnessBaselines()">💾 Guardar Baselines Personales</button>
+      <a class="btn" href="/demo.html?nosplash=1">🏡 Abrir Vida Privada ↗</a>
+    </div>
+    <div class="box" style="margin-top:10px">
+      <b>💊 Recordatorios de Suplementos, Entrenamiento &amp; Descanso</b>
+      <div class="row" style="margin-top:8px">
+        <select id="wlConRemKind" class="inp" style="max-width:165px">
+          <option value="supplement">💊 Suplemento</option>
+          <option value="training">🏋️ Entrenamiento</option>
+          <option value="quiet_time">🤫 Quiet Time</option>
+          <option value="meditation">🧘 Meditación</option>
+          <option value="read">📖 Lectura</option>
+          <option value="relax">🛋️ Relax</option>
+          <option value="sleep">🌙 Sueño</option>
+        </select>
+        <input id="wlConRemTitle" class="inp" style="max-width:260px" placeholder="Ej. Magnesio / Creatina / Gym 45 min…">
+        <input id="wlConRemTime" type="time" class="inp" style="max-width:125px" value="07:30">
+        <button class="btn info" type="button" onclick="addWellnessReminderFromConectar()">+ Agregar</button>
+      </div>
+      <div id="wlConRemList" style="margin-top:8px;color:var(--muted)">Cargando recordatorios…</div>
+    </div>
+  </section>
 </div>
 
 <div class="toast" id="toast"></div>
@@ -540,7 +590,72 @@ async function loadNexusAndCvBadges() {
 }
 
 async function refreshAll() {
-  await Promise.all([loadStatus(), loadWhatsAppBridge(), loadDeviceSummary(), loadNexusAndCvBadges()]);
+  await Promise.all([loadStatus(), loadWhatsAppBridge(), loadDeviceSummary(), loadNexusAndCvBadges(), loadWellnessBaselines()]);
+}
+async function loadWellnessBaselines() {
+  try {
+    const r = await fetch('/api/os/wellness');
+    const d = await r.json();
+    const p = (d && d.profile) || {};
+    const setV = (id, val) => { const el = document.getElementById(id); if (el && val !== null && val !== undefined) el.value = val; };
+    setV('wlBaseProt', p.protein_target_g);
+    setV('wlBaseCarb', p.carbs_target_g);
+    setV('wlBaseHrv', p.hrv_baseline_ms);
+    setV('wlBaseSleep', p.sleep_target_h);
+    setV('wlBaseQuiet', p.quiet_time_target_min);
+    setV('wlBaseRead', p.read_target_min);
+    setV('wlBaseRelax', p.relax_target_min);
+    setV('wlBaseTrain', p.training_days_per_week);
+    if (p.wearable_source && document.getElementById('wlBaseSrc')) document.getElementById('wlBaseSrc').value = p.wearable_source;
+    const b = document.getElementById('badgeWellness');
+    if (b) {
+      b.textContent = d && d.has_baseline ? `✅ BASELINES GUARDADOS (${(p.wearable_source || 'manual').toUpperCase()})` : '⏳ CONFIGURAR BASELINES';
+      b.className = 'pill ' + (d && d.has_baseline ? 'ok' : 'warn');
+    }
+    const listEl = document.getElementById('wlConRemList');
+    const rems = (d && d.reminders) || [];
+    if (listEl) {
+      listEl.innerHTML = rems.length
+        ? rems.map(x => `<div style="margin-top:4px">• <b>${x.title}</b> (${x.kind}${x.time_hhmm ? ' · ' + x.time_hhmm : ''})</div>`).join('')
+        : 'Sin recordatorios personales registrados todavía.';
+    }
+  } catch (e) {}
+}
+async function saveWellnessBaselines() {
+  const num = (id) => { const v = (document.getElementById(id)?.value || '').trim(); return v === '' ? null : Number(v); };
+  const payload = {
+    protein_target_g: num('wlBaseProt'),
+    carbs_target_g: num('wlBaseCarb'),
+    hrv_baseline_ms: num('wlBaseHrv'),
+    sleep_target_h: num('wlBaseSleep'),
+    quiet_time_target_min: num('wlBaseQuiet'),
+    read_target_min: num('wlBaseRead'),
+    relax_target_min: num('wlBaseRelax'),
+    training_days_per_week: num('wlBaseTrain'),
+    wearable_source: document.getElementById('wlBaseSrc')?.value || 'manual'
+  };
+  const r = await fetch('/api/os/wellness/profile', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload) });
+  const d = await r.json();
+  await loadWellnessBaselines();
+  showToast(d.ok ? '✅ Baselines personales guardados.' : ('⚠️ Error: ' + (d.error || 'revisa los valores')), !!d.ok);
+}
+async function addWellnessReminderFromConectar() {
+  const title = (document.getElementById('wlConRemTitle')?.value || '').trim();
+  if (!title) { showToast('⚠️ Escribe el nombre del suplemento, entreno o hábito.', false); return; }
+  const r = await fetch('/api/os/wellness/reminder', {
+    method: 'POST',
+    headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({
+      action: 'add',
+      kind: document.getElementById('wlConRemKind')?.value || 'supplement',
+      title,
+      time_hhmm: document.getElementById('wlConRemTime')?.value || ''
+    })
+  });
+  const d = await r.json();
+  if (d.ok && document.getElementById('wlConRemTitle')) document.getElementById('wlConRemTitle').value = '';
+  await loadWellnessBaselines();
+  showToast(d.ok ? '✅ Recordatorio agregado a Vida Privada.' : ('⚠️ ' + (d.error || 'Error')), !!d.ok);
 }
 async function loadDeviceSummary() {
   try {

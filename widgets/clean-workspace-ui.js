@@ -2840,9 +2840,21 @@
         const pCnt = pers.counts || {};
         const pTasks = pers.tasks || [];
         const pContacts = pers.contacts || [];
+        const well = pers.wellness || {};
+        const wProf = well.profile || {};
+        const wToday = well.today || {};
+        const wRead = well.readiness || {};
+        const wRems = well.reminders || [];
         const mems = (sp && sp.memories) || [];
         const gk = (sp && sp.email_gatekeeper && sp.email_gatekeeper.counts) || {};
         const brw = ((sp && sp.browser_tasks && sp.browser_tasks.items) || []);
+        const fmtNum = (v, u) => (v !== null && v !== undefined && v !== "" ? `${v}${u}` : "N/D");
+        const wReadVal = wRead.score !== null && wRead.score !== undefined ? `${wRead.score}/100` : "N/D";
+        const wReadSub = (wRead.basis && wRead.basis.length) ? `${wRead.label_es || ""} · ${wRead.basis.join(" · ")}` : "Registra sueño o HRV abajo";
+        const wProtTxt = `${fmtNum(wToday.protein_g, "g")} / ${fmtNum(wProf.protein_target_g, "g")}`;
+        const wCarbTxt = `${fmtNum(wToday.carbs_g, "g")} / ${fmtNum(wProf.carbs_target_g, "g")}`;
+        const wCalmSub = `Quiet/Med ${fmtNum(wToday.quiet_meditation_min, "m")} · Leer ${fmtNum(wToday.read_min, "m")} · Relax ${fmtNum(wToday.relax_min, "m")}`;
+        const remKindLbl = { supplement: "💊 Suplemento", training: "🏋️ Entreno", quiet_time: "🤫 Quiet Time", meditation: "🧘 Meditación", read: "📖 Lectura", relax: "🛋️ Relax", sleep: "🌙 Sueño" };
 
         host.innerHTML = `
           <div class="lj-focus-shell">
@@ -2859,19 +2871,67 @@
             </div>
 
             <div class="lj-kpi-row">
-              <div class="lj-kpi-box"><div class="k-lbl">Tareas Privadas</div><div class="k-val">${pCnt.pending_tasks || 0}</div><div class="k-sub">${pCnt.total_tasks || 0} registradas</div></div>
-              <div class="lj-kpi-box"><div class="k-lbl">Memoria Ejecutiva</div><div class="k-val">${mems.length}</div><div class="k-sub">Personal + Empresas</div></div>
-              <div class="lj-kpi-box"><div class="k-lbl">Contactos VIP / Familia</div><div class="k-val">${pContacts.length}</div><div class="k-sub">CRM Privado</div></div>
-              <div class="lj-kpi-box"><div class="k-lbl">Email Gatekeeper</div><div class="k-val">${gk.vip_human || 0} VIP</div><div class="k-sub">${gk.newsletter_digest || 0} newsletters · ${gk.automated_receipt || 0} recibos</div></div>
+              <div class="lj-kpi-box"><div class="k-lbl">Readiness (Sueño + HRV)</div><div class="k-val">${esc(wReadVal)}</div><div class="k-sub">${esc(wReadSub)}</div></div>
+              <div class="lj-kpi-box"><div class="k-lbl">HRV &amp; Sueño Hoy</div><div class="k-val">${esc(fmtNum(wToday.hrv_ms, " ms"))}</div><div class="k-sub">Sueño ${esc(fmtNum(wToday.sleep_hours, "h"))} · Base ${esc(fmtNum(wProf.hrv_baseline_ms, " ms"))}</div></div>
+              <div class="lj-kpi-box"><div class="k-lbl">Proteína · Carbs</div><div class="k-val">${esc(fmtNum(wToday.protein_g, "g"))} · ${esc(fmtNum(wToday.carbs_g, "g"))}</div><div class="k-sub">P ${esc(wProtTxt)} · C ${esc(wCarbTxt)}</div></div>
+              <div class="lj-kpi-box"><div class="k-lbl">Calma · Tareas Privadas</div><div class="k-val">${pCnt.pending_tasks || 0} pend.</div><div class="k-sub">${esc(wCalmSub)}</div></div>
+            </div>
+
+            <div class="lj-subcard" style="margin-top:12px;display:flex;flex-direction:column;gap:10px">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                <div>
+                  <h4 style="margin:0">⚡ Bienestar Personal Minimalista · Macros, HRV, Readiness &amp; Descanso</h4>
+                  <div class="muted" style="font-size:11.5px;margin-top:2px">${well.has_baseline ? `Baselines activos (${esc((wProf.wearable_source || "manual").toUpperCase())}) · Meta Sueño ${esc(fmtNum(wProf.sleep_target_h, "h"))} · Quiet ${esc(fmtNum(wProf.quiet_time_target_min, "m"))} · Leer ${esc(fmtNum(wProf.read_target_min, "m"))} · Relax ${esc(fmtNum(wProf.relax_target_min, "m"))}` : "Aún sin baselines guardados — configúralos en Conexiones para personalizar tu Readiness."}</div>
+                </div>
+                <a class="lj-mini-btn" href="/conectar.html#wellnessBaselines" target="_blank" style="text-decoration:none">⚙️ Baselines en Conexiones ↗</a>
+              </div>
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:6px">
+                <input id="ljWlProt" type="number" step="1" min="0" class="lj-search-in" value="${wToday.protein_g ?? ""}" placeholder="Proteína (g)">
+                <input id="ljWlCarb" type="number" step="1" min="0" class="lj-search-in" value="${wToday.carbs_g ?? ""}" placeholder="Carbs (g)">
+                <input id="ljWlHrv" type="number" step="1" min="0" class="lj-search-in" value="${wToday.hrv_ms ?? ""}" placeholder="HRV (ms)">
+                <input id="ljWlSleep" type="number" step="0.1" min="0" max="24" class="lj-search-in" value="${wToday.sleep_hours ?? ""}" placeholder="Sueño (h)">
+                <input id="ljWlQuiet" type="number" step="1" min="0" class="lj-search-in" value="${wToday.quiet_meditation_min ?? ""}" placeholder="Quiet/Med (m)">
+                <input id="ljWlRead" type="number" step="1" min="0" class="lj-search-in" value="${wToday.read_min ?? ""}" placeholder="Leer (m)">
+                <input id="ljWlRelax" type="number" step="1" min="0" class="lj-search-in" value="${wToday.relax_min ?? ""}" placeholder="Relax (m)">
+                <button type="button" class="lj-mini-btn pri" id="ljWlSaveBtn">Guardar Hoy</button>
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding-top:6px;border-top:1px solid var(--hair)">
+                <select id="ljWlRemKind" class="lj-search-in" style="width:140px">
+                  <option value="supplement">💊 Suplemento</option>
+                  <option value="training">🏋️ Entrenamiento</option>
+                  <option value="quiet_time">🤫 Quiet Time</option>
+                  <option value="meditation">🧘 Meditación</option>
+                  <option value="read">📖 Lectura</option>
+                  <option value="relax">🛋️ Relax</option>
+                  <option value="sleep">🌙 Sueño</option>
+                </select>
+                <input id="ljWlRemTitle" class="lj-search-in" style="flex:1;min-width:160px" placeholder="Ej. Magnesio + Creatina / Fuerza 45 min / Meditar 15 min…">
+                <input id="ljWlRemTime" type="time" class="lj-search-in" style="width:105px" value="07:30">
+                <button type="button" class="lj-mini-btn pri" id="ljWlRemAddBtn">+ Recordatorio</button>
+              </div>
+              <div style="display:flex;flex-direction:column;gap:6px">
+                ${wRems.length ? wRems.map((r) => `
+                  <div class="lj-task-row" style="align-items:center">
+                    <button type="button" class="lj-check-btn ${r.done_today ? "done" : ""}" data-wl-rem-tog="${esc(r.id)}">${r.done_today ? "✓" : ""}</button>
+                    <div style="flex:1;min-width:0">
+                      <div style="font-size:12.5px;font-weight:700;color:var(--txt);${r.done_today ? "text-decoration:line-through;opacity:.6" : ""}">${esc(remKindLbl[r.kind] || r.kind)} · ${esc(r.title)}</div>
+                      <div class="muted" style="font-size:11px">${r.time_hhmm ? esc(r.time_hhmm) + " · " : ""}${esc(r.days || "daily")}${r.dosage_or_notes ? " · " + esc(r.dosage_or_notes) : ""}</div>
+                    </div>
+                    <button type="button" class="lj-del-x" data-wl-rem-del="${esc(r.id)}" title="Eliminar">✕</button>
+                  </div>`).join("") : `<div class="muted" style="font-size:12px">Sin recordatorios de suplementos, entreno o descanso aún. Agrégalos arriba o desde Conexiones.</div>`}
+              </div>
             </div>
 
             <div class="lj-two-col" style="margin-top:12px">
               <div class="lj-subcard" style="display:flex;flex-direction:column;gap:10px">
-                <h4 style="margin:0">🏡 Tareas de Vida Privada (Salud · Familia · Hogar · Finanzas)</h4>
+                <h4 style="margin:0">🏡 Tareas de Vida Privada (Salud · Suplementos · Entreno · Familia)</h4>
                 <div style="display:flex;gap:6px;flex-wrap:wrap">
-                  <select id="ljOsPtCat" class="lj-search-in" style="width:120px">
-                    <option value="family">👨‍👩‍👧 Familia</option>
+                  <select id="ljOsPtCat" class="lj-search-in" style="width:130px">
                     <option value="health">🩺 Salud</option>
+                    <option value="supplements">💊 Suplementos</option>
+                    <option value="training">🏋️ Entreno</option>
+                    <option value="recovery">🧘 Descanso</option>
+                    <option value="family">👨‍👩‍👧 Familia</option>
                     <option value="home">🏠 Hogar</option>
                     <option value="finance">💳 Finanzas</option>
                     <option value="travel">✈️ Viajes</option>
@@ -2949,6 +3009,53 @@
           </div>
         `;
 
+        const wlSaveBtn = document.getElementById("ljWlSaveBtn");
+        if (wlSaveBtn) wlSaveBtn.onclick = () => {
+          const numOrNull = (id) => { const v = (document.getElementById(id)?.value || "").trim(); return v === "" ? null : Number(v); };
+          fetch("/api/os/wellness/log", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              protein_g: numOrNull("ljWlProt"),
+              carbs_g: numOrNull("ljWlCarb"),
+              hrv_ms: numOrNull("ljWlHrv"),
+              sleep_hours: numOrNull("ljWlSleep"),
+              quiet_meditation_min: numOrNull("ljWlQuiet"),
+              read_min: numOrNull("ljWlRead"),
+              relax_min: numOrNull("ljWlRelax"),
+            }),
+          }).then(() => renderPersonalLifePane(host));
+        };
+        const wlRemAddBtn = document.getElementById("ljWlRemAddBtn");
+        if (wlRemAddBtn) wlRemAddBtn.onclick = () => {
+          const title = (document.getElementById("ljWlRemTitle")?.value || "").trim();
+          const kind = document.getElementById("ljWlRemKind")?.value || "supplement";
+          const time_hhmm = (document.getElementById("ljWlRemTime")?.value || "").trim();
+          if (!title) return;
+          fetch("/api/os/wellness/reminder", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "add", kind, title, time_hhmm }),
+          }).then(() => renderPersonalLifePane(host));
+        };
+        host.querySelectorAll("[data-wl-rem-tog]").forEach((b) => {
+          b.onclick = () => {
+            fetch("/api/os/wellness/reminder", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "toggle_done", id: b.dataset.wlRemTog }),
+            }).then(() => renderPersonalLifePane(host));
+          };
+        });
+        host.querySelectorAll("[data-wl-rem-del]").forEach((b) => {
+          b.onclick = () => {
+            fetch("/api/os/wellness/reminder", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "delete", id: b.dataset.wlRemDel }),
+            }).then(() => renderPersonalLifePane(host));
+          };
+        });
         const ptBtn = document.getElementById("ljOsPtAddBtn");
         if (ptBtn) ptBtn.onclick = () => {
           const title = (document.getElementById("ljOsPtTitle").value || "").trim();
