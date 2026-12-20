@@ -518,6 +518,7 @@
     .lj-item-sender { font-size: 12.5px; font-weight: 800; color: var(--txt); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .lj-item-subj { font-size: 12px; font-weight: 700; color: var(--txt2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .lj-item-prev { font-size: 11.5px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .lj-mini-btn:disabled { opacity: 0.45 !important; cursor: not-allowed !important; filter: grayscale(0.35); }
     @media (max-height: 820px) {
       .lj-list-top { padding: 8px 10px !important; gap: 5px !important; }
       .lj-filter-row { gap: 4px !important; }
@@ -4118,7 +4119,7 @@
       .replace(/\[(?:cid|image):[^\]]*(?:\]|$)/gi, " ")
       .replace(/@(?:media|font-face|keyframes|supports)[^{]*\{[^{}]*(?:\{[^{}]*\}[^{}]*)*(?:\}|$)/gi, " ")
       .replace(/(?:(?:[.#@*a-z0-9_:\-\[\]=,"'>+~()]*(?:\.[a-z0-9_-]+|#[a-z0-9_-]+|:[a-z0-9_-]+|\b(?:html|body|ul|ol|li|p|a|div|span|table|tbody|thead|tr|td|th|img|h[1-6]|pre|code|button|input)\b)[a-z0-9_.*#:\-\[\]=,"'>+~()]*)\s*){1,4}\{[^{}]*(?:margin|padding|font-|color\s*:|background|display\s*:|border|width\s*:|height\s*:|text-align|text-decoration|text-transform|letter-spacing|vertical-align|white-space|border-collapse|line-height|!important|mso-|overflow|visibility|opacity)[^{}]*(?:\}|$)/gi, " ")
-      .replace(/(?:^|\s)(?:(?:html|body|table|tbody|thead|tfoot|tr|td|th|div|span|font|img|p|a|ul|ol|li|h[1-6]|br|hr|style|script)\s*,\s*){2,}(?:html|body|table|tbody|thead|tfoot|tr|td|th|div|span|font|img|p|a|ul|ol|li|h[1-6]|br|hr|style|script)(?:\s*,?\s*\d{1,3})?(?=\s|$|[.;:])/gi, " ")
+      .replace(/(?:^|\s)(?:(?:html|body|table|tbody|thead|tfoot|tr|td|th|div|span|font|img|p|a|ul|ol|li|h[1-6]|br|hr|style|script)\s*,\s*){2,}(?:html|body|table|tbody|thead|tfoot|tr|td|th|div|span|font|img|p|a|ul|ol|li|h[1-6]|br|hr|style|script)(?:\s*,?\s*\d{1,3})?\s*,?(?=\s|$|[.;:])/gi, " ")
       .replace(/&(?:zwnj|zwj|nbsp|shy|lrm|rlm|lt|gt|amp|quot|apos|mdash|ndash|hellip|copy|reg|trade|#\d+|#x[0-9a-f]+)\b;?/gi, " ")
       .replace(/[\u200b-\u200f\u2028-\u202f\u2060\ufeff\u034f\u00ad]+/g, " ")
       .replace(/\s+/g, " ")
@@ -4542,7 +4543,13 @@
           return;
         }
         UI_STATE.emailDraftEdits[selKey] = rawTxt;
-        const idemKey = `ui-email:${selKey}:${trimmed.length}:${trimmed.slice(0, 16)}`;
+        const _fpSrc = `${selKey}|${sel.sender}|${sel.company}|${trimmed}`;
+        let _h = 0x811c9dc5;
+        for (let _i = 0; _i < _fpSrc.length; _i++) {
+          _h ^= _fpSrc.charCodeAt(_i);
+          _h = Math.imul(_h, 0x01000193) >>> 0;
+        }
+        const idemKey = `ui-email:${selKey}:${_h.toString(16).padStart(8, "0")}-${trimmed.length}`;
         sendBtn.disabled = true; sendBtn.textContent = "Enviando…";
         fetch("/api/assistant/item_action", {
           method: "POST", headers: { "Content-Type": "application/json" },

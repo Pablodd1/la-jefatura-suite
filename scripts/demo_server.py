@@ -1169,7 +1169,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, {
                 "ok": True,
                 "service": "la-jefatura-suite",
-                "version": "20261220b",
+                "version": "20261220c",
                 "commit_sha": commit_sha,
                 "deployment_id": os.environ.get("RAILWAY_DEPLOYMENT_ID", ""),
                 "port": PORT,
@@ -1183,7 +1183,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, {
                 "ok": True,
                 "service": "la-jefatura-suite",
-                "version": "20261220b",
+                "version": "20261220c",
                 "commit_sha": commit_sha,
                 "deployment_id": os.environ.get("RAILWAY_DEPLOYMENT_ID", ""),
                 "ts": time.time(),
@@ -1785,8 +1785,10 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                         message=str(t_out.get("reply_text") or edited or f"Texto #{mid}"),
                         summary=str(t_out.get("status") or "accepted"),
                         kind="text_message",
-                        entity_id=str(mid),
+                        entity_id=str(t_out.get("outbound_id") or mid),
                     )
+                    if mon.get("followup_id") and t_out.get("outbound_id"):
+                        text_messaging.link_sms_followup(int(t_out["outbound_id"]), str(mon["followup_id"]))
                     t_out.update(mon)
                 except Exception:
                     pass
@@ -2336,32 +2338,36 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
         elif path == "/api/assistant/item_action":
             import spark_followup_engine
             res = spark_followup_engine.handle_item_action(body)
+            res_ok = bool(res.get("ok", False))
+            res_st = str(res.get("status") or ("ok" if res_ok else "failed")).lower()
+            is_dup = bool(res.get("duplicate"))
+            is_conflict = bool(res.get("conflict"))
             try:
                 import audit_ledger
                 act_n = str(body.get("action") or "action")
                 knd_n = str(body.get("kind") or "item")
-                res_ok = bool(res.get("ok", False))
-                res_st = str(res.get("status") or ("ok" if res_ok else "failed")).lower()
-                if act_n == "approve_send":
-                    confirmed_send = res_ok and res_st in ("sent", "accepted", "delivered")
-                    cat_n = "sent" if confirmed_send else "change"
-                    aud_act = "item_approve_send" if confirmed_send else "item_approve_send_failed"
-                else:
-                    cat_n = "approved_closed" if (act_n == "done" and res_ok) else "change"
-                    aud_act = f"item_{act_n}"
-                audit_ledger.log_event(
-                    cat_n,
-                    aud_act,
-                    f"{aud_act.upper()} ({knd_n}): {body.get('title') or body.get('target') or body.get('id') or ''}",
-                    str(body.get("draft_text") or res.get("summary") or res.get("error") or "")[:240],
-                    knd_n,
-                    str(body.get("id") or ""),
-                    channel=str(body.get("channel") or "copilot"),
-                    status=res_st,
-                )
+                if not is_dup:
+                    if act_n == "approve_send":
+                        confirmed_send = res_ok and res_st in ("sent", "accepted", "delivered")
+                        cat_n = "sent" if confirmed_send else "change"
+                        aud_act = "item_approve_send" if confirmed_send else ("item_approve_send_conflict" if is_conflict else "item_approve_send_failed")
+                    else:
+                        cat_n = "approved_closed" if (act_n == "done" and res_ok) else "change"
+                        aud_act = f"item_{act_n}"
+                    audit_ledger.log_event(
+                        cat_n,
+                        aud_act,
+                        f"{aud_act.upper()} ({knd_n}): {body.get('title') or body.get('target') or body.get('id') or ''}",
+                        str(body.get("draft_text") or res.get("summary") or res.get("error") or "")[:240],
+                        knd_n,
+                        str(body.get("id") or ""),
+                        channel=str(body.get("channel") or "copilot"),
+                        status=res_st,
+                    )
             except Exception:
                 pass
-            self._send(200 if res.get("ok") else 400, res)
+            http_code = 409 if is_conflict else (200 if res_ok else 400)
+            self._send(http_code, res)
         elif path == "/api/assistant/sweep":
             import spark_followup_engine
             self._send(200, spark_followup_engine.run_sweep())

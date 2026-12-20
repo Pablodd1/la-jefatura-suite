@@ -97,14 +97,14 @@ def test_frontend_ui_ux_standardization_and_ios_safety():
 
     # Cache-busters bumped across all core widgets
     for wname in (
-        "lajefatura-widget.js?v=20261220b",
-        "ceo-splash-3d.js?v=20261220b",
-        "spark-copilot.js?v=20261220b",
-        "clean-workspace-ui.js?v=20261220b",
+        "lajefatura-widget.js?v=20261220c",
+        "ceo-splash-3d.js?v=20261220c",
+        "spark-copilot.js?v=20261220c",
+        "clean-workspace-ui.js?v=20261220c",
         "yellow-note-and-web-skill.js?v=20261216a",
     ):
         assert wname in demo_html, f"Expected bumped cache-buster {wname} in demo.html"
-    assert "CUR_VER = '20261220b'" in demo_html and "__LJ_BUILD_VER" in demo_html and "/api/version" in demo_html
+    assert "CUR_VER = '20261220c'" in demo_html and "__LJ_BUILD_VER" in demo_html and "/api/version" in demo_html
     assert "nexus-crm-global.ai.studio" not in demo_html and "nexus-crm-global.ai.studio" not in demo_server
 
     # Light-theme contrast check on conectar.html (no orphaned dark neon #34d399/#7dd3fc text on limestone cream)

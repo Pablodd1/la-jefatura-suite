@@ -1997,7 +1997,7 @@
         <span class="lhs">
           <span class="dot" style="background:var(--acc2)"></span>
           <span id="unitecCardTitle">Recepcionista IA Front-Desk — UNITEC USA & Building Innovation (Producción en Vivo: unitec-front-desk.vercel.app)</span>
-          <span class="tag ok" id="unitecLiveBadge">EN VIVO · 155ms · 200 OK</span>
+          <span class="tag medium" id="unitecLiveBadge">CARGANDO · N/D</span>
         </span>
         <div style="display:flex;gap:8px;align-items:center">
           <span class="tag medium">OPCIÓN A + API PÚBLICA ACTIVA</span>
@@ -2007,7 +2007,7 @@
       <div id="unitecFiveNumbers" style="display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin-bottom:14px"></div>
       <div class="grid" style="padding:0;gap:14px">
         <div style="grid-column:span 4;background:rgba(7,11,20,.55);border:1px solid var(--hair);border-radius:11px;padding:12px 14px">
-          <h4 style="font-size:11px;text-transform:uppercase;color:var(--dim);margin-bottom:10px">Embudo de Conversión Real (4,649 Sesiones)</h4>
+          <h4 style="font-size:11px;text-transform:uppercase;color:var(--dim);margin-bottom:10px">Embudo de Conversión (Datos observados)</h4>
           <div id="unitecFunnelBox"></div>
         </div>
         <div style="grid-column:span 4;background:rgba(7,11,20,.55);border:1px solid var(--hair);border-radius:11px;padding:12px 14px">
@@ -2027,7 +2027,7 @@
         <span class="lhs">
           <span class="dot" style="background:var(--acc2)"></span>
           <span>BuildingApp AI — Resumen Diario de Uso y Nuevos Miembros (Web · Apple App Store · Google Play)</span>
-          <span class="tag ok" id="bappHealthBadge">ONLINE · 322 SKUs · iOS & ANDROID</span>
+          <span class="tag medium" id="bappHealthBadge">CARGANDO · N/D</span>
         </span>
         <div style="display:flex;gap:8px;align-items:center">
           <span class="muted" style="font-size:11px">buildingapp.us/#/landing · com.buildinginnovation.app</span>
@@ -2783,7 +2783,7 @@
   <a href="/website" target="_blank" rel="noopener" class="btn ghost sm" id="footerWebsiteBtn" style="text-decoration:none" title="Abrir Sitio Web Oficial de La Jefatura">🌐 Sitio Web</a>
 </div>
 
-<script src="/widgets/lajefatura-widget.js?v=20261220b"></script>
+<script src="/widgets/lajefatura-widget.js?v=20261220c"></script>
 <script>
 /* ── 100% Real Audited Multi-Company Dataset (Zero Mock Data — We Are Live) ── */
 const COMPANIES = [
@@ -3297,24 +3297,24 @@ function applySingleFocusView() {
 
   const coMeta = {
     unitec: {
-      title: '🏛️ UNITEC USA — Departamentos, Brazos y Piernas En Vivo',
-      sub: 'Mostrando únicamente Departamentos de UNITEC USA: Recepcionista IA Front-Desk (4,665 sesiones · 25 teléfonos · 155/157 Telegram 98.3%), Seguridad NVR Miami (8/8 cámaras) y Departamento ERP Facturación (VACÍO).'
+      title: '🏛️ UNITEC USA — Departamentos y Recepcionista IA',
+      sub: 'Mostrando únicamente departamentos de UNITEC USA (telemetría dinámica; N/D cuando no hay snapshot).'
     },
     building: {
-      title: '🏗️ BUILDING INNOVATION — Departamentos, Brazos y Piernas En Vivo',
-      sub: 'Mostrando únicamente Departamentos de Building Innovation: BuildingApp AI (21 usuarios · 621 renders IA · $38.79 USD costo), Catálogo (54 proyectos · 42 productos) y GA4 #543661675.'
+      title: '🏗️ BUILDING INNOVATION — Departamentos & BuildingApp AI',
+      sub: 'Mostrando únicamente departamentos de Building Innovation (telemetría dinámica; N/D cuando no hay snapshot).'
     },
     cameras: {
-      title: '📹 55 CÁMARAS CCTV (Hik-Connect Cloud) — Departamentos y Grabadores En Vivo',
-      sub: 'Mostrando únicamente los 4 Departamentos CCTV (53/55 en vivo · 5 Grabadores · 11.04 TB HDD): Miami (8/8), Planta Pick-In (16/16), Espacios Medellín (29/29) y Alerta 2 Wi-Fi IDEO Offline.'
+      title: '📹 CÁMARAS CCTV (Hik-Connect Cloud)',
+      sub: 'Mostrando estado dinámico de grabadores y canales CCTV (consultar pestaña Cámaras para el corte más reciente).'
     },
     espacios: {
-      title: '🏭 ESPACIOS IMPORTADOS (Colombia) — Departamentos, Brazos y Piernas En Vivo',
-      sub: 'Mostrando únicamente Departamentos de Espacios Importados: Logística Medellín Muelles 1–4 y Planta Pick-In (45/45 cámaras en línea · 10.04 TB HDD), Agenda/Tareas en mc.db y Departamento ERP Ventas (VACÍO).'
+      title: '🏭 ESPACIOS IMPORTADOS (Colombia)',
+      sub: 'Mostrando departamentos operativos, logística y agenda en mc.db.'
     },
     saleinn: {
-      title: '💼 NEXUS CRM — Departamentos y Contactos Reales En Vivo',
-      sub: 'Mostrando únicamente Departamentos de Nexus CRM: 46 contactos reales verificados (25 leads telefónicos UNITEC + 21 cuentas BuildingApp), Tareas/Agenda en mc.db y Embudo IndexedDB Externo (VACÍO).'
+      title: '💼 NEXUS CRM — Contactos & Pipeline',
+      sub: 'Mostrando datos sincronizados desde Task-Nexus-manager-upgraded y tareas en mc.db.'
     }
   };
   const cm = coMeta[cur] || { title: cur.toUpperCase(), sub: '' };
@@ -5234,135 +5234,88 @@ function toggleOrStopVoiceBrief() {
 
 const CTO_PROJECT_SPECS = {
   all: {
-    headline_es: '🌐 Portafolio Consolidado de Juan (5 Proyectos Activos · Vista CTO & CEO En Vivo)',
-    headline_en: '🌐 Juan Consolidated Portfolio (5 Active Projects · Live CTO & CEO View)',
-    sub_es: 'Auditoría técnica y comercial en tiempo real (100% Datos Reales · Cero Datos Mock): UNITEC USA, Building Innovation, 55 Cámaras CCTV, Espacios Importados y Nexus CRM.',
-    sub_en: 'Real-time technical & commercial audit (100% Live Data · Zero Mock Data): UNITEC USA, Building Innovation, 55 CCTV Cameras, Espacios Importados, and Nexus CRM.',
-    spoken_es: 'Portafolio consolidado de La Jefatura en vivo. UNITEC USA registra 4,665 sesiones auditadas, 193 conversaciones reales y 25 teléfonos capturados con 98.3% de SLA en Telegram. Building Innovation tiene 21 usuarios, 621 renders IA con 100% de éxito y costo API de 38 dólares con 79 centavos. El sistema de 55 cámaras Hik-Connect tiene 53 cámaras en vivo y 2 cámaras Wi-Fi IDEO por reconectar. Espacios Importados opera con 45 de 45 cámaras en Medellín. Nexus CRM consolida 46 contactos reales verificados.',
+    headline_es: '🌐 Portafolio Consolidado de Juan (5 Proyectos Activos)',
+    headline_en: '🌐 Juan Consolidated Portfolio (5 Active Projects)',
+    sub_es: 'Vista técnica y comercial dinámica: UNITEC USA, Building Innovation, Cámaras CCTV, Espacios Importados y Nexus CRM. Los valores ausentes se muestran como N/D.',
+    sub_en: 'Dynamic technical & commercial view: UNITEC USA, Building Innovation, CCTV Cameras, Espacios Importados, and Nexus CRM. Missing values appear as N/D.',
+    spoken_es: 'Portafolio consolidado de La Jefatura. Abre cada empresa o pestaña para consultar las métricas más recientes con fecha de observación; si una fuente no está disponible se muestra como no disponible.',
     bullets_es: [
-      '<b>1. UNITEC USA (Firestore <code>chatbot-bi-front-desk</code>):</b> 4,665 sesiones brutas · <b>193 conversaciones reales</b> · <b>25 teléfonos verificados</b> · 101 pasados a asesor · <b>98.3% SLA Telegram</b> (155/157). Facturación ERP: <b>Vacío ($0 — Sin ERP conectado)</b>.',
-      '<b>2. BUILDING INNOVATION (Firestore <code>building-app-1212e</code> + GA4 <code>#543661675</code>):</b> <b>21 usuarios registrados</b> · <b>621 renders IA</b> (519 Gemini 2.5 Pro + 102 Gemini 3.1 Flash) · 54 proyectos · 42 productos · Costo API <b>$38.79 USD</b>.',
-      '<b>3. 55 CÁMARAS CCTV (Hik-Connect Cloud API <code>apiisa.hik-connect.com</code>):</b> <b>53/55 canales en vivo (96.4%)</b> · USA Miami (8/8), Planta Pick-In (16/16), Espacios Importados (29/29), IDEO Wi-Fi (<b>0/2 OFFLINE</b>) · <b>11.04 TB HDD</b>.',
-      '<b>4. ESPACIOS IMPORTADOS (Medellín / Colombia):</b> <b>45/45 cámaras industriales y comerciales</b> activas (100% uptime en Muelles 1–4, Despachos y Planta Pick-In). Departamento ERP Ventas: <b>Vacío (Sin ERP conectado)</b>.',
-      '<b>5. NEXUS CRM (Contactos Reales &amp; Tareas <code>mc.db</code>):</b> <b>46 contactos reales verificados</b> (25 leads telefónicos UNITEC + 21 cuentas BuildingApp) · Cero cifras inventadas.'
+      '<b>1. UNITEC USA (Firestore <code>chatbot-bi-front-desk</code>):</b> Consultar panel UNITEC para sesiones, teléfonos y SLA observados.',
+      '<b>2. BUILDING INNOVATION (Firestore <code>building-app-1212e</code>):</b> Consultar panel BuildingApp para usuarios, renders y catálogo observados.',
+      '<b>3. CÁMARAS CCTV (Hik-Connect Cloud API):</b> Consultar pestaña Cámaras para estado en vivo o caché fechado.',
+      '<b>4. ESPACIOS IMPORTADOS (Medellín / Colombia):</b> Consultar pestaña Espacios para operación y agenda.',
+      '<b>5. NEXUS CRM (<code>Task-Nexus-manager-upgraded</code>):</b> Consultar pestaña Nexus para cuentas y cartera sincronizada.'
     ],
-    bars: [
-      {label: '55 Cámaras CCTV Online (53/55)', pct: 96.4, val: '96.4% (53 Cám)', color: '#2e8b57'},
-      {label: 'UNITEC USA · SLA Alertas Telegram (155/157)', pct: 98.3, val: '98.3% SLA', color: '#0ea5e9'},
-      {label: 'BuildingApp.us · Tasa Éxito Renders IA (621)', pct: 100, val: '100% (621 IA)', color: '#2e8b57'},
-      {label: 'Espacios Importados · Muelles & Pick-In (45/45)', pct: 100, val: '100% (45 Cám)', color: '#8b5cf6'},
-      {label: 'Nexus CRM · Contactos Verificados en Vivo (46)', pct: 92, val: '46 Contactos', color: '#ec4899'}
-    ],
-    trendTitle: 'Curva de Actividad Consolidada en Vivo (Sesiones IA, Renders Gemini y Canales CCTV)',
-    trendPoints: [48, 62, 75, 84, 91, 108, 124]
+    bars: [],
+    trendTitle: 'Tendencia (requiere serie temporal verificada)',
+    trendPoints: []
   },
   unitec: {
     headline_es: '🏛️ UNITEC USA — Analítica CTO & Comercial (unitecusadesign.com)',
     headline_en: '🏛️ UNITEC USA — CTO & Commercial Analytics (unitecusadesign.com)',
-    sub_es: 'Proyecto Firebase: chatbot-bi-front-desk · Recepcionista IA en Vercel · Bot Telegram @UnitecAlertsBot · Catálogo WPC & PVC Mármol Miami.',
-    sub_en: 'Firebase Project: chatbot-bi-front-desk · Vercel AI Front-Desk · Telegram Bot @UnitecAlertsBot · Miami WPC & PVC Marble Catalog.',
-    spoken_es: 'Reporte CTO de UNITEC USA. Base de datos Firestore chatbot-bi-front-desk conectada en vivo: 4,665 sesiones totales auditadas, 193 conversaciones reales con clientes, 25 números de teléfono capturados y 101 escalaciones a asesor humano con 98.3% de entrega en Telegram.',
+    sub_es: 'Firebase: chatbot-bi-front-desk · Recepcionista IA en Vercel · Catálogo WPC & PVC Mármol Miami.',
+    sub_en: 'Firebase: chatbot-bi-front-desk · Vercel AI Front-Desk · Miami WPC & PVC Marble Catalog.',
+    spoken_es: 'UNITEC USA. Consulta las tarjetas superiores para ver los últimos datos observados; si no hay conexión en vivo aparecerá N/D.',
     bullets_es: [
-      '<b>Arquitectura &amp; Base de Datos:</b> Google Cloud Firestore (Proyecto <code>chatbot-bi-front-desk</code>) + Widget Recepcionista IA desplegado en <code>chatbot-bi-front-desk.vercel.app</code>.',
-      '<b>Embudo Medido (Cero Adivinanzas):</b> <code>4,665</code> sesiones totales → <code>193</code> conversaciones reales (clientes que respondieron al saludo) → <code>101</code> asignados a asesor humano → <b><code>25</code> teléfonos verificados capturados</b>.',
-      '<b>SLA de Alertas en Telegram:</b> <code>155</code> de <code>157</code> escalaciones entregadas exitosamente en Telegram (<b>98.3% efectividad</b>).',
-      '<b>Seguridad &amp; CCTV Miami:</b> NVR USA (<code>DS-7608NI-Q2/8P</code> · Serie <code>GC5348382</code>) con <b>8/8 cámaras PoE activas</b> en Showroom y Bodega Miami (Disco 2 TB).'
+      '<b>Arquitectura:</b> Google Cloud Firestore (<code>chatbot-bi-front-desk</code>) + Widget Recepcionista IA.',
+      '<b>Métricas:</b> Se actualizan dinámicamente desde el último snapshot recibido (sin valores predeterminados).'
     ],
-    bars: [
-      {label: 'Sesiones Auditadas en Firestore (4,665)', pct: 100, val: '4,665 sesiones', color: '#38bdf8'},
-      {label: 'Conversaciones Reales con Clientes (193)', pct: 68, val: '193 reales', color: '#0ea5e9'},
-      {label: 'Escalaciones a Asesor Humano (101)', pct: 52, val: '101 asesores', color: '#6366f1'},
-      {label: 'Teléfonos Directos Capturados (25)', pct: 35, val: '25 teléfonos', color: '#2e8b57'},
-      {label: 'SLA Entrega Telegram Bot (155/157)', pct: 98.3, val: '98.3% SLA', color: '#2e8b57'}
-    ],
-    trendTitle: 'Curva de Conversaciones Reales y Leads con Teléfono — UNITEC USA',
-    trendPoints: [18, 24, 29, 31, 27, 34, 38]
+    bars: [],
+    trendTitle: 'Serie temporal UNITEC USA (requiere datos observados)',
+    trendPoints: []
   },
   building: {
-    headline_es: '🏗️ BUILDING INNOVATION — Analítica CTO & IA (buildingapp.us + buildinginnovation.us)',
-    headline_en: '🏗️ BUILDING INNOVATION — CTO & AI Analytics (buildingapp.us + buildinginnovation.us)',
-    sub_es: 'Proyecto Firebase: building-app-1212e · Motor Gemini 2.5 Pro & 3.1 Flash · Google Analytics 4 Propiedad #543661675.',
-    sub_en: 'Firebase Project: building-app-1212e · Gemini 2.5 Pro & 3.1 Flash Engine · Google Analytics 4 Property #543661675.',
-    spoken_es: 'Reporte CTO de Building Innovation. Firestore building-app-1212e en vivo: 21 usuarios registrados, 621 renders arquitectónicos generados con inteligencia artificial con 100% de tasa de éxito, 54 proyectos creados, 42 productos en catálogo y propiedad Google Analytics 4 número 543661675 configurada.',
+    headline_es: '🏗️ BUILDING INNOVATION — Analítica CTO & IA (buildingapp.us)',
+    headline_en: '🏗️ BUILDING INNOVATION — CTO & AI Analytics (buildingapp.us)',
+    sub_es: 'Firebase: building-app-1212e · Motor Gemini · GA4 Propiedad #543661675.',
+    sub_en: 'Firebase: building-app-1212e · Gemini Engine · GA4 Property #543661675.',
+    spoken_es: 'Building Innovation. Consulta las tarjetas superiores para ver miembros, renders y costo observados; si no hay datos recientes aparecerá N/D.',
     bullets_es: [
-      '<b>Arquitectura &amp; Colecciones Firestore (<code>building-app-1212e</code>):</b> <code>users</code> (<b>21 miembros</b>), <code>ai_usage_logs</code> (<b>621 generaciones IA</b>), <code>projects</code> (<b>54 proyectos</b>), <code>products</code> (<b>42 productos</b>).',
-      '<b>Desglose de Modelos IA:</b> <code>519</code> renders en <b>Gemini 2.5 Pro Preview</b> + <code>102</code> renders en <b>Gemini 3.1 Flash Image Preview</b> (<b>100% tasa de éxito</b> · 0 errores).',
-      '<b>Auditoría Financiera IA:</b> Costo acumulado total de <b>$38.79 USD</b> ($0.062 USD promedio por render arquitectónico).',
-      '<b>Google Analytics 4 (Web Marketing):</b> Propiedad <code>543661675</code> vinculada para monitoreo de sesiones, países, fuentes y conversiones en <code>buildinginnovation.us</code>.'
+      '<b>Arquitectura:</b> Firestore (<code>building-app-1212e</code>) + App Store / Google Play / Web.',
+      '<b>Métricas:</b> Sin valores predeterminados; GA4 requiere permiso Viewer en propiedad #543661675.'
     ],
-    bars: [
-      {label: 'Renders IA Totales Generados (621)', pct: 100, val: '621 renders', color: '#2e8b57'},
-      {label: 'Gemini 2.5 Pro Preview (519 renders)', pct: 83.6, val: '519 (83.6%)', color: '#c8cdd2'},
-      {label: 'Gemini 3.1 Flash Image (102 renders)', pct: 32, val: '102 (16.4%)', color: '#2e8b57'},
-      {label: 'Proyectos Creados por Usuarios (54)', pct: 54, val: '54 proyectos', color: '#3b82f6'},
-      {label: 'Usuarios Registrados Activos (21)', pct: 42, val: '21 miembros', color: '#8b5cf6'}
-    ],
-    trendTitle: 'Curva de Generación de Renders Arquitectónicos IA (621 Acumulados)',
-    trendPoints: [45, 72, 88, 94, 105, 112, 130]
+    bars: [],
+    trendTitle: 'Serie temporal BuildingApp (requiere datos observados)',
+    trendPoints: []
   },
   cameras: {
-    headline_es: '📹 55 CÁMARAS CCTV — Centro de Monitoreo CTO (Hik-Connect Cloud API v3)',
-    headline_en: '📹 55 CCTV CAMERAS — CTO Monitoring Center (Hik-Connect Cloud API v3)',
-    sub_es: '4 Sedes Conectadas: USA Miami (8/8) · Planta Pick-In (16/16) · Espacios Importados (29/29) · SALON/OFICINA IDEO (0/2) · 11.04 TB HDD.',
-    sub_en: '4 Connected Sites: USA Miami (8/8) · Planta Pick-In (16/16) · Espacios Importados (29/29) · SALON/OFICINA IDEO (0/2) · 11.04 TB HDD.',
-    spoken_es: 'Proyecto dedicado 55 Cámaras CCTV. Conectado en tiempo real a Hik-Connect Cloud API: 53 de 55 cámaras transmitiendo video en vivo, equivalente a 96.4% de disponibilidad. USA Miami tiene 8 de 8 cámaras en línea; Planta Pick-In 16 de 16; Espacios Importados 29 de 29; y 2 cámaras Wi-Fi en Salón y Oficina IDEO requieren revisión de red Wi-Fi UNITECUSA.',
+    headline_es: '📹 CÁMARAS CCTV — Centro de Monitoreo (Hik-Connect Cloud API v3)',
+    headline_en: '📹 CCTV CAMERAS — Monitoring Center (Hik-Connect Cloud API v3)',
+    sub_es: 'Telemetría dinámica desde Hik-Connect Cloud API o caché fechado.',
+    sub_en: 'Dynamic telemetry from Hik-Connect Cloud API or dated cache.',
+    spoken_es: 'Centro de cámaras CCTV. Consulta la pestaña Cámaras para ver el estado actual de grabadores y canales disponibles.',
     bullets_es: [
-      '<b>1. SEDE USA MIAMI (NVR <code>DS-7608NI-Q2/8P</code> · Serie <code>GC5348382</code>):</b> <b>8/8 cámaras PoE ONLINE (100%)</b> · LAN <code>192.168.12.213</code> / WAN <code>172.58.135.61</code> · Disco HDD <b>1.00 TB</b> grabando.',
-      '<b>2. SEDE PLANTA PICK-IN (DVR <code>iDS-7216HUHI-M2/S</code> · Serie <code>AF5246237</code>):</b> <b>16/16 cámaras HDTVI ONLINE (100%)</b> · Área Pick-In, Portón Azul, Pasillos, Carga, Portón Naranja · Disco HDD <b>4.00 TB</b>.',
-      '<b>3. SEDE ESPACIOS IMPORTADOS (NVR <code>DS-7732NI-M4</code> · Serie <code>L12154607</code>):</b> <b>29/29 cámaras IP ONLINE (100%)</b> · Muelles 1–4, Despachos 1–2, Logística, Perímetros 1–5 · Disco HDD <b>6.00 TB</b>.',
-      '<b>4. SEDE SALÓN &amp; OFICINA IDEO (2 IPC Wi-Fi <code>DS-2CV2Q21G1-IDW</code>):</b> Series <code>BF4860946</code> y <code>BF4862037</code> · <b>0/2 OFFLINE</b> en SSID <code>UNITECUSA</code> (MicroSD 0.04 TB). Acción CTO: reconectar AP Wi-Fi.'
+      '<b>Fuente:</b> Hik-Connect Cloud API v3 (<code>apiisa.hik-connect.com</code>) · Ver frescura y origen en pestaña Cámaras.'
     ],
-    bars: [
-      {label: 'Espacios Importados · NVR L12154607 (29/29)', pct: 100, val: '29/29 ONLINE (6 TB)', color: '#2e8b57'},
-      {label: 'Planta Pick-In · DVR AF5246237 (16/16)', pct: 100, val: '16/16 ONLINE (4 TB)', color: '#0ea5e9'},
-      {label: 'USA Miami · NVR GC5348382 (8/8)', pct: 100, val: '8/8 ONLINE (1 TB)', color: '#3b82f6'},
-      {label: 'Disponibilidad Global de Video (53/55)', pct: 96.4, val: '96.4% Uptime', color: '#2e8b57'},
-      {label: 'Salón & Oficina IDEO · Wi-Fi (0/2 Offline)', pct: 8, val: '0/2 OFFLINE (Wi-Fi)', color: '#8fa893'}
-    ],
-    trendTitle: 'Disponibilidad de Canales de Video en Vivo (53/55 Canales · 11.04 TB Activos)',
-    trendPoints: [53, 53, 52, 53, 53, 53, 53]
+    bars: [],
+    trendTitle: 'Disponibilidad CCTV (requiere telemetría en vivo)',
+    trendPoints: []
   },
   espacios: {
-    headline_es: '🏭 ESPACIOS IMPORTADOS — Operación Logística, Muelles 1–4 & Planta Pick-In',
-    headline_en: '🏭 ESPACIOS IMPORTADOS — Logistics Operations, Docks 1–4 & Pick-In Plant',
-    sub_es: 'Medellín / Colombia · 45/45 Cámaras Industriales y Comerciales Online (100%) · Despachos y Contenedores hacia UNITEC USA.',
-    sub_en: 'Medellin / Colombia · 45/45 Industrial & Commercial Cameras Online (100%) · Dispatches & Containers to UNITEC USA.',
-    spoken_es: 'Reporte CTO y Operativo de Espacios Importados en Colombia. Las 45 cámaras industriales y comerciales están 100% en línea: 29 en la sede principal cubriendo Muelles 1 a 4 y Despachos, más 16 en Planta Pick-In, con 10 Terabytes de almacenamiento activo.',
+    headline_es: '🏭 ESPACIOS IMPORTADOS — Operación Logística & Planta Pick-In',
+    headline_en: '🏭 ESPACIOS IMPORTADOS — Logistics Operations & Pick-In Plant',
+    sub_es: 'Medellín / Colombia · Agenda y tareas en mc.db.',
+    sub_en: 'Medellin / Colombia · Calendar and tasks in mc.db.',
+    spoken_es: 'Espacios Importados en Colombia. Consulta las pestañas de Cámaras y Tareas para la operación verificada.',
     bullets_es: [
-      '<b>Cobertura Industrial 100% Activa:</b> <b>45 de 45 cámaras en línea</b> sumando Sede Principal Espacios Importados (<code>29/29</code>) y Planta Pick-In (<code>16/16</code>).',
-      '<b>Muelles de Carga 1–4 y Despachos:</b> Supervisión continua en canales CH17–CH29 para trazabilidad de contenedores WPC y láminas PVC Mármol.',
-      '<b>Almacenamiento Local Redundante:</b> <b>10.00 TB HDD</b> combinados en Medellín (6.00 TB en NVR <code>L12154607</code> + 4.00 TB en DVR <code>AF5246237</code>).',
-      '<b>Sincronización Internacional:</b> Horario Colombia (UTC-5) alineado en vivo con Miami y Chile para coordinación de embarques.'
+      '<b>Operación:</b> Consultar estado actual de grabadores, agenda logística y tareas en <code>mc.db</code>.'
     ],
-    bars: [
-      {label: 'Sede Principal Espacios Importados (29/29 Cám)', pct: 100, val: '100% (29 Cám)', color: '#8b5cf6'},
-      {label: 'Planta Pick-In & Portones (16/16 Cám)', pct: 100, val: '100% (16 Cám)', color: '#2e8b57'},
-      {label: 'Capacidad de Grabación Medellín (10.0 TB)', pct: 91, val: '10.0 TB HDD', color: '#0ea5e9'},
-      {label: 'Trazabilidad Muelles 1–4 y Despachos', pct: 100, val: '4 Muelles Live', color: '#2e8b57'}
-    ],
-    trendTitle: 'Actividad Operativa en Muelles 1–4 y Planta Pick-In (Eventos Auditados)',
-    trendPoints: [32, 38, 41, 44, 39, 45, 45]
+    bars: [],
+    trendTitle: 'Actividad operativa (requiere eventos verificados)',
+    trendPoints: []
   },
   saleinn: {
-    headline_es: '💼 NEXUS CRM — Contactos Reales Verificados, Tareas & Bandeja Modo C',
-    headline_en: '💼 NEXUS CRM — Verified Real Contacts, Tasks & Mode C Inbox',
-    sub_es: '46 Contactos Reales en Vivo (25 Leads Teléfono UNITEC + 21 Usuarios BuildingApp) · Tareas y Citas en mc.db · Embudo IndexedDB Externo Vacío.',
-    sub_en: '46 Live Verified Contacts (25 UNITEC Phone Leads + 21 BuildingApp Users) · Tasks & Appointments in mc.db · External IndexedDB Pipeline Empty.',
-    spoken_es: 'Reporte en vivo de Nexus CRM. Tienes 46 contactos reales verificados provenientes de Firestore: 25 teléfonos capturados por el recepcionista IA de UNITEC USA y 21 cuentas registradas en BuildingApp. El departamento de pipeline monetario externo se muestra vacío sin inventar cifras porque el bridge local de navegador de Nexus CRM no ha enviado un push reciente.',
+    headline_es: '💼 NEXUS CRM — Task-Nexus-manager-upgraded',
+    headline_en: '💼 NEXUS CRM — Task-Nexus-manager-upgraded',
+    sub_es: 'Conectado a Firestore Pablodd1/Task-Nexus-manager-upgraded · Tareas y citas en mc.db.',
+    sub_en: 'Connected to Firestore Pablodd1/Task-Nexus-manager-upgraded · Tasks & calendar in mc.db.',
+    spoken_es: 'Nexus CRM. Consulta la pestaña Nexus para ver los clientes, cotizaciones y cartera sincronizados.',
     bullets_es: [
-      '<b>Contactos Verificados en Vivo (<code>46</code> reales):</b> <b>25 leads con teléfono</b> capturados en UNITEC USA + <b>21 usuarios registrados</b> en BuildingApp.us.',
-      '<b>Nuevo Nexus CRM en Vivo:</b> Conectado directamente a <code>Pablodd1/Task-Nexus-manager-upgraded</code> en Cloud Firestore (<b>2,504 cuentas activas · ventas 90d · cartera vencida · 17 asesores</b> · antiguo Nexus retirado).',
-      '<b>Bandeja Ejecutiva Modo C:</b> Pre-redacción automática sobre alertas reales de Firestore y Hik-Connect; ningún mensaje se envía sin autorización.',
-      '<b>Tareas y Citas Comerciales:</b> Sincronizadas en tiempo real con <code>mc.db</code>, Google Calendar (<code>/api/calendar.ics</code>), Email y Telegram.'
+      '<b>Fuente CRM:</b> <code>Pablodd1/Task-Nexus-manager-upgraded</code> en Cloud Firestore (sin valores simulados).'
     ],
-    bars: [
-      {label: 'Contactos Reales Verificados (46 totales)', pct: 100, val: '46 Contactos', color: '#0ea5e9'},
-      {label: 'Leads Telefónicos UNITEC USA (25)', pct: 54.3, val: '25 Teléfonos', color: '#2e8b57'},
-      {label: 'Cuentas Registradas BuildingApp (21)', pct: 45.7, val: '21 Usuarios', color: '#8b5cf6'},
-      {label: 'Pipeline Externo IndexedDB (Sin conexión)', pct: 4, val: 'VACÍO ($0)', color: '#2e8b57'}
-    ],
-    trendTitle: 'Crecimiento de Contactos Verificados en Vivo (UNITEC + BuildingApp = 46)',
-    trendPoints: [19, 24, 29, 34, 39, 43, 46]
+    bars: [],
+    trendTitle: 'Contactos Nexus (requiere serie temporal verificada)',
+    trendPoints: []
   }
 };
 
@@ -5378,7 +5331,7 @@ function renderCtoProjectDeepDive() {
     tBox.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
         <b style="font-size:12.5px;color:var(--acc);text-transform:uppercase;letter-spacing:.05em">📋 Analítica CTO &amp; CFO en Texto Detallado</b>
-        <span class="tag ok">Datos Exactos</span>
+        <span class="tag medium">Solo datos observados</span>
       </div>
       <div style="display:flex;flex-direction:column;gap:7px;font-size:12px;line-height:1.45;color:var(--txt2)">
         ${spec.bullets_es.map(b => `<div style="padding:6px 8px;background:rgba(255,255,255,.03);border-left:3px solid var(--acc);border-radius:6px">${b}</div>`).join('')}
@@ -5386,21 +5339,21 @@ function renderCtoProjectDeepDive() {
     `;
   }
   if (gBox) {
-    const pts = spec.trendPoints || [50, 60, 70, 80, 90, 95, 100];
+    const pts = Array.isArray(spec.trendPoints) ? spec.trendPoints : [];
     const maxPt = Math.max(...pts, 1);
     const minPt = Math.min(...pts, 0);
-    const svgPts = pts.map((v, idx) => {
+    const svgPts = pts.length > 1 ? pts.map((v, idx) => {
       const x = Math.round((idx / (pts.length - 1)) * 280) + 15;
       const y = Math.round(58 - ((v - minPt) / Math.max(1, maxPt - minPt)) * 44);
       return `${x},${y}`;
-    }).join(' ');
+    }).join(' ') : '';
     gBox.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
         <b style="font-size:12.5px;color:var(--acc);text-transform:uppercase;letter-spacing:.05em">📊 Analítica CTO &amp; CFO en Gráficos Visuales</b>
-        <span class="tag medium">Telemetría Real</span>
+        <span class="tag medium">Sin serie simulada</span>
       </div>
       <div style="display:flex;flex-direction:column;gap:8px">
-        ${spec.bars.map(b => `
+        ${spec.bars && spec.bars.length ? spec.bars.map(b => `
           <div>
             <div style="display:flex;justify-content:space-between;font-size:11.5px;margin-bottom:3px">
               <span>${b.label}</span>
@@ -5410,18 +5363,18 @@ function renderCtoProjectDeepDive() {
               <i style="display:block;height:100%;width:${Math.min(100, b.pct)}%;background:${b.color};border-radius:999px"></i>
             </div>
           </div>
-        `).join('')}
+        `).join('') : '<div class="muted" style="font-size:12px">N/D — abre la pestaña específica para ver telemetría observada.</div>'}
       </div>
       <div style="margin-top:11px;padding-top:9px;border-top:1px solid var(--hair)">
         <div style="font-size:11px;font-weight:700;color:var(--dim);margin-bottom:4px">📈 ${spec.trendTitle}</div>
-        <svg viewBox="0 0 310 68" style="width:100%;height:62px;background:rgba(0,0,0,.18);border-radius:10px;padding:4px">
+        ${pts.length > 1 ? `<svg viewBox="0 0 310 68" style="width:100%;height:62px;background:rgba(0,0,0,.18);border-radius:10px;padding:4px">
           <polyline fill="none" stroke="#2e8b57" stroke-width="2.6" points="${svgPts}" />
           ${pts.map((v, idx) => {
             const x = Math.round((idx / (pts.length - 1)) * 280) + 15;
             const y = Math.round(58 - ((v - minPt) / Math.max(1, maxPt - minPt)) * 44);
             return `<circle cx="${x}" cy="${y}" r="3.5" fill="#c8cdd2" /><text x="${x}" y="${Math.max(11, y - 6)}" font-size="8.5" fill="#f5f2eb" text-anchor="middle" font-weight="bold">${v}</text>`;
           }).join('')}
-        </svg>
+        </svg>` : '<div class="muted" style="font-size:11.5px;padding:6px 0">N/D — sin serie temporal verificada todavía.</div>'}
       </div>
     `;
   }
@@ -8814,7 +8767,7 @@ setTimeout(() => {
   }
 })();
 </script>
-<script src="/widgets/ceo-splash-3d.js?v=20261220b"></script>
+<script src="/widgets/ceo-splash-3d.js?v=20261220c"></script>
 <script src="/widgets/live-review-beacon.js?v=1"></script>
 <style id="lj5themes">
 html[data-theme="swiss"]:root,html[data-theme="swiss"] body,html[data-theme="swiss"] body.ardena-light-glass{--bg:#f5f6f8 !important;--panel:#ffffff !important;--panel2:#f8f9fb !important;--panel3:#eef1f5 !important;--inset:#eef1f5 !important;--hair:rgba(15,23,42,.12) !important;--txt:#0f172a !important;--txt2:#334155 !important;--dim:#475569 !important;--acc:#0284c7 !important;--ok:#059669 !important;--warn:#d97706 !important;--crit:#dc2626 !important;--onacc:#ffffff !important;--hdr:rgba(255,255,255,.96) !important;--acc2:#0284c7 !important;--nav:rgba(255,255,255,.96) !important;--vio:#eef1f5 !important;}
@@ -9339,12 +9292,12 @@ code,pre,.lj-kbd{font-family:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,
   else window.loadCameraCvDeepPanel();
 })();
 </script>
-<script src="/widgets/spark-copilot.js?v=20261220b"></script>
-<script src="/widgets/clean-workspace-ui.js?v=20261220b"></script>
+<script src="/widgets/spark-copilot.js?v=20261220c"></script>
+<script src="/widgets/clean-workspace-ui.js?v=20261220c"></script>
 <script src="/widgets/yellow-note-and-web-skill.js?v=20261216a"></script>
 <script>
 (function(){
-  var CUR_VER = '20261220b';
+  var CUR_VER = '20261220c';
   window.__LJ_BUILD_VER = CUR_VER;
   function _checkPortalBuild(){
     try {

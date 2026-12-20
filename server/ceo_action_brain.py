@@ -1835,10 +1835,17 @@ def _execute_single_clause(
         contact_info = resolve_contact_unified(tc_hint, company_hint=target_co, fallback_contact=shared_ctx.get("contact"))
         shared_ctx["contact"] = contact_info
         low_msg = _norm_contact_text(msg)
-        is_group_all = bool(re.search(r"\b(all|todos|grupo|group|equipo|team|nuevos\s+productos|new\s+products)\b", low_msg))
         raw_to_ph = str(t_args.get("to") or "").strip()
         valid_llm_to = raw_to_ph if (len(re.sub(r"\D", "", raw_to_ph)) >= 7 or raw_to_ph.startswith("@")) else ""
-        to_ph = valid_llm_to or str(contact_info.get("phone") or "").strip()
+        # Extract explicit phone from message header before considering group mode
+        msg_head = msg.split(":", 1)[0]
+        msg_head_low = _norm_contact_text(msg_head)
+        msg_phone_m = re.search(r"(\+?\d[\d\-\s\(\)]{6,}\d)", msg_head)
+        msg_phone = re.sub(r"[^\d+]", "", msg_phone_m.group(1)) if msg_phone_m else ""
+        to_ph = valid_llm_to or msg_phone or str(contact_info.get("phone") or "").strip()
+        is_group_all = (not to_ph) and bool(
+            re.search(r"\b(al\s+grupo|to\s+the\s+group|to\s+everyone|a\s+todos|al\s+equipo|to\s+the\s+team|team\s+group|grupo\s+general|nuevos\s+productos|new\s+products)\b", msg_head_low)
+        )
         is_unresolved_contact = contact_info.get("source") == "unresolved"
         raw_c_name = "" if (is_unresolved_contact and not is_group_all) else str(contact_info.get("name") or "").strip()
         llm_c_name = str(t_args.get("contact_name") or "").strip()
@@ -1874,17 +1881,35 @@ def _execute_single_clause(
             else:
                 send_now = bool(re.search(r"\b(send\s+now|enviar\s+ahora|manda\s+ya|envia\s+ya)\b", low_msg))
                 is_draft = not send_now and bool(t_args.get("draft_only", True))
-                ch_raw = t_args.get("channel", "telegram")
-                clean_ch = "sms" if str(ch_raw).lower() == "sms" else "telegram"
+                ch_raw = str(t_args.get("channel") or "").strip().lower()
+                if ch_raw not in ("sms", "telegram", "whatsapp"):
+                    ch_raw = "whatsapp" if re.search(r"\b(whatsapp|wa)\b", low_msg) else ("sms" if re.search(r"\bsms\b", low_msg) else "telegram")
                 final_text = raw_t_msg if (raw_t_msg and not raw_t_msg.startswith("[")) else (extracted_body or msg)
-                action_result = send_text_or_whatsapp(
-                    to_phone=to_addr,
-                    message_text=final_text,
-                    channel=clean_ch,
-                    company=target_co,
-                    contact_name=c_name,
-                    draft_only=is_draft,
-                )
+                if ch_raw == "whatsapp":
+                    try:
+                        import meta_whatsapp
+                        import text_messaging
+                        if is_draft:
+                            dr = text_messaging.create_outgoing_text_draft(
+                                contact_name=c_name, message_text=final_text, to_phone=to_addr,
+                                company=target_co, channel="whatsapp", auto_send=False,
+                            )
+                            action_result = {"ok": bool(dr.get("ok")), "channel": "whatsapp", "to": to_addr, "message_id": dr.get("id"), "status": "drafted" if dr.get("ok") else "failed", "draft_only": True, "message": f"Borrador WhatsApp #{dr.get('id')} preparado para {c_name}."}
+                        else:
+                            wa_r = meta_whatsapp.approve_and_send_reply(target=to_addr, reply_text=final_text, human_delay_sec=5)
+                            wa_ok = bool(wa_r and wa_r.get("ok"))
+                            action_result = {"ok": wa_ok, "channel": "whatsapp", "to": to_addr, "status": "sent" if wa_ok else "failed", "draft_only": False, "message": f"WhatsApp enviado a {c_name}." if wa_ok else f"WhatsApp no enviado: {(wa_r or {}).get('error', 'canal no disponible')}."}
+                    except Exception as _wa_e:
+                        action_result = {"ok": False, "channel": "whatsapp", "to": to_addr, "status": "failed", "message": f"Error WhatsApp: {_wa_e}"}
+                else:
+                    action_result = send_text_or_whatsapp(
+                        to_phone=to_addr,
+                        message_text=final_text,
+                        channel=ch_raw,
+                        company=target_co,
+                        contact_name=c_name,
+                        draft_only=is_draft,
+                    )
                 if not exec_reply:
                     exec_reply = action_result.get("message")
 
@@ -2351,9 +2376,17 @@ def _rule_based_fallback_intent(msg: str, company: str, lang: str, shared_ctx: d
     ):
         send_now = bool(re.search(r"\b(send\s+now|enviar\s+ahora|manda\s+ya|env[íi]a\s+ya)\b", low))
         is_draft = not send_now
-        is_group_all = bool(re.search(r"\b(all|todos|grupo|group|equipo|team|nuevos\s+productos|new\s+products)\b", low_norm))
+        # Extract explicit recipient phone before considering group keywords (never treat 'all copies' as group!)
+        head_part = msg.split(":", 1)[0]
+        ph_m = re.search(r"(\+?\d[\d\-\s\(\)]{6,}\d)", head_part)
+        explicit_ph = re.sub(r"[^\d+]", "", ph_m.group(1)) if ph_m else ""
+        head_low = _norm_contact_text(head_part)
+        is_group_all = (not explicit_ph) and (not contact_info.get("phone")) and bool(
+            re.search(r"\b(al\s+grupo|to\s+the\s+group|to\s+everyone|a\s+todos|al\s+equipo|to\s+the\s+team|team\s+group|grupo\s+general|nuevos\s+productos|new\s+products)\b", head_low)
+        )
+        req_ch_fb = "whatsapp" if re.search(r"\b(whatsapp|wa)\b", head_low) else ("sms" if re.search(r"\bsms\b", head_low) else "telegram")
         c_name = "" if (contact_info.get("source") == "unresolved" and not is_group_all) else contact_info.get("name", "")
-        to_ph = contact_info.get("phone", "")
+        to_ph = explicit_ph or contact_info.get("phone", "")
         if is_group_all:
             c_name = "Grupo General Nuevos Productos (@Pegantebot)"
             to_ph = "8897658040"
@@ -2391,7 +2424,7 @@ def _rule_based_fallback_intent(msg: str, company: str, lang: str, shared_ctx: d
                 "to": to_ph,
                 "contact_name": c_name,
                 "message": wa_body,
-                "channel": "telegram",
+                "channel": req_ch_fb,
                 "draft_only": is_draft,
             },
             "executive_reply": exec_rep,

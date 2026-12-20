@@ -1092,6 +1092,41 @@ def _dispatch_to_channel(channel: str, target: str, message: str, company: str =
     else:
         target_name = raw_cname or target or "Contacto"
 
+    if not immediate and ch in ("sms", "whatsapp", "telegram"):
+        phone_d = str(contact.get("phone") or "").strip()
+        dest_d = phone_d or target_name
+        try:
+            import text_messaging
+            r_dr = text_messaging.create_outgoing_text_draft(
+                contact_name=target_name,
+                message_text=message,
+                to_phone=dest_d,
+                company=company,
+                channel=ch,
+                auto_send=False,
+            )
+            dr_id = r_dr.get("id")
+            if r_dr.get("ok") and dr_id:
+                return {
+                    "ok": True,
+                    "status": "draft",
+                    "draft_only": True,
+                    "channel": ch,
+                    "target": target_name,
+                    "draft_id": dr_id,
+                    "summary": f"Borrador guardado en {ch.upper()} (#{dr_id}) para {target_name} (no enviado; pendiente aprobación).",
+                }
+            return {
+                "ok": False,
+                "status": "failed",
+                "draft_only": True,
+                "channel": ch,
+                "target": target_name,
+                "summary": f"No se pudo guardar el borrador en {ch.upper()}: {r_dr.get('error', 'sin ID')}.",
+            }
+        except Exception as e:
+            return {"ok": False, "status": "failed", "draft_only": True, "channel": ch, "target": target_name, "summary": f"Error guardando borrador ({e})."}
+
     if ch == "call":
         phone = str(contact.get("phone") or "").strip()
         if not phone:
@@ -1201,31 +1236,7 @@ def _dispatch_to_channel(channel: str, target: str, message: str, company: str =
                 "unresolved_contact": True,
                 "summary": f"No tengo el teléfono o contacto de {disp_target} registrado. Compárteme su número para enviarle el mensaje.",
             }
-        # Strict explicit channel routing — ZERO cross-channel fallback; draft_only NEVER calls send adapters
-        if not immediate:
-            try:
-                import text_messaging
-                draft_ch = "telegram" if ch == "telegram" else ("sms" if ch == "sms" else "whatsapp")
-                r_dr = text_messaging.create_outgoing_text_draft(
-                    contact_name=target_name,
-                    message_text=message,
-                    to_phone=phone_val or target_name,
-                    company=company,
-                    channel=draft_ch,
-                    auto_send=False,
-                )
-                return {
-                    "ok": bool(r_dr.get("ok", True)),
-                    "status": "draft",
-                    "draft_only": True,
-                    "channel": draft_ch,
-                    "target": target_name,
-                    "draft_id": r_dr.get("id"),
-                    "summary": f"Borrador guardado en {draft_ch.upper()} para {target_name} (no enviado; pendiente aprobación).",
-                }
-            except Exception as e:
-                return {"ok": False, "status": "failed", "channel": ch, "target": target_name, "summary": f"Error guardando borrador ({e})."}
-
+        # Strict explicit channel routing — ZERO cross-channel fallback
         dispatch_status = "failed"
         ok = False
         if ch == "whatsapp":
@@ -1550,10 +1561,15 @@ def handle_item_action(body: dict) -> dict:
                     target TEXT,
                     status TEXT,
                     response_json TEXT DEFAULT '',
+                    request_fingerprint TEXT DEFAULT '',
                     created_at REAL,
                     updated_at REAL
                 )"""
             )
+            try:
+                c.execute("ALTER TABLE approval_idempotency ADD COLUMN request_fingerprint TEXT DEFAULT ''")
+            except Exception:
+                pass
             c.commit()
             c.execute("BEGIN IMMEDIATE")
             row = c.execute("SELECT * FROM spark_items WHERE id=?", (item_id,)).fetchone()
@@ -1570,30 +1586,43 @@ def handle_item_action(body: dict) -> dict:
             if not target:
                 c.rollback()
                 return {"ok": False, "action": "rejected", "status": "draft", "error": "missing recipient", "kind": kind or "spark", "id": item_id}
-            draft_hash = _hl.sha256(f"{channel}|{target}|{draft}".encode("utf-8")).hexdigest()[:16]
-            idem_key = str(body.get("idempotency_key") or f"appr:{item_id}:{draft_hash}").strip()
+            req_fp = _hl.sha256(f"{item_id}|{channel}|{target}|{company}|{draft}".encode("utf-8")).hexdigest()
+            idem_key = str(body.get("idempotency_key") or f"appr:{item_id}:{req_fp[:16]}").strip()
             existing_idem = c.execute(
-                "SELECT status, response_json FROM approval_idempotency WHERE idem_key=?",
+                "SELECT status, response_json, request_fingerprint FROM approval_idempotency WHERE idem_key=?",
                 (idem_key,),
             ).fetchone()
-            if existing_idem and str(existing_idem[0] or "").lower() in ("in_flight", "sent", "accepted", "delivered"):
+            if existing_idem:
+                ex_st = str(existing_idem[0] or "").lower()
                 stored_raw = existing_idem[1] or ""
-                c.rollback()
-                if stored_raw:
-                    try:
-                        prev_resp = _json.loads(stored_raw)
-                        return {**prev_resp, "duplicate": True, "idempotency_key": idem_key}
-                    except Exception:
-                        pass
-                return {"ok": False, "duplicate": True, "action": "already_claimed", "status": str(existing_idem[0]), "idempotency_key": idem_key}
+                ex_fp = str(existing_idem[2] or "")
+                if ex_fp and ex_fp != req_fp:
+                    c.rollback()
+                    return {
+                        "ok": False,
+                        "conflict": True,
+                        "action": "conflict",
+                        "status": "conflict",
+                        "error": "idempotency_key_payload_mismatch",
+                        "idempotency_key": idem_key,
+                    }
+                if ex_st in ("in_flight", "sent", "accepted", "delivered"):
+                    c.rollback()
+                    if stored_raw:
+                        try:
+                            prev_resp = _json.loads(stored_raw)
+                            return {**prev_resp, "duplicate": True, "idempotency_key": idem_key}
+                        except Exception:
+                            pass
+                    return {"ok": False, "duplicate": True, "action": "already_claimed", "status": ex_st, "idempotency_key": idem_key}
             if row and str(row["status"] or "").lower() == "done":
                 c.rollback()
                 return {"ok": False, "duplicate": True, "action": "already_sent", "status": "done", "kind": kind or "spark", "id": item_id}
             now_idem = time.time()
             c.execute(
-                "INSERT OR REPLACE INTO approval_idempotency (idem_key, item_id, channel, target, status, response_json, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, 'in_flight', '', ?, ?)",
-                (idem_key, item_id, channel, target, now_idem, now_idem),
+                "INSERT OR REPLACE INTO approval_idempotency (idem_key, item_id, channel, target, status, response_json, request_fingerprint, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, 'in_flight', '', ?, ?, ?)",
+                (idem_key, item_id, channel, target, req_fp, now_idem, now_idem),
             )
             c.commit()
         except Exception as exc:
@@ -2579,7 +2608,9 @@ def handle_live_turn(command: str, channel: str = "chat", lang: str = "es", samp
             contact["phone"] = t_to
             contact["resolved"] = True
             contact["source"] = "llm_to"
-        explicit_group = bool(re.search(r"\b(all|todos|grupo|group|equipo|team)\b", low))
+        explicit_group = (not contact.get("phone")) and bool(
+            re.search(r"\b(al\s+grupo|to\s+the\s+group|to\s+everyone|a\s+todos|al\s+equipo|to\s+the\s+team|team\s+group|grupo\s+general)\b", low)
+        )
         if explicit_group and not contact.get("phone"):
             contact["name"] = "Equipo Ejecutivo (@Pegantebot)" if contact.get("source") == "unresolved" else (contact.get("name") or "Equipo Ejecutivo (@Pegantebot)")
             contact["phone"] = "8897658040"
@@ -2625,15 +2656,15 @@ def handle_live_turn(command: str, channel: str = "chat", lang: str = "es", samp
             else:
                 d_ok = bool(disp.get("ok", False))
                 d_st = str(disp.get("status") or ("sent" if d_ok else "failed")).lower()
-                if is_draft_only or d_st == "draft":
+                if (is_draft_only or d_st == "draft") and d_ok and disp.get("draft_id"):
                     reply = (
-                        f"📝 Borrador guardado ({req_ch.upper()}) para {disp['target']} (no enviado)."
+                        f"📝 Borrador guardado ({req_ch.upper()} #{disp.get('draft_id')}) para {disp['target']} (no enviado)."
                         if lang == "es"
-                        else f"📝 Draft saved ({req_ch.upper()}) for {disp['target']} (not sent)."
+                        else f"📝 Draft saved ({req_ch.upper()} #{disp.get('draft_id')}) for {disp['target']} (not sent)."
                     )
                     cards = [{"kind": "text_draft", "id": disp.get("draft_id"), "title": f"Borrador {req_ch.upper()} → {disp['target']}", "summary": msg_body, "status": "draft", "can_complete": False, "can_remove": True}]
                     action = "draft_text"
-                elif not d_ok or d_st == "failed":
+                elif not d_ok or d_st == "failed" or ((is_draft_only or d_st == "draft") and not disp.get("draft_id")):
                     reply = (
                         f"❌ No se pudo enviar por {req_ch.upper()} a {disp['target']}: {disp.get('summary') or 'error'}."
                         if lang == "es"
