@@ -293,12 +293,13 @@ _SMS_STATUS_RANK = {
 
 def _ensure_sms_tables(conn) -> None:
     conn.execute(
-        "CREATE TABLE IF NOT EXISTS sms_provider_receipts (provider_msg_id TEXT PRIMARY KEY, text_id INTEGER, status TEXT, updated_at REAL, reply_to_id INTEGER DEFAULT NULL, followup_id TEXT DEFAULT '', reminder_id TEXT DEFAULT '')"
+        "CREATE TABLE IF NOT EXISTS sms_provider_receipts (provider_msg_id TEXT PRIMARY KEY, text_id INTEGER, status TEXT, updated_at REAL, reply_to_id INTEGER DEFAULT NULL, followup_id TEXT DEFAULT '', reminder_id TEXT DEFAULT '', chase_stage INTEGER DEFAULT 0)"
     )
     for ddl in (
         "ALTER TABLE sms_provider_receipts ADD COLUMN reply_to_id INTEGER DEFAULT NULL",
         "ALTER TABLE sms_provider_receipts ADD COLUMN followup_id TEXT DEFAULT ''",
         "ALTER TABLE sms_provider_receipts ADD COLUMN reminder_id TEXT DEFAULT ''",
+        "ALTER TABLE sms_provider_receipts ADD COLUMN chase_stage INTEGER DEFAULT 0",
     ):
         try:
             conn.execute(ddl)
@@ -312,14 +313,66 @@ def _ensure_sms_tables(conn) -> None:
     )
 
 
-def link_sms_followup(text_id: int, followup_id: str, reminder_id: str = "", db_path: str | None = None) -> dict[str, Any]:
-    """Attach exact `followup_id` (and optional `reminder_id`) to a unique outbound SMS receipt.
+def _sync_chase_terminal_state(conn, followup_id: str, chase_stage: int, text_id: int, term_status: str) -> None:
+    """Propagate terminal SMS status (`delivered` or `failed`) strictly to the matching `(followup_id, stage)` records."""
+    fid = str(followup_id or "").strip()
+    if not fid:
+        return
+    st_low = str(term_status or "").strip().lower()
+    if st_low not in ("delivered", "failed"):
+        return
+    attempt_st = "delivered" if st_low == "delivered" else "failed_delivery"
+    card_word = "entregado" if st_low == "delivered" else "entrega fallida"
+    note_val = f"status={attempt_st};outbound_id={text_id}"
+    stg = int(chase_stage or 0)
+    try:
+        if stg > 0:
+            conn.execute(
+                "UPDATE auto_chase_attempts SET status=?, updated_at=? WHERE followup_id=? AND stage=?",
+                (attempt_st, time.time(), fid, stg),
+            )
+    except Exception:
+        pass
+    try:
+        if stg > 0:
+            conn.execute(
+                "UPDATE auto_chase_log SET notes=? WHERE followup_id=? AND stage=?",
+                (note_val, fid, stg),
+            )
+        elif st_low == "failed":
+            conn.execute(
+                "UPDATE auto_chase_log SET notes=? WHERE followup_id=? AND notes LIKE ?",
+                (note_val, fid, f"%outbound_id={text_id}%"),
+            )
+    except Exception:
+        pass
+    if stg > 0:
+        fp = f"autochase:{fid}:s{stg}"
+        try:
+            row = conn.execute("SELECT title FROM spark_items WHERE fingerprint=?", (fp,)).fetchone()
+            if row:
+                old_t = str(row[0] or "")
+                new_t = re.sub(
+                    r"\s*·\s*(?:aceptado\s*\(pendiente entrega\)|entregado|enviado|entrega fallida)$",
+                    f" · {card_word}",
+                    old_t,
+                )
+                if new_t == old_t and card_word not in old_t:
+                    new_t = f"{old_t} · {card_word}"
+                conn.execute("UPDATE spark_items SET title=?, updated_at=? WHERE fingerprint=?", (new_t, time.time(), fp))
+        except Exception:
+            pass
+
+
+def link_sms_followup(text_id: int, followup_id: str, reminder_id: str = "", chase_stage: int = 0, db_path: str | None = None) -> dict[str, Any]:
+    """Attach exact `followup_id` (plus optional `reminder_id` and `chase_stage`) to a unique outbound SMS receipt.
 
     Requires exactly 1 matching receipt row (`rowcount == 1`); otherwise returns
     `ok=False` so unmapped/missing provider IDs never silently enable auto-chase.
     """
     fid = str(followup_id or "").strip()
     rid = str(reminder_id or "").strip()
+    stg = int(chase_stage or 0)
     if not fid or not text_id:
         return {"ok": False, "error": "missing_ids"}
     c = _db(db_path)
@@ -327,8 +380,8 @@ def link_sms_followup(text_id: int, followup_id: str, reminder_id: str = "", db_
         _ensure_sms_tables(c)
         c.execute("BEGIN IMMEDIATE")
         cur = c.execute(
-            "UPDATE sms_provider_receipts SET followup_id=?, reminder_id=? WHERE text_id=?",
-            (fid, rid, int(text_id)),
+            "UPDATE sms_provider_receipts SET followup_id=?, reminder_id=?, chase_stage=? WHERE text_id=?",
+            (fid, rid, stg, int(text_id)),
         )
         if cur.rowcount != 1:
             c.rollback()
@@ -343,8 +396,10 @@ def link_sms_followup(text_id: int, followup_id: str, reminder_id: str = "", db_
             "SELECT status FROM sms_provider_receipts WHERE text_id=? LIMIT 1",
             (int(text_id),),
         ).fetchone()
+        rec_st = str(row[0] or "").strip().lower() if row else ""
         reconciled_failed = False
-        if row and str(row[0] or "").strip().lower() == "failed":
+        reconciled_delivered = False
+        if rec_st == "failed":
             reconciled_failed = True
             try:
                 c.execute("UPDATE followups SET status='failed_delivery' WHERE id=? AND status IN ('pending','open','awaiting_dispatch')", (fid,))
@@ -355,12 +410,22 @@ def link_sms_followup(text_id: int, followup_id: str, reminder_id: str = "", db_
                     c.execute("UPDATE reminders SET status='cancelled' WHERE id=? AND status='active'", (rid,))
                 except Exception:
                     pass
-            try:
-                c.execute("UPDATE auto_chase_log SET notes='status=failed_delivery' WHERE followup_id=?", (fid,))
-            except Exception:
-                pass
+            _sync_chase_terminal_state(c, fid, stg, int(text_id), "failed")
+        elif rec_st == "delivered":
+            reconciled_delivered = True
+            _sync_chase_terminal_state(c, fid, stg, int(text_id), "delivered")
         c.commit()
-        return {"ok": True, "text_id": int(text_id), "followup_id": fid, "reminder_id": rid, "rowcount": 1, "reconciled_failed": reconciled_failed}
+        return {
+            "ok": True,
+            "text_id": int(text_id),
+            "followup_id": fid,
+            "reminder_id": rid,
+            "chase_stage": stg,
+            "rowcount": 1,
+            "receipt_status": rec_st,
+            "reconciled_failed": reconciled_failed,
+            "reconciled_delivered": reconciled_delivered,
+        }
     finally:
         c.close()
 
@@ -956,7 +1021,7 @@ def reconcile_telnyx_sms_status(provider_msg_id: str, event_status: str, event_i
         if ev_id and c.execute("SELECT 1 FROM sms_webhook_events WHERE event_id=?", (ev_id,)).fetchone():
             c.rollback()
             return {"ok": True, "duplicate": True, "message_id": mid, "status": term_status}
-        row = c.execute("SELECT text_id, status, reply_to_id, followup_id, reminder_id FROM sms_provider_receipts WHERE provider_msg_id=?", (mid,)).fetchone()
+        row = c.execute("SELECT text_id, status, reply_to_id, followup_id, reminder_id, chase_stage FROM sms_provider_receipts WHERE provider_msg_id=?", (mid,)).fetchone()
         if not row:
             p_key = ev_id or f"early:{mid}:{term_status}"
             c.execute(
@@ -969,6 +1034,7 @@ def reconcile_telnyx_sms_status(provider_msg_id: str, event_status: str, event_i
         reply_to_id = row[2]
         linked_fid = str(row[3] or "").strip()
         linked_rid = str(row[4] or "").strip()
+        linked_stage = int(row[5] or 0)
         cur_st = _drain_pending_sms_events(c, mid, tid, str(row[1] or "pending").strip().lower())
         if ev_id:
             c.execute(
@@ -990,11 +1056,8 @@ def reconcile_telnyx_sms_status(provider_msg_id: str, event_status: str, event_i
                     c.execute("UPDATE reminders SET status='cancelled' WHERE id=? AND status='active'", (linked_rid,))
                 except Exception:
                     pass
-            if cur_st == "failed" and linked_fid:
-                try:
-                    c.execute("UPDATE auto_chase_log SET notes='status=failed_delivery' WHERE followup_id=?", (linked_fid,))
-                except Exception:
-                    pass
+            if cur_st in ("delivered", "failed") and linked_fid:
+                _sync_chase_terminal_state(c, linked_fid, linked_stage, tid, cur_st)
             c.commit()
             return {"ok": True, "ignored_stale": True, "text_id": tid, "message_id": mid, "status": cur_st}
         c.execute("UPDATE sms_provider_receipts SET status=?, updated_at=? WHERE provider_msg_id=?", (term_status, time.time(), mid))
@@ -1007,15 +1070,15 @@ def reconcile_telnyx_sms_status(provider_msg_id: str, event_status: str, event_i
                     c.execute("UPDATE followups SET status='failed_delivery' WHERE id=? AND status IN ('pending','open','awaiting_dispatch')", (linked_fid,))
                 except Exception:
                     pass
-                try:
-                    c.execute("UPDATE auto_chase_log SET notes='status=failed_delivery' WHERE followup_id=?", (linked_fid,))
-                except Exception:
-                    pass
             if linked_rid:
                 try:
                     c.execute("UPDATE reminders SET status='cancelled' WHERE id=? AND status='active'", (linked_rid,))
                 except Exception:
                     pass
+            if linked_fid:
+                _sync_chase_terminal_state(c, linked_fid, linked_stage, tid, "failed")
+        elif term_status == "delivered" and linked_fid:
+            _sync_chase_terminal_state(c, linked_fid, linked_stage, tid, "delivered")
         c.commit()
         if term_status == "failed":
             try:

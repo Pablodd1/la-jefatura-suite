@@ -580,8 +580,12 @@ def _build_ai_commentary(
     ceo_name: str = "Juan David García Montoya",
 ) -> tuple[dict[str, str], str]:
     """Ask Gemini 3 (with Ollama fallback) for crisp Spanish C-suite headlines, using verified facts only."""
+    score_lbl = f"{health_score}/100" if isinstance(health_score, (int, float)) else "N/D"
+    cam_live = cto["cameras"].get("live_signal_channels")
+    cam_tot = cto["cameras"].get("total_channels")
+    cam_lbl = f"{cam_live}/{cam_tot}" if (cam_live is not None and cam_tot is not None) else "N/D"
     deterministic = {
-        "headline": f"Salud Ejecutiva {health_score}/100 · Pipeline EV ${_format_money(cfo['nexus_weighted_ev_usd'])} · Cámaras {cto['cameras']['live_signal_channels']}/{cto['cameras']['total_channels']}",
+        "headline": f"Salud Ejecutiva {score_lbl} · Pipeline EV ${_format_money(cfo['nexus_weighted_ev_usd'])} · Cámaras {cam_lbl}",
         "ceo": f"Prioridad del día: empujar ${_format_money(crm['cotizacion_usd'])} en cotizaciones CRM y corregir el abandono de {cmo['unitec_funnel']['abandon_rate_pct']:.1f}% en UNITEC.",
         "cfo": cfo["deterministic_takeaway"],
         "crm": crm["deterministic_takeaway"],
@@ -608,7 +612,7 @@ def _build_ai_commentary(
         "unitec_phones": cmo["unitec_funnel"]["contacts_phone_all_time"],
         "email_failures": cmo["alert_channels"]["email"]["failed"],
         "top_sku": (cmo["demand"]["top_materials"][0]["name"] if cmo["demand"]["top_materials"] else "N/A"),
-        "cameras_online": f"{cto['cameras']['live_signal_channels']}/{cto['cameras']['total_channels']}",
+        "cameras_online": cam_lbl,
         "staff_bathroom_smoke_lunch_minutes_today": cto["breaks"]["all_break_minutes_total"],
     }
     prompt = (
@@ -729,8 +733,9 @@ def build_csuite_boardroom(
             cfo, crm, cmo, cto, health_score, ceo_name=_ceo_resolved
         )
     else:
+        _sc_lbl = f"{health_score}/100" if isinstance(health_score, (int, float)) else "N/D"
         narratives = {
-            "headline": f"Salud Ejecutiva {health_score}/100 · Pipeline EV ${_format_money(cfo['nexus_weighted_ev_usd'])}",
+            "headline": f"Salud Ejecutiva {_sc_lbl} · Pipeline EV ${_format_money(cfo['nexus_weighted_ev_usd'])}",
             "ceo": crm["deterministic_takeaway"],
             "cfo": cfo["deterministic_takeaway"],
             "crm": crm["deterministic_takeaway"],

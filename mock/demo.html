@@ -2783,7 +2783,7 @@
   <a href="/website" target="_blank" rel="noopener" class="btn ghost sm" id="footerWebsiteBtn" style="text-decoration:none" title="Abrir Sitio Web Oficial de La Jefatura">🌐 Sitio Web</a>
 </div>
 
-<script src="/widgets/lajefatura-widget.js?v=20261220f"></script>
+<script src="/widgets/lajefatura-widget.js?v=20261220g"></script>
 <script>
 /* ── 100% Real Audited Multi-Company Dataset (Zero Mock Data — We Are Live) ── */
 const COMPANIES = [
@@ -8446,42 +8446,54 @@ setTimeout(() => {
 
   /* ── Interactive Lens SVG Renderers ── */
   function renderCeoSvg(d) {
-    const score = Number(d.health_score || 0);
+    const hasScore = typeof d.health_score === 'number' && Number.isFinite(d.health_score);
+    const score = hasScore ? d.health_score : null;
     const items = d.health_breakdown || [];
     const r = 46, circ = 2 * Math.PI * r;
-    const offset = circ * (1 - Math.max(0, Math.min(100, score)) / 100);
-    const ringColor = score >= 75 ? '#2e8b57' : (score >= 55 ? '#d97706' : '#dc2626');
+    const offset = hasScore ? circ * (1 - Math.max(0, Math.min(100, score)) / 100) : circ;
+    const ringColor = !hasScore ? 'var(--hair)' : (score >= 75 ? '#2e8b57' : (score >= 55 ? '#d97706' : '#dc2626'));
     const gaugeSvg = `
       <div style="display:flex;align-items:center;gap:18px;flex-wrap:wrap">
         <svg viewBox="0 0 120 120" style="width:124px;height:124px;flex:0 0 auto">
           <circle cx="60" cy="60" r="${r}" fill="none" stroke="var(--hair)" stroke-width="11"/>
-          <circle cx="60" cy="60" r="${r}" fill="none" stroke="${ringColor}" stroke-width="11"
+          ${hasScore ? `<circle cx="60" cy="60" r="${r}" fill="none" stroke="${ringColor}" stroke-width="11"
             stroke-linecap="round" stroke-dasharray="${circ.toFixed(1)}" stroke-dashoffset="${offset.toFixed(1)}"
-            transform="rotate(-90 60 60)"/>
-          <text x="60" y="57" text-anchor="middle" fill="var(--txt)" font-size="24" font-weight="900">${score}</text>
-          <text x="60" y="75" text-anchor="middle" fill="var(--dim)" font-size="10" font-weight="700">DE 100 PTS</text>
+            transform="rotate(-90 60 60)"/>` : ''}
+          <text x="60" y="58" text-anchor="middle" fill="var(--txt)" font-size="${hasScore ? '24' : '20'}" font-weight="900">${hasScore ? score : 'N/D'}</text>
+          <text x="60" y="75" text-anchor="middle" fill="var(--dim)" font-size="9.5" font-weight="700">${hasScore ? 'DE 100 PTS' : 'SIN DATOS'}</text>
         </svg>
         <div style="flex:1;min-width:210px;display:flex;flex-direction:column;gap:8px">
           ${items.map(it => {
-            const pct = it.max > 0 ? Math.min(100, (it.score / it.max) * 100) : 0;
-            const c = pct >= 80 ? '#2e8b57' : (pct >= 45 ? '#eab308' : '#ef4444');
+            const hasIt = typeof it.score === 'number' && Number.isFinite(it.score);
+            const pct = (hasIt && it.max > 0) ? Math.min(100, Math.max(0, (it.score / it.max) * 100)) : 0;
+            const c = !hasIt ? 'var(--hair)' : (pct >= 80 ? '#2e8b57' : (pct >= 45 ? '#eab308' : '#ef4444'));
             return `<div>
               <div style="display:flex;justify-content:space-between;font-size:11.5px;margin-bottom:3px">
                 <span style="color:var(--txt2);font-weight:700">${escHtml(it.area)}</span>
-                <b style="color:var(--txt)">${it.score} / ${it.max}</b>
+                <b style="color:var(--txt)">${hasIt ? `${it.score} / ${it.max}` : `N/D / ${it.max}`}</b>
               </div>
               <div style="height:7px;border-radius:999px;background:var(--panel3);overflow:hidden">
-                <div style="width:${pct.toFixed(1)}%;height:100%;background:${c};border-radius:999px"></div>
+                ${hasIt ? `<div style="width:${pct.toFixed(1)}%;height:100%;background:${c};border-radius:999px"></div>` : ''}
               </div>
             </div>`;
           }).join('')}
         </div>
       </div>`;
+    const _camObj = ((d.lenses || {}).cto || {}).cameras || {};
+    const _camUp = (typeof _camObj.uptime_pct === 'number' && Number.isFinite(_camObj.uptime_pct)) ? _camObj.uptime_pct : null;
+    const _camSrcLbl = (_camObj.is_live === true && !_camObj.cached_fallback) ? 'en vivo' : 'caché';
+    const _tgObj = ((d.lenses || {}).cmo || {}).alert_channels || {};
+    const _tgPct = (typeof _tgObj.delivery_rate_pct === 'number' && Number.isFinite(_tgObj.delivery_rate_pct)) ? _tgObj.delivery_rate_pct : null;
+    const _abObj = ((d.lenses || {}).cmo || {}).unitec_funnel || {};
+    const _abPct = (typeof _abObj.abandon_rate_pct === 'number' && Number.isFinite(_abObj.abandon_rate_pct)) ? _abObj.abandon_rate_pct : null;
+    const secondaryHtml = !hasScore
+      ? `<div class="muted" style="font-size:11.5px">💡 <b>Lectura en 5s:</b> Salud ejecutiva no disponible. Falta telemetría de cámaras${_tgPct === null ? ' o alertas' : ''}.</div>`
+      : `<div class="muted" style="font-size:11.5px">💡 <b>Lectura en 5s:</b> Cámaras ${_camUp !== null ? `${_camUp}% (${_camSrcLbl})` : 'N/D'} · Alertas Telegram ${_tgPct !== null ? `${_tgPct}%` : 'N/D'} · Abandono UNITEC ${_abPct !== null ? `${_abPct}%` : 'N/D'}.</div>`;
     return {
-      title: '📊 Índice de Salud Ejecutiva (Ponderación en Tiempo Real)',
-      sub: 'Calculado sobre 5 pilares verificados',
+      title: hasScore ? '📊 Índice de Salud Ejecutiva (Datos Observados)' : '📊 Índice de Salud Ejecutiva (N/D)',
+      sub: hasScore ? 'Calculado sobre 5 pilares verificados' : 'Requiere telemetría completa de cámaras',
       primary: gaugeSvg,
-      secondary: `<div class="muted" style="font-size:11.5px">💡 <b>Lectura en 5s:</b> La red CCTV (${((d.lenses||{}).cto||{}).cameras?.uptime_pct || 0}%) y Alertas Telegram (${((d.lenses||{}).cmo||{}).alert_channels?.delivery_rate_pct || 0}%) están sólidas; la mayor fuga está en el abandono inicial del bot UNITEC (${((d.lenses||{}).cmo||{}).unitec_funnel?.abandon_rate_pct || 0}%).</div>`
+      secondary: secondaryHtml
     };
   }
 
@@ -8921,7 +8933,7 @@ setTimeout(() => {
   }
 })();
 </script>
-<script src="/widgets/ceo-splash-3d.js?v=20261220f"></script>
+<script src="/widgets/ceo-splash-3d.js?v=20261220g"></script>
 <script src="/widgets/live-review-beacon.js?v=1"></script>
 <style id="lj5themes">
 html[data-theme="swiss"]:root,html[data-theme="swiss"] body,html[data-theme="swiss"] body.ardena-light-glass{--bg:#f5f6f8 !important;--panel:#ffffff !important;--panel2:#f8f9fb !important;--panel3:#eef1f5 !important;--inset:#eef1f5 !important;--hair:rgba(15,23,42,.12) !important;--txt:#0f172a !important;--txt2:#334155 !important;--dim:#475569 !important;--acc:#0284c7 !important;--ok:#059669 !important;--warn:#d97706 !important;--crit:#dc2626 !important;--onacc:#ffffff !important;--hdr:rgba(255,255,255,.96) !important;--acc2:#0284c7 !important;--nav:rgba(255,255,255,.96) !important;--vio:#eef1f5 !important;}
@@ -9459,12 +9471,12 @@ code,pre,.lj-kbd{font-family:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,
   else window.loadCameraCvDeepPanel();
 })();
 </script>
-<script src="/widgets/spark-copilot.js?v=20261220f"></script>
-<script src="/widgets/clean-workspace-ui.js?v=20261220f"></script>
+<script src="/widgets/spark-copilot.js?v=20261220g"></script>
+<script src="/widgets/clean-workspace-ui.js?v=20261220g"></script>
 <script src="/widgets/yellow-note-and-web-skill.js?v=20261216a"></script>
 <script>
 (function(){
-  var CUR_VER = '20261220f';
+  var CUR_VER = '20261220g';
   window.__LJ_BUILD_VER = CUR_VER;
   function _checkPortalBuild(){
     try {
