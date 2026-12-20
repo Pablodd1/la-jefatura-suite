@@ -399,6 +399,41 @@ def _seed_if_empty():
         pass
 
 
+_SQLITE_INT64_MAX = (1 << 63) - 1
+
+
+def _parse_positive_int(raw):
+    """Accept ONLY a positive Python int (never bool/float) or ASCII digit string within SQLite INT64."""
+    if isinstance(raw, bool) or isinstance(raw, float):
+        return None
+    if isinstance(raw, int):
+        return raw if 1 <= raw <= _SQLITE_INT64_MAX else None
+    if isinstance(raw, str):
+        s = raw.strip()
+        if not s or not s.isascii() or not s.isdigit():
+            return None
+        val = int(s)
+        return val if 1 <= val <= _SQLITE_INT64_MAX else None
+    return None
+
+
+def _parse_message_id_aliases(body):
+    """Parse `id` and `message_id` strictly; reject bool/float/malformed/out-of-range or conflicting aliases."""
+    has_id = "id" in body and body.get("id") is not None and body.get("id") != ""
+    has_mid = "message_id" in body and body.get("message_id") is not None and body.get("message_id") != ""
+    if not has_id and not has_mid:
+        return None, "invalid_message_id"
+    v_id = _parse_positive_int(body.get("id")) if has_id else None
+    v_mid = _parse_positive_int(body.get("message_id")) if has_mid else None
+    if has_id and v_id is None:
+        return None, "invalid_message_id"
+    if has_mid and v_mid is None:
+        return None, "invalid_message_id"
+    if has_id and has_mid and v_id != v_mid:
+        return None, "conflicting_message_id"
+    return (v_id if has_id else v_mid), ""
+
+
 class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -1169,7 +1204,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, {
                 "ok": True,
                 "service": "la-jefatura-suite",
-                "version": "20261220h",
+                "version": "20261220i",
                 "commit_sha": commit_sha,
                 "deployment_id": os.environ.get("RAILWAY_DEPLOYMENT_ID", ""),
                 "port": PORT,
@@ -1183,7 +1218,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, {
                 "ok": True,
                 "service": "la-jefatura-suite",
-                "version": "20261220h",
+                "version": "20261220i",
                 "commit_sha": commit_sha,
                 "deployment_id": os.environ.get("RAILWAY_DEPLOYMENT_ID", ""),
                 "ts": time.time(),
@@ -1614,17 +1649,17 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             hints = body.get("style_hints", "")
             self._send(200, comms_brain.create_draft(tid, channel=ch, style_hints=hints))
         elif path == "/api/comms/revise":
-            try:
-                did = int(body.get("draft_id") or 0)
-            except (TypeError, ValueError):
+            did = _parse_positive_int(body.get("draft_id"))
+            if did is None:
                 self._send(400, {"ok": False, "error": "invalid_draft_id"})
                 return
-            if did <= 0:
-                self._send(400, {"ok": False, "error": "invalid_draft_id"})
+            new_body = body.get("body")
+            if not isinstance(new_body, str) or not new_body.strip():
+                self._send(400, {"ok": False, "error": "empty_body"})
                 return
-            new_body = body.get("body", "")
             behavior_brain.record_event("typing", f"draft_edit_{did}", {"len": len(new_body)})
-            self._send(200, comms_brain.revise(did, new_body, actor="jasmel", reason="owner_edit"))
+            rev_out = comms_brain.revise(did, new_body, actor="jasmel", reason="owner_edit")
+            self._send(200 if rev_out.get("ok") else 400, rev_out)
         elif path == "/api/whatsapp/webhook":
             self._send(200, meta_whatsapp.handle_webhook_payload(body))
         elif path == "/api/whatsapp/watchlist":
@@ -1744,22 +1779,50 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                 to_email=body.get("to_email", ""),
             ))
         elif path == "/api/comms/approve_send":
-            try:
-                did = int(body.get("draft_id") or 0)
-            except (TypeError, ValueError):
+            did = _parse_positive_int(body.get("draft_id"))
+            if did is None:
                 self._send(400, {"ok": False, "error": "invalid_draft_id"})
                 return
-            if did <= 0:
-                self._send(400, {"ok": False, "error": "invalid_draft_id"})
+            has_body = "body" in body
+            edited_body = None
+            if has_body:
+                raw_b = body.get("body")
+                if not isinstance(raw_b, str) or not raw_b.strip():
+                    self._send(400, {"ok": False, "error": "empty_body"})
+                    return
+                edited_body = raw_b
+            mode_now = comms_brain.get_mode("default")
+            if mode_now != "C":
+                self._send(400, {"ok": False, "error": f"mode_{mode_now}_disallows_send", "status": "blocked_by_mode", "mode": mode_now})
                 return
-            edited_body = body.get("body")
-            if edited_body:
+            if "version" in body and body.get("version") is not None:
+                exp_v = _parse_positive_int(body.get("version"))
+                if exp_v is None:
+                    self._send(400, {"ok": False, "error": "invalid_version"})
+                    return
+                _vc = comms_brain._db()
                 try:
-                    comms_brain.revise(did, str(edited_body), actor="juan_ceo", reason="owner_edit_before_send")
-                except Exception:
-                    pass
+                    _vr = _vc.execute("SELECT version FROM drafts WHERE id=?", (did,)).fetchone()
+                finally:
+                    _vc.close()
+                if _vr and int(_vr[0] or 0) != exp_v:
+                    self._send(409, {"ok": False, "error": "version_conflict", "current_version": int(_vr[0] or 0)})
+                    return
+            new_ver = None
+            if has_body:
+                try:
+                    rev = comms_brain.revise(did, edited_body, actor="juan_ceo", reason="owner_edit_before_send")
+                except Exception as exc:
+                    self._send(400, {"ok": False, "error": "revise_failed", "detail": str(exc)[:180]})
+                    return
+                if not isinstance(rev, dict) or not rev.get("ok"):
+                    self._send(400, rev if isinstance(rev, dict) else {"ok": False, "error": "revise_failed"})
+                    return
+                new_ver = rev.get("version")
             behavior_brain.record_event("click", f"approve_send_draft_{did}", {"draft_id": did})
             c_out = comms_brain.approve_and_send(did, approver="juan_ceo")
+            if isinstance(c_out, dict) and new_ver is not None:
+                c_out.setdefault("version", new_ver)
             if c_out.get("ok") and str(c_out.get("status") or "").lower() in ("sent", "accepted", "delivered"):
                 try:
                     import spark_followup_engine
@@ -1785,25 +1848,28 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                 auto_send=bool(body.get("auto_send", False)),
             ))
         elif path in ("/api/texts/edit", "/api/telegram/edit"):
-            try:
-                mid = int(body.get("id") or body.get("message_id") or 0)
-            except (TypeError, ValueError):
-                self._send(400, {"ok": False, "error": "invalid_message_id"})
+            mid, mid_err = _parse_message_id_aliases(body)
+            if mid is None:
+                self._send(400, {"ok": False, "error": mid_err})
                 return
-            if mid <= 0:
-                self._send(400, {"ok": False, "error": "invalid_message_id"})
+            txt_val = body.get("body") if "body" in body else body.get("ai_draft_reply")
+            if not isinstance(txt_val, str) or not txt_val.strip():
+                self._send(400, {"ok": False, "error": "empty_body"})
                 return
-            self._send(200, text_messaging.update_text_draft(mid, body.get("body") or body.get("ai_draft_reply") or ""))
+            t_ed = text_messaging.update_text_draft(mid, txt_val)
+            self._send(200 if t_ed.get("ok") else 400, t_ed)
         elif path in ("/api/texts/approve_send", "/api/telegram/approve_send"):
-            try:
-                mid = int(body.get("id") or body.get("message_id") or 0)
-            except (TypeError, ValueError):
-                self._send(400, {"ok": False, "error": "invalid_message_id"})
+            mid, mid_err = _parse_message_id_aliases(body)
+            if mid is None:
+                self._send(400, {"ok": False, "error": mid_err})
                 return
-            if mid <= 0:
-                self._send(400, {"ok": False, "error": "invalid_message_id"})
-                return
-            edited = body.get("body") if "body" in body else None
+            edited = None
+            if "body" in body:
+                raw_tb = body.get("body")
+                if not isinstance(raw_tb, str) or not raw_tb.strip():
+                    self._send(400, {"ok": False, "error": "empty_body"})
+                    return
+                edited = raw_tb
             t_out = text_messaging.approve_text_draft(mid, edited_text=edited)
             if t_out.get("ok") and str(t_out.get("status") or "").lower() in ("sent", "accepted", "delivered"):
                 try:

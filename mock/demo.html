@@ -2783,7 +2783,7 @@
   <a href="/website" target="_blank" rel="noopener" class="btn ghost sm" id="footerWebsiteBtn" style="text-decoration:none" title="Abrir Sitio Web Oficial de La Jefatura">🌐 Sitio Web</a>
 </div>
 
-<script src="/widgets/lajefatura-widget.js?v=20261220h"></script>
+<script src="/widgets/lajefatura-widget.js?v=20261220i"></script>
 <script>
 /* ── 100% Real Audited Multi-Company Dataset (Zero Mock Data — We Are Live) ── */
 const COMPANIES = [
@@ -2839,36 +2839,52 @@ const ALERTS = [
   ["LIVE","warning","CONEXIÓN FALTANTE: Permiso Viewer pendiente en GA4 (#533522460 y #543661675) y ERP de facturación ($0 conectado)."]
 ];
 
-let DRAFTS_QUEUE = [
-  {
-    draft_id: 1,
-    thread_id: "thread-unitec-live-leads",
-    channel: "Correo / Gmail",
-    contact: "logistics@unitecusadesign.com (UNITEC USA Miami)",
-    company: "unitec",
-    age: "en vivo",
-    incoming: "Asunto: Contenedor Nuevos Productos WPC & 25 Leads Miami | Hola Juan David, el lote de nuevos productos WPC llega mañana a Miami y tenemos 25 clientes con teléfono verificado en Firestore. ¿Autorizas envío de lista mayorista actualizada?",
-    incoming_en: "Subject: New WPC Products Container & 25 Miami Leads | Hi Juan David, the new WPC product batch arrives tomorrow in Miami and we have 25 verified phone leads in Firestore. Do you authorize sending the updated wholesale price list?",
-    body: "Equipo comercial y logística UNITEC USA,\n\nAutorizado el envío inmediato de la lista mayorista actualizada de los nuevos productos WPC y el seguimiento a los 25 clientes verificados antes del corte de las 06:00 PM.\n\nCordialmente,\nJuan David García Montoya\nceo@espaciosimportados.com.co",
-    body_en: "UNITEC USA commercial & logistics team,\n\nAuthorized to immediately send the updated wholesale price list for the new WPC products and follow up with all 25 verified leads before 06:00 PM.\n\nSincerely,\nJuan David García Montoya",
-    version: 1,
-    status: "PENDING_REVIEW"
-  },
-  {
-    draft_id: 2,
-    thread_id: "thread-ideo-cameras-offline",
-    channel: "Correo Corporativo",
-    contact: "operaciones@espaciosimportados.com.co (Medellín & Sede IDEO)",
-    company: "espacios",
-    age: "en vivo",
-    incoming: "Asunto: Descargue Muelle 1 (24 Despachos) & Revisión Cámaras IDEO | Jefe Juan David, Muelle 1 completó 24 despachos hoy. Queda pendiente restablecer el router Wi-Fi UNITECUSA para las 2 cámaras de Salón y Oficina IDEO.",
-    incoming_en: "Subject: Dock 1 Unloading (24 Dispatches) & IDEO Cameras Check | Chief Juan David, Dock 1 completed 24 dispatches today. Restoring the UNITECUSA Wi-Fi router for the 2 IDEO cameras is scheduled next.",
-    body: "Equipo de Operaciones en Medellín y Sede IDEO,\n\nRecibido el reporte de los 24 despachos en Muelle 1. Por favor verifiquen hoy mismo el suministro eléctrico y el router Wi-Fi UNITECUSA para restablecer las cámaras BF4860946 y BF4862037.\n\nCordialmente,\nJuan David García Montoya\nceo@espaciosimportados.com.co",
-    body_en: "Medellin & IDEO Operations Team,\n\nReceived the Dock 1 dispatch report. Please check power and the UNITECUSA Wi-Fi router today to restore cameras BF4860946 and BF4862037.\n\nBest regards,\nJuan David García Montoya",
-    version: 1,
-    status: "PENDING_REVIEW"
-  }
-];
+let DRAFTS_QUEUE = [];
+let _draftsSyncAttempted = false;
+function _isDraftFinalized(d) {
+  return d && (d.status === 'SENT' || d.status === 'ACCEPTED' || d.status === 'DELIVERED');
+}
+function _draftStatusLabel(d, isEn) {
+  if (!d) return '';
+  if (d.status === 'DELIVERED') return isEn ? 'DELIVERED' : 'ENTREGADO';
+  if (d.status === 'ACCEPTED') return isEn ? 'ACCEPTED (delivery pending)' : 'ACEPTADO (pendiente entrega)';
+  if (d.status === 'SENT') return isEn ? 'SENT' : 'ENVIADO';
+  return d.status;
+}
+function loadServerCommsDrafts(force = false) {
+  if (_draftsSyncAttempted && !force) return;
+  _draftsSyncAttempted = true;
+  fetch('/api/comms/inbox')
+    .then(r => r.ok ? r.json() : null)
+    .then(res => {
+      if (!res || !Array.isArray(res.items)) return;
+      const mapped = [];
+      for (const it of res.items) {
+        const dr = it && it.draft;
+        const did = dr && Number.isInteger(dr.draft_id) && dr.draft_id > 0 ? dr.draft_id : null;
+        if (!did) continue;
+        const stRaw = String(dr.status || 'PENDING_REVIEW').toUpperCase();
+        const stNorm = stRaw === 'DELIVERED' ? 'DELIVERED' : (stRaw === 'ACCEPTED' ? 'ACCEPTED' : (stRaw === 'SENT' ? 'SENT' : stRaw));
+        mapped.push({
+          draft_id: did,
+          thread_id: it.thread_id || ('thread-' + did),
+          channel: it.channel || 'email',
+          contact: it.contact || 'Contacto',
+          company: it.company || 'all',
+          age: 'servidor',
+          incoming: it.text || '',
+          body: dr.body || '',
+          version: Number.isInteger(dr.version) ? dr.version : 1,
+          status: stNorm,
+          server_backed: true
+        });
+      }
+      DRAFTS_QUEUE = mapped;
+      if (typeof renderCommsTab === 'function') renderCommsTab();
+      if (typeof renderAll === 'function') renderAll();
+    })
+    .catch(() => {});
+}
 
 const STAFF_MONITOR = [
   {name:"Juan David García Montoya", role:"CEO · Dirección General (Miami & Colombia)", closed:5, pipe:4665, conv:100, tasks_done:18, resp_min:1, status:"CEO en Vivo"},
@@ -4178,8 +4194,8 @@ function renderAll() {
   `).join('');
 
   // Quick Draft Approvals Box in Overview
-  const pendingDrafts = DRAFTS_QUEUE.filter(d => cur === 'all' || d.company === cur);
-  $('#pendingDraftsBadge').textContent = DRAFTS_QUEUE.filter(d => d.status !== 'SENT').length;
+  const pendingDrafts = DRAFTS_QUEUE.filter(d => d.server_backed && (cur === 'all' || d.company === cur));
+  $('#pendingDraftsBadge').textContent = DRAFTS_QUEUE.filter(d => d.server_backed && !_isDraftFinalized(d)).length;
   $('#quickDraftsBox').innerHTML = pendingDrafts.slice(0, 3).map(d => `
     <div class="row" style="align-items:flex-start;flex-direction:column;gap:6px">
       <div style="display:flex;justify-content:space-between;width:100%;align-items:center">
@@ -4188,7 +4204,7 @@ function renderAll() {
       </div>
       <div class="muted" style="font-size:11.5px;line-height:1.35">${d.body.slice(0, 95)}…</div>
       <div style="display:flex;gap:6px">
-        ${d.status !== 'SENT' ? `<button class="btn sm" onclick="approveAndSendDraft(${d.draft_id})">${lang==='es'?'Aprobar y Enviar':'Approve & Send'}</button>` : ''}
+        ${!_isDraftFinalized(d) && d.server_backed ? `<button class="btn sm" onclick="approveAndSendDraft(${d.draft_id})">${lang==='es'?'Aprobar y Enviar':'Approve & Send'}</button>` : ''}
         <button class="btn ghost sm" onclick="switchTab('comms')">${lang==='es'?'Editar':'Edit'}</button>
       </div>
     </div>
@@ -4240,12 +4256,13 @@ function renderAll() {
     `<div class="alert"><span class="h">${a[0]}</span><span class="lvl ${a[1]}">${a[1]}</span><span>${a[2]}</span></div>`
   ).join('');
 
-  $('#inbox').innerHTML = DRAFTS_QUEUE.map(d => `
+  const serverDraftsOverview = DRAFTS_QUEUE.filter(d => d.server_backed);
+  $('#inbox').innerHTML = serverDraftsOverview.length ? serverDraftsOverview.map(d => `
     <div class="row" style="cursor:pointer" onclick="switchTab('comms')">
-      <div>${d.incoming.slice(0, 48)}…<div class="t">${d.contact} · ${d.age}</div></div>
-      <span class="tag ${d.status==='SENT'?'ok':'critical'}">${d.status==='SENT'?'SENT':'DRAFT LISTA'}</span>
+      <div>${String(d.incoming || '').slice(0, 48)}…<div class="t">${d.contact} · #${d.draft_id}</div></div>
+      <span class="tag ${_isDraftFinalized(d)?'ok':'critical'}">${_draftStatusLabel(d, lang!=='es')}</span>
     </div>
-  `).join('');
+  `).join('') : `<div class="muted" style="font-size:12px;padding:8px 0">${lang==='es'?'Sin borradores reales pendientes del servidor.':'No real server drafts pending.'}</div>`;
 
   renderForeseenStrip();
   if (typeof renderUnitecPanel === 'function') renderUnitecPanel();
@@ -4266,38 +4283,41 @@ function completeTaskById(tid) {
 /* ── TAB 2: COMMS & 1-CLICK APPROVAL LOGIC ── */
 function renderCommsTab() {
   const isEn = (typeof lang !== 'undefined' && lang === 'en');
-  $('#pendingDraftsBadge').textContent = DRAFTS_QUEUE.filter(d => d.status !== 'SENT').length;
-  $('#commsDraftList').innerHTML = DRAFTS_QUEUE.map(d => {
+  $('#pendingDraftsBadge').textContent = DRAFTS_QUEUE.filter(d => d.server_backed && !_isDraftFinalized(d)).length;
+  loadServerCommsDrafts(false);
+  const escDraft = (s) => String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  $('#commsDraftList').innerHTML = DRAFTS_QUEUE.length ? DRAFTS_QUEUE.map(d => {
     const incTxt = isEn ? (d.incoming_en || d.incoming) : d.incoming;
     const bodyTxt = isEn ? (d.body_en || d.body) : d.body;
+    const isFinal = _isDraftFinalized(d);
     return `
-    <div class="draft-card ${d.status === 'SENT' ? 'sent' : ''}" id="draft-card-${d.draft_id}">
+    <div class="draft-card ${isFinal ? 'sent' : ''}" id="draft-card-${d.draft_id}">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
         <div>
-          <span class="tag medium">${d.channel}</span>
-          <strong style="margin-left:6px;font-size:13.5px">${d.contact}</strong>
-          <span class="muted" style="margin-left:8px">${d.age}</span>
+          <span class="tag medium">${escDraft(d.channel)}</span>
+          <strong style="margin-left:6px;font-size:13.5px">${escDraft(d.contact)}</strong>
+          <span class="muted" style="margin-left:8px">${d.server_backed ? ('#' + d.draft_id) : (isEn ? 'local preview — not approvable' : 'vista local — no aprobable')}</span>
         </div>
         <div style="display:flex;gap:6px;align-items:center">
           <span class="tag low">${isEn ? 'Version' : 'Versión'} v${d.version}</span>
-          <span class="tag ${d.status === 'SENT' ? 'ok' : 'high'}">${d.status === 'SENT' ? (isEn?'APPROVED & SENT':'APROBADO Y ENVIADO') : d.status}</span>
+          <span class="tag ${isFinal ? 'ok' : 'high'}">${escDraft(_draftStatusLabel(d, isEn))}</span>
         </div>
       </div>
-      <div class="draft-in"><b>${isEn ? 'Incoming message:' : 'Mensaje recibido:'}</b> ${incTxt}</div>
+      <div class="draft-in"><b>${isEn ? 'Incoming message:' : 'Mensaje recibido:'}</b> ${escDraft(incTxt)}</div>
       <label class="muted" style="font-size:11px">${isEn ? 'Draft prepared in your voice (editable — every change trains your profile):' : 'Borrador preparado en tu voz (editable — cada cambio entrena tu perfil):'}</label>
-      <textarea class="draft-area" id="draft-txt-${d.draft_id}" ${d.status === 'SENT' ? 'readonly' : ''}>${bodyTxt}</textarea>
+      <textarea class="draft-area" id="draft-txt-${d.draft_id}" ${isFinal ? 'readonly' : ''}>${escDraft(bodyTxt)}</textarea>
       <div class="draft-actions">
         <span class="muted" style="font-size:11px">${isEn ? 'Signature applied: Formal greeting + "Sincerely, Juan David García"' : 'Huella aplicada: Saludo formal + «Cordialmente, Juan David García»'}</span>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <button class="btn ghost sm" type="button" onclick="readDraftAloud(${d.draft_id})">${isEn ? '🔊 Read Message & Draft' : '🔊 Leer Mensaje y Borrador'}</button>
-          ${d.status !== 'SENT' ? `
+          ${!isFinal && d.server_backed ? `
             <button class="btn ghost sm" onclick="saveDraftEdit(${d.draft_id})">${isEn ? 'Save Edit (Train Voice)' : 'Guardar Edición (Entrenar Voz)'}</button>
             <button class="btn sm" id="approve-btn-${d.draft_id}" onclick="approveAndSendDraft(${d.draft_id})">${isEn ? 'Approve & Send Directly' : 'Aprobar y Enviar Directo'}</button>
-          ` : `<span class="tag ok">${isEn ? 'Dispatched with CEO authorization' : 'Despachado con autorización del CEO'}</span>`}
+          ` : (isFinal ? `<span class="tag ok">${escDraft(_draftStatusLabel(d, isEn))}</span>` : `<span class="tag medium">${isEn ? 'Preview only' : 'Solo vista previa'}</span>`)}
         </div>
       </div>
     </div>
-  `}).join('');
+  `}).join('') : `<div class="muted" style="font-size:12.5px;padding:12px 0">${isEn ? 'No real server drafts pending approval. Sync inbox to load live drafts.' : 'Sin borradores reales del servidor pendientes de aprobación. Sincroniza la bandeja para cargar borradores en vivo.'}</div>`;
 
   $('#voiceProfileBox').innerHTML = isEn ? `
     <div class="row"><span>Profile Owner</span><b>Juan David García Montoya (CEO)</b></div>
@@ -4318,41 +4338,100 @@ function renderCommsTab() {
   `;
 }
 
-function saveDraftEdit(draftId) {
-  const d = DRAFTS_QUEUE.find(x => x.draft_id === draftId);
+async function saveDraftEdit(draftId) {
+  const d = DRAFTS_QUEUE.find(x => x.draft_id === draftId && x.server_backed);
   const el = document.getElementById('draft-txt-' + draftId);
-  if (!d || !el) return;
-  d.body = el.value;
-  d.version += 1;
-  d.status = 'EDITED · PENDING APPROVAL';
+  if (!d || !el) {
+    showToast(lang === 'es' ? 'Selecciona un borrador real del servidor antes de guardar.' : 'Select a real server draft before saving.');
+    return { ok: false, error: 'no_server_draft' };
+  }
+  const newBody = el.value;
+  if (!String(newBody || '').trim()) {
+    showToast(lang === 'es' ? 'El texto del borrador no puede quedar vacío.' : 'Draft text cannot be empty.');
+    return { ok: false, error: 'empty_body' };
+  }
   trackBehavior('typing', 'draft_revised_' + draftId, {version: d.version});
-  fetch('/api/comms/revise', {
-    method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({draft_id: draftId, body: d.body})
-  }).catch(() => {});
-  renderCommsTab();
-  renderAll();
-  showToast(lang === 'es'
-    ? `Borrador #${draftId} actualizado a v${d.version}. Tu perfil de voz aprendió de esta edición.`
-    : `Draft #${draftId} updated to v${d.version}. Your voice profile learned from this edit.`);
+  try {
+    const r = await fetch('/api/comms/revise', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({draft_id: draftId, body: newBody})
+    });
+    const res = await r.json().catch(() => ({}));
+    if (!r.ok || !res || !res.ok) {
+      showToast((lang === 'es' ? 'No se guardó la edición: ' : 'Edit not saved: ') + ((res && res.error) || ('HTTP ' + r.status)));
+      return { ok: false, error: (res && res.error) || ('http_' + r.status) };
+    }
+    d.body = newBody;
+    d.version = Number.isInteger(res.version) ? res.version : (d.version + 1);
+    d.status = 'EDITED · PENDING APPROVAL';
+    renderCommsTab();
+    renderAll();
+    showToast(lang === 'es'
+      ? `Borrador #${draftId} actualizado a v${d.version}.`
+      : `Draft #${draftId} updated to v${d.version}.`);
+    return { ok: true, version: d.version };
+  } catch (err) {
+    showToast(lang === 'es' ? 'Error de red guardando la edición.' : 'Network error saving edit.');
+    return { ok: false, error: 'network_error' };
+  }
 }
 
-function approveAndSendDraft(draftId) {
-  const d = DRAFTS_QUEUE.find(x => x.draft_id === draftId);
-  if (!d) return;
+async function approveAndSendDraft(draftId) {
+  const d = DRAFTS_QUEUE.find(x => x.draft_id === draftId && x.server_backed);
+  if (!d || !Number.isInteger(d.draft_id) || d.draft_id <= 0) {
+    showToast(lang === 'es' ? 'No hay borrador real del servidor seleccionado para aprobar.' : 'No real server draft selected for approval.');
+    return { ok: false, error: 'no_server_draft' };
+  }
   const el = document.getElementById('draft-txt-' + draftId);
-  if (el) d.body = el.value;
-  d.status = 'SENT';
-  trackBehavior('click', 'approve_and_send_' + draftId, {contact: d.contact});
-  fetch('/api/comms/approve_send', {
-    method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({draft_id: draftId})
-  }).catch(() => {});
-  renderCommsTab();
-  renderAll();
-  showToast(lang === 'es'
-    ? `Borrador #${draftId} aprobado y enviado directamente a ${d.contact}.`
-    : `Draft #${draftId} approved and sent directly to ${d.contact}.`);
+  const bodyToSend = el ? el.value : (d.body || '');
+  if (!String(bodyToSend || '').trim()) {
+    showToast(lang === 'es' ? 'El texto del borrador está vacío; no se aprobó ni envió nada.' : 'Draft text is empty; nothing was approved or sent.');
+    return { ok: false, error: 'empty_body' };
+  }
+  const btn = document.getElementById('approve-btn-' + draftId);
+  if (btn) btn.disabled = true;
+  trackBehavior('click', 'approve_and_send_' + draftId, {contact: d.contact, version: d.version});
+  try {
+    const r = await fetch('/api/comms/approve_send', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({draft_id: d.draft_id, body: bodyToSend, version: d.version})
+    });
+    const res = await r.json().catch(() => ({}));
+    const rawSt = String((res && res.status) || '').toLowerCase();
+    const confirmed = r.ok && res && res.ok && (rawSt === 'sent' || rawSt === 'accepted' || rawSt === 'delivered');
+    if (!confirmed) {
+      const reason = (res && (res.error || res.detail || res.status)) || ('HTTP ' + r.status);
+      if (btn) btn.disabled = false;
+      renderCommsTab();
+      renderAll();
+      showToast(lang === 'es'
+        ? `Aprobación rechazada (#${draftId}): ${reason}. El borrador se conservó sin cambios.`
+        : `Approval rejected (#${draftId}): ${reason}. Draft preserved unchanged.`);
+      return { ok: false, error: reason, status: rawSt || 'rejected' };
+    }
+    d.body = bodyToSend;
+    if (res && Number.isInteger(res.version)) d.version = res.version;
+    if (rawSt === 'delivered' || res.delivery_confirmed === true) d.status = 'DELIVERED';
+    else if (rawSt === 'accepted') d.status = 'ACCEPTED';
+    else d.status = 'SENT';
+    renderCommsTab();
+    renderAll();
+    const msg = d.status === 'DELIVERED'
+      ? (lang === 'es' ? `Borrador #${draftId} entregado a ${d.contact}.` : `Draft #${draftId} delivered to ${d.contact}.`)
+      : (d.status === 'ACCEPTED'
+        ? (lang === 'es' ? `Borrador #${draftId} aceptado por el proveedor (pendiente entrega) para ${d.contact}.` : `Draft #${draftId} accepted by provider (delivery pending) for ${d.contact}.`)
+        : (lang === 'es' ? `Borrador #${draftId} aprobado y enviado a ${d.contact}.` : `Draft #${draftId} approved and sent to ${d.contact}.`));
+    showToast(msg);
+    return { ok: true, status: d.status };
+  } catch (err) {
+    if (btn) btn.disabled = false;
+    renderCommsTab();
+    renderAll();
+    showToast(lang === 'es'
+      ? `Error de red al aprobar #${draftId}. El borrador se conservó sin marcar como enviado.`
+      : `Network error approving #${draftId}. Draft kept pending.`);
+    return { ok: false, error: 'network_error', status: 'error' };
+  }
 }
 
 let _currentDailyBrief = null;
@@ -4483,7 +4562,7 @@ function readDraftAloud(draftId) {
 
 function readAllPendingCommsAloud() {
   const isEn = (typeof lang !== 'undefined' && lang === 'en');
-  const pending = DRAFTS_QUEUE.filter(d => d.status !== 'SENT');
+  const pending = DRAFTS_QUEUE.filter(d => d.server_backed && !_isDraftFinalized(d));
   if (!pending.length) {
     showToast(isEn ? 'No pending drafts to read.' : 'No hay borradores pendientes por leer.');
     return;
@@ -4707,7 +4786,8 @@ Juan David García`;
       incoming: text,
       body: draftBody,
       version: 1,
-      status: 'PENDING_REVIEW'
+      status: 'PENDING_REVIEW',
+      server_backed: Boolean(d.results && d.results[0] && Number.isInteger(d.results[0].draft_id) && d.results[0].draft_id > 0)
     });
     TASKS.unshift({
       id: (d.results && d.results[0] && d.results[0].task_id) || ('T-WA' + newId),
@@ -4741,7 +4821,8 @@ function simulateIncomingMsg() {
     incoming: txt,
     body: draftBody,
     version: 1,
-    status: 'PENDING_REVIEW'
+    status: 'PENDING_REVIEW',
+    server_backed: false
   });
   trackBehavior('click', 'simulate_incoming_msg', {sender});
   renderCommsTab();
@@ -5135,19 +5216,31 @@ window.LJ.register('complete_task', (arg) => {
 });
 
 window.LJ.register('approve_draft', (arg) => {
-  const pending = DRAFTS_QUEUE.find(d => d.status !== 'SENT');
-  if (!pending) return lang === 'es' ? 'Todos los borradores ya fueron aprobados y enviados.' : 'All drafts have already been approved and sent.';
+  const m = String(arg || '').trim().match(/^#?(\d+)$/);
+  if (!m) {
+    switchTab('comms');
+    return lang === 'es'
+      ? 'Indica el número exacto del borrador real del servidor a aprobar (por ejemplo: aprobar borrador #12) o selecciónalo en Bandeja IA.'
+      : 'Specify the exact server draft ID to approve (for example: approve draft #12) or select it in the AI Inbox.';
+  }
+  const idNum = parseInt(m[1], 10);
+  const pending = DRAFTS_QUEUE.find(d => d.server_backed && d.draft_id === idNum && !_isDraftFinalized(d));
+  if (!pending) {
+    return lang === 'es'
+      ? `No se encontró el borrador pendiente #${idNum} del servidor.`
+      : `Pending server draft #${idNum} was not found.`;
+  }
   approveAndSendDraft(pending.draft_id);
   return lang === 'es'
-    ? `Borrador #${pending.draft_id} para ${pending.contact} aprobado y enviado directamente.`
-    : `Draft #${pending.draft_id} to ${pending.contact} approved and sent directly.`;
+    ? `Solicitud de aprobación enviada para borrador #${pending.draft_id} (${pending.contact}); espera confirmación del servidor.`
+    : `Approval request submitted for draft #${pending.draft_id} (${pending.contact}); awaiting server confirmation.`;
 });
 
 window.LJ.register('draft_reply', () => {
   switchTab('comms');
   return lang === 'es'
-    ? `Abriendo bandeja IA. Tienes ${DRAFTS_QUEUE.filter(d=>d.status!=='SENT').length} borradores redactados en tu voz listos para aprobar.`
-    : `Opening AI Inbox. You have ${DRAFTS_QUEUE.filter(d=>d.status!=='SENT').length} drafts in your voice ready for approval.`;
+    ? `Abriendo bandeja IA. Tienes ${DRAFTS_QUEUE.filter(d=>d.server_backed&&!_isDraftFinalized(d)).length} borradores redactados en tu voz listos para aprobar.`
+    : `Opening AI Inbox. You have ${DRAFTS_QUEUE.filter(d=>d.server_backed&&!_isDraftFinalized(d)).length} drafts in your voice ready for approval.`;
 });
 
 window.LJ.register('confirm_coffee', () => {
@@ -5175,8 +5268,8 @@ window.LJ.register('status_digest', () => {
   const _uS = (UNITEC_DATA && UNITEC_DATA.kpis && UNITEC_DATA.kpis.total_sessions != null) ? UNITEC_DATA.kpis.total_sessions : 'N/D';
   const _bR = (typeof BUILDINGAPP_DATA !== 'undefined' && BUILDINGAPP_DATA && BUILDINGAPP_DATA.five_key_numbers && BUILDINGAPP_DATA.five_key_numbers.ai_usage && BUILDINGAPP_DATA.five_key_numbers.ai_usage.generations_total != null) ? BUILDINGAPP_DATA.five_key_numbers.ai_usage.generations_total : 'N/D';
   return lang === 'es'
-    ? `Resumen actual: sesiones UNITEC ${_uS}, renders BuildingApp ${_bR}. ${open} tareas abiertas y ${DRAFTS_QUEUE.filter(d=>d.status!=='SENT').length} borradores esperando tu OK.`
-    : `Current summary: UNITEC sessions ${_uS}, BuildingApp renders ${_bR}. ${open} open tasks and ${DRAFTS_QUEUE.filter(d=>d.status!=='SENT').length} drafts awaiting your OK.`;
+    ? `Resumen actual: sesiones UNITEC ${_uS}, renders BuildingApp ${_bR}. ${open} tareas abiertas y ${DRAFTS_QUEUE.filter(d=>d.server_backed&&!_isDraftFinalized(d)).length} borradores esperando tu OK.`
+    : `Current summary: UNITEC sessions ${_uS}, BuildingApp renders ${_bR}. ${open} open tasks and ${DRAFTS_QUEUE.filter(d=>d.server_backed&&!_isDraftFinalized(d)).length} drafts awaiting your OK.`;
 });
 
 window.LJ.register('refresh', () => { renderAll(); return lang === 'es' ? 'Datos actualizados.' : 'Data refreshed.'; });
@@ -7985,11 +8078,29 @@ setTimeout(() => {
     const low = text.toLowerCase();
 
     // 1. Check immediate client-side action hooks that also sync with server
-    if (/^(aprobar borrador|approve draft)$/i.test(low)) {
-      const pending = typeof DRAFTS_QUEUE !== 'undefined' ? DRAFTS_QUEUE.find(d => d.status !== 'SENT') : null;
-      if (pending && typeof approveAndSendDraft === 'function') {
-        approveAndSendDraft(pending.draft_id);
+    const _expDraftMatch = low.match(/^(?:aprobar borrador|approve draft)(?:\s+#?(\d+))?$/i);
+    if (_expDraftMatch) {
+      if (!_expDraftMatch[1]) {
+        addMsg('assistant', lang === 'es'
+          ? 'Para tu seguridad, selecciona explícitamente el borrador real del servidor en Bandeja IA o indica su número exacto (ej.: aprobar borrador #12).'
+          : 'For your safety, explicitly select the real server draft in the AI Inbox or specify its exact ID (e.g., approve draft #12).');
+        return;
       }
+      const _expId = parseInt(_expDraftMatch[1], 10);
+      const pending = typeof DRAFTS_QUEUE !== 'undefined'
+        ? DRAFTS_QUEUE.find(d => d.server_backed && d.draft_id === _expId && !_isDraftFinalized(d))
+        : null;
+      if (!pending || typeof approveAndSendDraft !== 'function') {
+        addMsg('assistant', lang === 'es'
+          ? `No hay un borrador pendiente del servidor con ID #${_expId}. No se envió nada.`
+          : `No pending server draft with ID #${_expId}. Nothing was sent.`);
+        return;
+      }
+      const _appRes = await approveAndSendDraft(pending.draft_id);
+      addMsg('assistant', _appRes && _appRes.ok
+        ? (lang === 'es' ? `Borrador #${_expId} confirmado por servidor (${_appRes.status}).` : `Draft #${_expId} confirmed by server (${_appRes.status}).`)
+        : (lang === 'es' ? `Aprobación rechazada para #${_expId}: ${(_appRes && _appRes.error) || 'error'}. El borrador sigue pendiente.` : `Approval rejected for #${_expId}: ${(_appRes && _appRes.error) || 'error'}. Draft remains pending.`));
+      return;
     } else if (/caf[eé]|coffee|cortado/i.test(low) && !/^(guardar|nota|crear)/i.test(low)) {
       if (typeof runForeseenCmd === 'function') runForeseenCmd('confirm_coffee');
     }
@@ -8932,7 +9043,7 @@ setTimeout(() => {
   }
 })();
 </script>
-<script src="/widgets/ceo-splash-3d.js?v=20261220h"></script>
+<script src="/widgets/ceo-splash-3d.js?v=20261220i"></script>
 <script src="/widgets/live-review-beacon.js?v=1"></script>
 <style id="lj5themes">
 html[data-theme="swiss"]:root,html[data-theme="swiss"] body,html[data-theme="swiss"] body.ardena-light-glass{--bg:#f5f6f8 !important;--panel:#ffffff !important;--panel2:#f8f9fb !important;--panel3:#eef1f5 !important;--inset:#eef1f5 !important;--hair:rgba(15,23,42,.12) !important;--txt:#0f172a !important;--txt2:#334155 !important;--dim:#475569 !important;--acc:#0284c7 !important;--ok:#059669 !important;--warn:#d97706 !important;--crit:#dc2626 !important;--onacc:#ffffff !important;--hdr:rgba(255,255,255,.96) !important;--acc2:#0284c7 !important;--nav:rgba(255,255,255,.96) !important;--vio:#eef1f5 !important;}
@@ -9470,12 +9581,12 @@ code,pre,.lj-kbd{font-family:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,
   else window.loadCameraCvDeepPanel();
 })();
 </script>
-<script src="/widgets/spark-copilot.js?v=20261220h"></script>
-<script src="/widgets/clean-workspace-ui.js?v=20261220h"></script>
+<script src="/widgets/spark-copilot.js?v=20261220i"></script>
+<script src="/widgets/clean-workspace-ui.js?v=20261220i"></script>
 <script src="/widgets/yellow-note-and-web-skill.js?v=20261216a"></script>
 <script>
 (function(){
-  var CUR_VER = '20261220h';
+  var CUR_VER = '20261220i';
   window.__LJ_BUILD_VER = CUR_VER;
   function _checkPortalBuild(){
     try {
