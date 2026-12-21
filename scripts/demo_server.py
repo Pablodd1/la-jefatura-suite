@@ -2661,7 +2661,6 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                 )
             elif ch == "whatsapp":
                 try:
-                    import meta_whatsapp
                     wa_res = meta_whatsapp.approve_and_send_reply(target=contact, reply_text=f"⚡ [{co.upper()}] Para {who}:\n{msg_txt}", human_delay_sec=0)
                     dispatch_ok = bool(wa_res and wa_res.get("ok"))
                     dispatch_status = "sent" if dispatch_ok else "failed"
