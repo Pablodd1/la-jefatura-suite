@@ -628,6 +628,7 @@ def _dispatch_via_telegram_bot(to_target: str, message: str, contact_name: str =
     secondary_tok = env.get("TG_SECONDARY_BOT_TOKEN", "").strip()
     secondary_chat = env.get("TG_SECONDARY_CHAT_ID", "").strip()
     raw_target = str(to_target or "").strip()
+    raw_target = re.sub(r"^(?:tg|telegram):", "", raw_target, flags=re.I).strip()
     if not (raw_target and raw_target.lstrip("-").isdigit()):
         return {
             "provider": "telegram_bot_api",
@@ -1203,7 +1204,7 @@ def approve_text_draft(message_id, edited_text: str | None = None, db_path: str 
         return {"ok": False, "error": f"already_{cur_status}", "status": cur_status, "duplicate": True}
 
     raw_ch = str(m.get("channel") or "").strip().lower()
-    if raw_ch not in ("sms", "telegram"):
+    if raw_ch not in ("sms", "telegram", "whatsapp"):
         c.close()
         return {"ok": False, "error": f"unsupported_channel:{raw_ch}", "status": "failed"}
 
@@ -1254,15 +1255,23 @@ def approve_text_draft(message_id, edited_text: str | None = None, db_path: str 
     c.commit()
     c.close()
 
-    gw = (
-        _dispatch_via_telnyx_sms(target, draft_reply)
-        if raw_ch == "sms"
-        else _dispatch_via_telegram_bot(target, draft_reply, contact_name=m.get("contact_name") or "")
-    )
     if raw_ch == "sms":
+        gw = _dispatch_via_telnyx_sms(target, draft_reply)
         delivered_ok = bool(gw.get("accepted") or gw.get("delivered"))
         final_status = "delivered" if gw.get("delivered") else ("accepted" if gw.get("accepted") else "failed")
+    elif raw_ch == "whatsapp":
+        import meta_whatsapp
+        wa_r = meta_whatsapp.approve_and_send_reply(chat_id=target, reply_text=draft_reply)
+        gw = {
+            "provider": "baileys_multidevice",
+            "delivered": bool(wa_r.get("ok")),
+            "message_id": wa_r.get("message_id") or "",
+            "error": wa_r.get("error") or "",
+        }
+        delivered_ok = bool(wa_r.get("ok"))
+        final_status = "sent" if delivered_ok else "failed"
     else:
+        gw = _dispatch_via_telegram_bot(target, draft_reply, contact_name=m.get("contact_name") or "")
         delivered_ok = bool(gw.get("delivered", False))
         final_status = "sent" if delivered_ok else "failed"
 

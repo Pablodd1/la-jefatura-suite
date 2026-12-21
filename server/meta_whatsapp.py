@@ -429,6 +429,30 @@ def ingest_message(chat_id: str, sender: str, text: str, kind: str = "direct",
         )
         c.commit()
         c.close()
+        # Mirror into text_messages so the Messages Hub shows real WhatsApp chats/groups with editable drafts
+        try:
+            import text_messaging
+            tm_c = text_messaging._db()
+            tm_c.execute(
+                """INSERT INTO text_messages
+                   (company, channel, direction, contact_name, contact_phone, chat_type,
+                    message_text, ai_draft_reply, linked_task_id, linked_task_title, status, ts)
+                   VALUES (?, 'whatsapp', 'in', ?, ?, ?, ?, ?, ?, '', 'draft_ready', ?)""",
+                (
+                    co,
+                    contact_label[:160],
+                    verified_wa_id,
+                    watch["kind"],
+                    text[:1200],
+                    str(ai_extracted.get("reply_draft") or f"Recibido en {watch['name']}. Confirmo seguimiento hoy.").strip()[:1200],
+                    str(task_id or ""),
+                    now,
+                ),
+            )
+            tm_c.commit()
+            tm_c.close()
+        except Exception as exc:
+            errors.append(f"text_mirror:{exc}")
 
     c = _db()
     c.execute(
@@ -787,26 +811,30 @@ def request_multidevice_pairing(phone: str = "17866575441") -> dict:
     env = os.environ.copy()
     env["JUAN_WA_PHONE"] = digits
     script = os.path.join(ROOT, "scripts", "wa_multidevice_bridge.js")
+    log_path = os.path.join(ROOT, "data", "wa_bridge.log")
+    os.makedirs(os.path.dirname(log_path), exist_ok=True)
     try:
+        log_fh = open(log_path, "ab")
         subprocess.Popen(
             ["node", script],
             cwd=ROOT,
             env=env,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stdout=log_fh,
+            stderr=log_fh,
         )
     except Exception as e:
         return {"ok": False, "error": str(e)}
 
-    for _ in range(16):
+    for _ in range(20):
         time.sleep(0.5)
         st = _read_md_state()
-        if st.get("pairing_code") or st.get("qr_data_url") or st.get("connection") == "connected":
+        if st.get("pairing_code") or st.get("qr_data_url") or st.get("connection") in ("connected", "error"):
             return {
-                "ok": True,
+                "ok": st.get("connection") != "error",
                 "pairing_code": st.get("pairing_code"),
                 "qr_data_url": st.get("qr_data_url"),
                 "connection": st.get("connection"),
+                "error": st.get("last_error") or st.get("error"),
                 "target_phone": st.get("target_phone") or f"+{digits}",
                 "multidevice_bridge": st,
             }
@@ -814,4 +842,29 @@ def request_multidevice_pairing(phone: str = "17866575441") -> dict:
     md_f = st_final.get("multidevice_bridge") or {}
     st_final["pairing_code"] = md_f.get("pairing_code")
     st_final["qr_data_url"] = md_f.get("qr_data_url")
+    if os.path.isfile(log_path):
+        try:
+            tail = open(log_path, encoding="utf-8", errors="ignore").read()[-500:].strip()
+            if tail:
+                st_final["bridge_log_tail"] = tail
+        except Exception:
+            pass
     return st_final
+
+
+def ensure_bridge_running_if_paired() -> bool:
+    """Auto-start Baileys Multi-Device bridge on server boot if saved session credentials exist."""
+    creds_f = os.path.join(MD_AUTH_DIR, "creds.json")
+    if not os.path.isfile(creds_f):
+        return False
+    script = os.path.join(ROOT, "scripts", "wa_multidevice_bridge.js")
+    if not os.path.isfile(script):
+        return False
+    log_path = os.path.join(ROOT, "data", "wa_bridge.log")
+    os.makedirs(os.path.dirname(log_path), exist_ok=True)
+    try:
+        log_fh = open(log_path, "ab")
+        subprocess.Popen(["node", script], cwd=ROOT, env=os.environ.copy(), stdout=log_fh, stderr=log_fh)
+        return True
+    except Exception:
+        return False

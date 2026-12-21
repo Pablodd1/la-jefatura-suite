@@ -44,6 +44,7 @@ PROVIDER_DEFAULTS = {
     "gmail": {"imap_host": "imap.gmail.com", "imap_port": 993, "smtp_host": "smtp.gmail.com", "smtp_port": 465},
     "hotmail": {"imap_host": "outlook.office365.com", "imap_port": 993, "smtp_host": "smtp.office365.com", "smtp_port": 587},
     "hostinger": {"imap_host": "imap.hostinger.com", "imap_port": 993, "smtp_host": "smtp.hostinger.com", "smtp_port": 465},
+    "yahoo": {"imap_host": "imap.mail.yahoo.com", "imap_port": 993, "smtp_host": "smtp.mail.yahoo.com", "smtp_port": 465},
 }
 
 SCOPES = [
@@ -591,6 +592,8 @@ def _norm_provider(p: str) -> str:
         return "hotmail"
     if low in ("hostinger", "titan"):
         return "hostinger"
+    if low in ("yahoo", "ymail", "yahoo.com"):
+        return "yahoo"
     return "gmail"
 
 
@@ -778,10 +781,13 @@ def list_email_providers_status() -> dict:
     extra = _load_extra_accounts()
     hm = extra.get("hotmail", {})
     hs = extra.get("hostinger", {})
+    yh = extra.get("yahoo", {})
     hm_stat = "ok (forwarding_to_gmail)" if hm.get("forwarding_to_gmail") else (hm.get("last_sync_status") or "not_configured")
     hm_err = (not hm.get("forwarding_to_gmail")) and any(w in hm_stat.lower() for w in ("error", "disabled", "auth"))
     hs_stat = hs.get("last_sync_status") or "not_configured"
     hs_err = any(w in hs_stat.lower() for w in ("error", "failed"))
+    yh_stat = yh.get("last_sync_status") or "not_configured"
+    yh_err = any(w in yh_stat.lower() for w in ("error", "failed"))
     return {
         "ok": True,
         "realtime_loop_active": _SYNC_LOOP_STARTED,
@@ -820,6 +826,16 @@ def list_email_providers_status() -> dict:
                 "last_sync_ts": hs.get("last_sync_ts") or 0,
                 "last_sync_human": _fmt_ts(hs.get("last_sync_ts") or 0),
                 "last_sync_status": hs_stat,
+            },
+            "yahoo": {
+                "connected": bool((yh.get("connected") or (yh.get("email_address") and yh.get("password"))) and not yh_err),
+                "auth_blocked": bool(yh_err),
+                "email_address": yh.get("email_address") or "",
+                "imap_host": yh.get("imap_host") or "imap.mail.yahoo.com",
+                "has_password": bool(yh.get("password")),
+                "last_sync_ts": yh.get("last_sync_ts") or 0,
+                "last_sync_human": _fmt_ts(yh.get("last_sync_ts") or 0),
+                "last_sync_status": yh_stat,
             },
         },
     }

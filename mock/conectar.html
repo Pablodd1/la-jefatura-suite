@@ -157,6 +157,18 @@
       <a class="btn" href="https://outlook.live.com/mail/0/options/mail/forwarding" target="_blank" rel="noopener">🔗 Abrir Reenvío Outlook Web ↗</a>
       <button class="btn primary" type="button" onclick="confirmHotmailForward()">✓ Confirmar Reenvío Activo</button>
     </div>
+    <div class="box" style="margin-top:12px">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:6px">
+        <b>🟣 Yahoo Mail (IMAP/SMTP en Vivo) &amp; 🏢 Hostinger Corporativo</b>
+        <span id="badgeYahoo" class="pill warn">⏳ YAHOO PENDIENTE</span>
+      </div>
+      <p style="font-size:12px;margin:0 0 8px">Para Yahoo Mail, genera una <b>Contraseña de Aplicación</b> en <a href="https://login.yahoo.com/myaccount/security" target="_blank" rel="noopener" style="color:var(--info)">Yahoo Seguridad ↗</a> y guárdala abajo (Hostinger <code>ceo@building-innovation.us</code> ya está conectado en vivo).</p>
+      <div class="row">
+        <input id="inpYahooEmail" class="inp" style="max-width:250px" placeholder="tu_correo@yahoo.com">
+        <input id="inpYahooPass" type="password" class="inp" style="max-width:220px" placeholder="App Password Yahoo…">
+        <button class="btn primary" type="button" onclick="saveEmailProvider('yahoo')">💾 Conectar Yahoo</button>
+      </div>
+    </div>
   </section>
 
   <!-- PASO 1: GOOGLE CALENDAR -->
@@ -230,11 +242,39 @@
 
     <div class="box">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px">
-        <b>📌 Grupos Descubiertos &amp; Lista Activa de Monitoreo (Solo responde y registra tareas en los marcados)</b>
-        <button class="btn info" type="button" style="padding:6px 10px;font-size:12px" onclick="runWaVirtualAssistantTest()">⚡ Probar Asistente Virtual en Grupo</button>
+        <b>📌 Elegir Números y Grupos Importantes a Monitorear (SIN Meta API · Solo responde y redacta en los elegidos)</b>
+        <button class="btn info" type="button" style="padding:6px 10px;font-size:12px" onclick="loadWhatsAppBridge()">🔄 Refrescar Estado</button>
+      </div>
+      <div class="row" style="margin:6px 0 10px;padding:10px;border-radius:10px;background:var(--card);border:1px solid var(--hair)">
+        <input id="waAddPhone" class="inp" style="max-width:210px" placeholder="Número (+1305… / +57…) o ID Grupo">
+        <input id="waAddName" class="inp" style="max-width:210px" placeholder="Nombre del chat o grupo">
+        <select id="waAddKind" class="inp" style="max-width:130px">
+          <option value="direct">👤 Chat 1:1</option>
+          <option value="group">👥 Grupo</option>
+        </select>
+        <select id="waAddComp" class="inp" style="max-width:155px">
+          <option value="all">Todas / CEO</option>
+          <option value="unitec">UNITEC USA</option>
+          <option value="espacios">Espacios Importados</option>
+          <option value="building">Building Innovation</option>
+          <option value="saleinn">Saleinn / Nexus</option>
+        </select>
+        <button class="btn primary" type="button" onclick="addManualWaWatch()">➕ Agregar a Monitoreo</button>
       </div>
       <div id="waDiscoveredList"></div>
       <div id="waWatchlist" style="margin-top:10px"></div>
+    </div>
+
+    <div class="box" style="margin-top:10px">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:6px">
+        <b>📲 Telegram (Lectura de Mensajes &amp; Grupos · Borradores · Envío Exacto al Chat)</b>
+        <span class="pill ok">✅ EN VIVO (@ceojefesitobot · @Pegantebot)</span>
+      </div>
+      <p style="font-size:12px;margin:0 0 8px">Telegram lee DMs y Grupos cada 12 segundos, redacta el borrador editable en tu bandeja y responde exactamente al chat/grupo que apruebes. Para monitorear un grupo nuevo, agrega <code>@ceojefesitobot</code> al grupo (y en <code>@BotFather</code> desactiva <i>Group Privacy</i>).</p>
+      <div class="row" style="margin-top:0">
+        <a class="btn" href="https://t.me/ceojefesitobot?start=ceo_juan" target="_blank" rel="noopener">📲 Abrir @ceojefesitobot ↗</a>
+        <button class="btn info" type="button" onclick="syncTelegramNow()">🔄 Sincronizar Telegram Ahora</button>
+      </div>
     </div>
 
     <div class="box" id="waActivityBox" style="display:none"></div>
@@ -303,8 +343,8 @@
       <a class="btn" href="/demo.html?nosplash=1">🏡 Abrir Vida Privada ↗</a>
     </div>
     <div class="box" style="margin-top:10px">
-      <b>💍 Conectar Oura Ring (API v2 en Vivo · 20 seg) &amp; ⌚ Garmin Connect (CSV)</b>
-      <p style="margin:4px 0 8px;font-size:12px">Oura sincroniza sueño, HRV y Readiness automáticamente. Garmin importa tu exportación CSV de <a href="https://connect.garmin.com" target="_blank" style="color:var(--info)">connect.garmin.com ↗</a>.</p>
+      <b>💍 Conectar Oura Ring (API v2 en Vivo · 20 seg), ⌚ Garmin Connect (CSV) &amp; 🏋️ WHOOP</b>
+      <p style="margin:4px 0 8px;font-size:12px">Oura sincroniza sueño, HRV y Readiness automáticamente. Garmin importa tu CSV de <a href="https://connect.garmin.com" target="_blank" style="color:var(--info)">connect.garmin.com ↗</a>. <b>WHOOP:</b> requiere credenciales OAuth Developer App (Fase 2 — mientras tanto puedes elegir WHOOP arriba y registrar sueño/HRV manual en 10 seg).</p>
       <div class="row">
         <input id="wlOuraToken" type="password" class="inp" style="max-width:320px" placeholder="Oura Personal Access Token…">
         <button class="btn primary" type="button" onclick="syncOuraFromConectar()">🔄 Guardar &amp; Sincronizar Oura</button>
@@ -339,10 +379,10 @@
   <!-- PASO 7: LLAMADAS IA (+1 ONLY) · IMPORTAR CONTACTOS (.VCF / .CSV) & ENTRENAR VOZ -->
   <section class="step-card" id="callsContactsSetup">
     <div class="step-head">
-      <h2>7️⃣ Llamadas IA (+1 EE. UU. / Canadá) · Contactos iPhone/Google &amp; Entrenamiento</h2>
-      <span id="badgeCallsGuard" class="pill ok">🛡️ SOLO +1 ACTIVO</span>
+      <h2>7️⃣ Llamadas IA (Entrante 24/7 + Saliente Solo +1) · Contactos iPhone/Google &amp; Entrenamiento</h2>
+      <span id="badgeCallsGuard" class="pill ok">🛡️ ENTRANTE IA + SOLO +1</span>
     </div>
-    <p>Tu línea IA (<code>+14752198133</code> · Telnyx) ya está activa. Exporta tus contactos desde <b>iPhone / Mac Contactos (vCard .vcf)</b> o <b>Google Contacts (.csv)</b> y súbelos aquí para que El Jefesito llame solo a números <b>+1</b> (bloqueando otros indicativos hasta resolver ruteo internacional):</p>
+    <p>Tu línea IA (<code>+14752198133</code> · Telnyx) <b>ya contesta llamadas entrantes en vivo en voz natural 2-vías</b>, ayuda al cliente con tu conocimiento entrenado y guarda transcripción + grabación automáticamente. Además hace llamadas salientes bloqueando números fuera de <b>+1</b>:</p>
     <div class="row">
       <input id="ctImportFile" type="file" accept=".vcf,.csv,text/vcard,text/csv" class="inp" style="max-width:310px">
       <button class="btn primary" type="button" onclick="importContactsFromConectar()">📇 Importar Contactos (.vcf / .csv)</button>
@@ -393,6 +433,13 @@ async function loadStatus() {
     if (bHm) {
       bHm.textContent = hmObj.forwarding_to_gmail ? '✅ REENVÍO ACTIVO → GMAIL' : (hmOk ? '✅ CONECTADO' : '⏳ ACTIVAR REENVÍO A GMAIL');
       bHm.className = 'pill ' + (hmOk ? 'ok' : 'warn');
+    }
+    const yhObj = (g.providers && g.providers.yahoo) || {};
+    const bYh = document.getElementById('badgeYahoo');
+    if (bYh) {
+      bYh.textContent = yhObj.connected ? `✅ ${yhObj.email_address || 'YAHOO'} EN VIVO` : '⏳ YAHOO PENDIENTE';
+      bYh.className = 'pill ' + (yhObj.connected ? 'ok' : 'warn');
+      if (yhObj.email_address && document.getElementById('inpYahooEmail')) document.getElementById('inpYahooEmail').value = yhObj.email_address;
     }
 
     const bCal = document.getElementById('badgeCal');
@@ -477,49 +524,63 @@ async function loadWhatsAppBridge() {
       pBox.innerHTML = `
         <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap">
           <div>
-            <b>🔑 Código de Vinculación (8 caracteres):</b>
+            <b>🔑 Código de Vinculación (8 caracteres · SIN Meta API):</b>
             <div style="font-size:26px;font-weight:900;letter-spacing:3px;color:#15803d;margin:4px 0">${md.pairing_code || 'Escanea el QR →'}</div>
-            <div style="color:var(--muted)">En tu WhatsApp: <i>Ajustes → Dispositivos vinculados → Vincular con número</i>.</div>
+            <div style="color:var(--muted)">En tu WhatsApp: <i>Ajustes → Dispositivos vinculados → Vincular con número</i> (o escanea el QR).</div>
           </div>
-          ${md.qr_data_url ? `<img src="${md.qr_data_url}" alt="QR WhatsApp" style="width:150px;height:150px;border-radius:10px;background:#fff;padding:6px">` : ''}
+          ${md.qr_data_url ? `<img src="${md.qr_data_url}" alt="QR WhatsApp" style="width:165px;height:165px;border-radius:10px;background:#fff;padding:6px;border:1px solid var(--hair)">` : ''}
         </div>`;
     } else if (md.connection === 'connected') {
       pBox.style.display = 'block';
-      pBox.innerHTML = `✅ <b>WhatsApp conectado con Protección Anti-Baneo</b> · Límite activo: máx 12 respuestas/hora, pausa mínima 18s y envío solo en grupos aprobados.`;
+      pBox.innerHTML = `✅ <b>WhatsApp conectado (SIN Meta API · Protección Anti-Baneo)</b> · Límite activo: máx 12 respuestas/hora, pausa mínima 18s y envío solo en chats/grupos aprobados.`;
+    } else if (md.last_error || md.error || d.bridge_log_tail) {
+      pBox.style.display = 'block';
+      pBox.innerHTML = `⚠️ <b>Detalle del puente WhatsApp:</b> <code>${md.last_error || md.error || d.bridge_log_tail}</code>`;
     } else {
       pBox.style.display = 'none';
     }
 
-    const disc = md.groups_discovered || [];
+    const discGroups = md.groups_discovered || [];
+    const discChats = md.chats_discovered || [];
     const discEl = document.getElementById('waDiscoveredList');
-    if (disc.length) {
-      discEl.innerHTML = '<div style="margin-bottom:6px;color:#b45309;font-weight:700">Grupos reales detectados en tu WhatsApp (clic para activar monitoreo):</div>' +
-        disc.map(g => `
+    let discHtml = '';
+    if (discGroups.length) {
+      discHtml += '<div style="margin-bottom:6px;color:#b45309;font-weight:700">👥 Grupos reales detectados en tu WhatsApp (clic para monitorear):</div>' +
+        discGroups.map(g => `
           <div class="grp-item">
             <div><b>👥 ${g.name || g.chat_id}</b> <span style="color:var(--muted)">(${g.participants_count || 0} participantes · <code>${g.chat_id}</code>)</span></div>
-            <button class="btn primary" style="padding:6px 10px;font-size:12px" type="button" onclick="toggleGroup('${g.chat_id.replace(/'/g,"\\'")}', '${(g.name || 'Grupo').replace(/'/g,"\\'")}', true)">+ Monitorear este Grupo</button>
+            <button class="btn primary" style="padding:6px 10px;font-size:12px" type="button" onclick="toggleGroup('${g.chat_id.replace(/'/g,"\\'")}', '${(g.name || 'Grupo').replace(/'/g,"\\'")}', true, 'group')">+ Monitorear Grupo</button>
           </div>
         `).join('');
-    } else {
-      discEl.innerHTML = '<div style="color:var(--muted)">Cuando vincules tu WhatsApp arriba, aquí aparecerán automáticamente tus grupos reales para activarlos en 1 clic.</div>';
     }
+    if (discChats.length) {
+      discHtml += '<div style="margin:8px 0 6px;color:#0369a1;font-weight:700">👤 Chats 1:1 recientes detectados (clic para monitorear):</div>' +
+        discChats.slice(0, 20).map(c => `
+          <div class="grp-item">
+            <div><b>👤 ${c.name || c.phone}</b> <span style="color:var(--muted)">(<code>${c.phone || c.chat_id}</code>)</span></div>
+            <button class="btn info" style="padding:6px 10px;font-size:12px" type="button" onclick="toggleGroup('${c.chat_id.replace(/'/g,"\\'")}', '${(c.name || c.phone || 'Chat').replace(/'/g,"\\'")}', true, 'direct')">+ Monitorear Chat</button>
+          </div>
+        `).join('');
+    }
+    discEl.innerHTML = discHtml || '<div style="color:var(--muted)">Al vincular tu WhatsApp arriba, aquí aparecerán tus <b>grupos y chats 1:1 reales</b> para activarlos en 1 clic — o agrega cualquier número importante manualmente arriba.</div>';
 
     const wl = d.watchlist || [];
     const wlEl = document.getElementById('waWatchlist');
-    wlEl.innerHTML = '<div style="margin:8px 0 6px;font-weight:700">Chats y Grupos en Lista de Monitoreo Activa:</div>' + wl.map(w => `
+    wlEl.innerHTML = '<div style="margin:8px 0 6px;font-weight:700">Chats y Grupos en Lista de Monitoreo Activa (' + wl.length + '):</div>' + (wl.length ? wl.map(w => `
       <div class="grp-item">
         <div>
           <b>${w.kind === 'group' ? '👥' : '👤'} ${w.name}</b>
           <span class="pill ${w.enabled ? 'ok' : 'warn'}" style="margin-left:6px">${w.enabled ? 'MONITOREANDO' : 'PAUSADO'}</span>
           <div style="color:var(--muted);font-size:11.5px;margin-top:3px">
-            Borrador IA: <b>${w.auto_draft ? 'SÍ' : 'NO'}</b> · Auto-Tarea + Seguimiento: <b>${w.auto_task ? 'SÍ' : 'NO'}</b> · Último: ${(w.last_msg_preview || '—').slice(0,85)}
+            ID: <code>${w.chat_id}</code> · Borrador IA: <b>${w.auto_draft ? 'SÍ' : 'NO'}</b> · Auto-Tarea: <b>${w.auto_task ? 'SÍ' : 'NO'}</b>
           </div>
         </div>
         <div class="row" style="margin-top:0">
           <button class="btn" style="padding:5px 10px;font-size:11.5px" type="button" onclick="toggleGroup('${w.chat_id.replace(/'/g,"\\'")}', '${w.name.replace(/'/g,"\\'")}', ${!w.enabled}, '${w.kind}', '${w.company}')">${w.enabled ? '⏸ Pausar' : '▶ Activar'}</button>
+          <button class="btn" style="padding:5px 8px;font-size:11.5px" type="button" onclick="deleteWaWatch('${w.chat_id.replace(/'/g,"\\'")}')">✕</button>
         </div>
       </div>
-    `).join('');
+    `).join('') : '<div style="color:var(--muted)">Sin chats monitoreados todavía (cero datos falsos). Agrega un número arriba o selecciona un grupo al vincular.</div>');
   } catch (e) {}
 }
 
@@ -587,6 +648,54 @@ async function approveWaReply(chat_id, draft_id) {
   });
   const d = await r.json();
   showToast(d.ok ? `✅ Respuesta en cola segura Anti-Baneo (${d.receipt})` : `❌ ${d.error}`, !!d.ok);
+}
+
+async function addManualWaWatch() {
+  const raw = (document.getElementById('waAddPhone')?.value || '').trim();
+  const name = (document.getElementById('waAddName')?.value || '').trim() || raw;
+  const kind = document.getElementById('waAddKind')?.value || 'direct';
+  const company = document.getElementById('waAddComp')?.value || 'all';
+  if (!raw) { showToast('⚠️ Escribe un número (ej. 13053897000) o ID de grupo.', false); return; }
+  const chat_id = raw.includes('@') ? raw : (kind === 'group' ? raw : raw.replace(/\D/g, '') + '@s.whatsapp.net');
+  await fetch('/api/whatsapp/watchlist', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ chat_id, name, kind, company, enabled: true, auto_draft: true, auto_task: true })
+  });
+  if (document.getElementById('waAddPhone')) document.getElementById('waAddPhone').value = '';
+  if (document.getElementById('waAddName')) document.getElementById('waAddName').value = '';
+  showToast(`✅ Agregado a monitoreo WhatsApp: ${name}`);
+  await loadWhatsAppBridge();
+}
+async function deleteWaWatch(chat_id) {
+  await fetch('/api/whatsapp/watchlist/delete', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ chat_id })
+  });
+  showToast('🗑️ Chat removido del monitoreo.');
+  await loadWhatsAppBridge();
+}
+async function saveEmailProvider(provider) {
+  const email_address = (document.getElementById('inpYahooEmail')?.value || '').trim();
+  const password = (document.getElementById('inpYahooPass')?.value || '').trim();
+  if (!email_address || !password) { showToast('⚠️ Ingresa tu correo y contraseña de aplicación.', false); return; }
+  showToast(`⏳ Conectando ${provider.toUpperCase()} vía IMAP/SMTP…`);
+  const r = await fetch('/api/emails/providers/save', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ provider, email_address, password })
+  });
+  const d = await r.json();
+  const b = document.getElementById('badgeYahoo');
+  if (b) {
+    b.textContent = d.ok ? `✅ ${email_address} EN VIVO` : '⚠️ REVISAR APP PASSWORD';
+    b.className = 'pill ' + (d.ok ? 'ok' : 'warn');
+  }
+  showToast(d.ok ? `✅ ${provider.toUpperCase()} conectado en vivo.` : ('⚠️ ' + ((d.sync && d.sync.errors && d.sync.errors[0]) || 'Verifica tu contraseña de aplicación')), !!d.ok);
+}
+async function syncTelegramNow() {
+  showToast('⏳ Sincronizando Telegram (DMs y Grupos)…');
+  const r = await fetch('/api/telegram/sync', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ send_reply: false }) });
+  const d = await r.json();
+  showToast(d.ok ? `✅ Telegram al día (${d.ingested_count || 0} mensajes nuevos procesados).` : '⚠️ Error sincronizando Telegram.', !!d.ok);
 }
 
 async function confirmHotmailForward() {

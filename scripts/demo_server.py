@@ -2010,9 +2010,10 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, ic_out)
         elif path in ("/api/calls/twilio_inbound_webhook", "/api/calls/sip_inbound_webhook"):
             twiml = voice_calls_engine.generate_twilio_inbound_twiml(
-                from_phone=body.get("From") or body.get("from_phone") or "+13057729104",
+                from_phone=body.get("From") or body.get("from_phone") or body.get("from") or "",
                 caller_name=body.get("CallerName") or body.get("caller_name") or "",
                 speech_result=body.get("SpeechResult") or body.get("speech_result") or "",
+                call_sid=body.get("CallSid") or body.get("call_control_id") or body.get("call_sid") or "",
             )
             self._send(200, twiml.encode("utf-8"), "application/xml; charset=utf-8")
         elif path in ("/api/calls/outbound_webhook", "/api/calls/telnyx_ai_webhook"):
@@ -2978,6 +2979,19 @@ if __name__ == "__main__":
             spark_followup_engine.start_sweeper(60)
             import telegram_inbound
             telegram_inbound.start_background_poller(12)
+            try:
+                meta_whatsapp.ensure_bridge_running_if_paired()
+            except Exception:
+                pass
+            def _cal_30m_loop():
+                time.sleep(25)
+                while True:
+                    try:
+                        knowledge_store.check_upcoming_30m_reminders()
+                    except Exception:
+                        pass
+                    time.sleep(60)
+            threading.Thread(target=_cal_30m_loop, daemon=True, name="cal-30m-sms-reminders").start()
             import alerts_pause
             alerts_pause.ensure_pause_reminder_pinned()
         except Exception as e:

@@ -17,13 +17,14 @@ const path = require('path');
 const http = require('http');
 const pino = require('pino');
 const QRCode = require('qrcode');
-const {
-  default: makeWASocket,
-  useMultiFileAuthState,
-  DisconnectReason,
-  fetchLatestBaileysVersion,
-  downloadMediaMessage
-} = require('@whiskeysockets/baileys');
+
+let _baileysMod = null;
+async function loadBaileys() {
+  if (!_baileysMod) {
+    _baileysMod = await import('@whiskeysockets/baileys');
+  }
+  return _baileysMod;
+}
 
 const ROOT = path.resolve(__dirname, '..');
 const AUTH_DIR = path.join(ROOT, 'data', 'wa_multidevice_auth');
@@ -67,6 +68,8 @@ let bridgeState = {
   qr_data_url: null,
   connected_user: null,
   groups_discovered: [],
+  chats_discovered: [],
+  last_error: null,
   updated_at: new Date().toISOString()
 };
 
@@ -98,6 +101,13 @@ let pairingRequested = false;
 let outboxTimer = null;
 
 async function startBridge() {
+  const {
+    default: makeWASocket,
+    useMultiFileAuthState,
+    DisconnectReason,
+    fetchLatestBaileysVersion,
+    downloadMediaMessage
+  } = await loadBaileys();
   const targetPhone = resolveTargetPhone();
   fs.mkdirSync(AUTH_DIR, { recursive: true });
   const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
@@ -116,6 +126,34 @@ async function startBridge() {
   });
 
   sock.ev.on('creds.update', saveCreds);
+
+  const discoveredChatsMap = new Map();
+  function recordDiscoveredChat(jid, name) {
+    if (!jid || jid === 'status@broadcast' || jid.endsWith('@newsletter')) return;
+    if (jid.endsWith('@g.us')) return;
+    const digits = jid.replace(/@.*/, '');
+    if (!digits || digits.length < 7) return;
+    discoveredChatsMap.set(jid, {
+      chat_id: jid,
+      name: (name && String(name).trim()) || `+${digits}`,
+      phone: `+${digits}`,
+      kind: 'direct'
+    });
+    saveState({ chats_discovered: Array.from(discoveredChatsMap.values()).slice(0, 60) });
+  }
+  sock.ev.on('messaging-history.set', ({ chats, contacts }) => {
+    (contacts || []).forEach(c => {
+      if (c && c.id) recordDiscoveredChat(c.id, c.name || c.notify || c.verifiedName);
+    });
+    (chats || []).forEach(c => {
+      if (c && c.id) recordDiscoveredChat(c.id, c.name);
+    });
+  });
+  sock.ev.on('chats.upsert', (chats) => {
+    (chats || []).forEach(c => {
+      if (c && c.id) recordDiscoveredChat(c.id, c.name);
+    });
+  });
 
   sock.ev.on('connection.update', async (update) => {
     const { connection, lastDisconnect, qr } = update;
@@ -244,7 +282,8 @@ async function startBridge() {
       const audioMsg = m.message.audioMessage || m.message.ephemeralMessage?.message?.audioMessage;
       if (audioMsg) {
         try {
-          const buf = await downloadMediaMessage(m, 'buffer', {}, { logger: pino({ level: 'silent' }), reuploadRequest: sock.updateMediaMessage });
+          const { downloadMediaMessage: dlMedia } = await loadBaileys();
+          const buf = await dlMedia(m, 'buffer', {}, { logger: pino({ level: 'silent' }), reuploadRequest: sock.updateMediaMessage });
           if (buf && buf.length) {
             forwardToMissionControl({
               chat_id: chatId,
@@ -265,6 +304,7 @@ async function startBridge() {
         m.message.imageMessage?.caption ||
         m.message.documentMessage?.caption ||
         '';
+      if (!isGroup && chatId) recordDiscoveredChat(chatId, m.pushName);
       if (!text.trim()) continue;
       forwardToMissionControl({
         chat_id: chatId,
@@ -278,5 +318,6 @@ async function startBridge() {
 }
 
 startBridge().catch((e) => {
-  saveState({ connection: 'error', error: e.message });
+  console.error('WA_BRIDGE_FATAL:', e && e.stack ? e.stack : e);
+  saveState({ connection: 'error', error: String(e && e.message || e), last_error: String(e && e.message || e) });
 });

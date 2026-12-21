@@ -1810,13 +1810,18 @@ def generate_twilio_inbound_twiml(
     from_phone: str,
     caller_name: str = "",
     speech_result: str = "",
+    call_sid: str = "",
     db_path: Path = DB_PATH,
 ) -> str:
     """
-    Twilio Programmable Voice Inbound Webhook handler (`POST /api/calls/twilio_inbound_webhook`).
-    Answers incoming calls in Spanish/English, captures caller speech, logs the transcript & report
-    into `mc.db`, and notifies the CEO so they can pass the call or schedule for later.
+    Telnyx TeXML / Twilio Voice Inbound Webhook handler (`POST /api/calls/twilio_inbound_webhook`).
+    When Telnyx Voice AI Assistant is configured, logs the live inbound call immediately in `voice_calls`
+    + `audit_ledger`, spawns background transcript/recording sync, and connects the caller directly to
+    2-way interactive `<Connect><AIAssistant id="..."/></Connect>` so El Jefesito answers, helps the caller,
+    and logs the full conversation & recording automatically.
     """
+    from xml.sax.saxutils import escape as _xml_esc
+
     if speech_result.strip():
         res = receive_inbound_phone_call(
             caller_name=caller_name or f"Llamada Entrante ({from_phone})",
@@ -1833,6 +1838,84 @@ def generate_twilio_inbound_twiml(
             "Si el CEO aprueba ahora mismo le transferiremos la llamada, o le enviaremos la confirmación de su cita agendada."
             "</Say>"
             "<Pause length='2'/>"
+            "</Response>"
+        )
+
+    tel_cfg = get_telephony_status()
+    asst_id = (tel_cfg.get("ai_assistant_id") or "").strip()
+    if tel_cfg.get("active_provider") == "telnyx" and asst_id:
+        init_voice_calls_db(db_path)
+        norm_from = normalize_phone_e164(from_phone) or from_phone or "Desconocido"
+        c_name = (caller_name or "").strip()
+        if not c_name and norm_from:
+            try:
+                with sqlite3.connect(db_path) as conn:
+                    row = conn.execute("SELECT name FROM ceo_contacts WHERE phone_norm = ? LIMIT 1", (norm_from,)).fetchone()
+                    if row and row[0]:
+                        c_name = str(row[0])
+            except Exception:
+                pass
+        display_caller = c_name or f"Llamada Entrante ({norm_from})"
+        now = _now_iso()
+        sid_clean = (call_sid or "").strip() or f"INB_{int(time.time())}"
+        init_turns = [{
+            "speaker": "El Jefesito (Recepcionista IA En Vivo)",
+            "time": "00:00",
+            "text": f"Llamada entrante contestada en vivo desde {norm_from} ({display_caller}) por El Jefesito Voz IA.",
+        }]
+        call_id = 0
+        try:
+            with sqlite3.connect(db_path) as conn:
+                cur = conn.execute(
+                    """INSERT INTO voice_calls
+                       (company, contact_name, to_phone, direction, objective, script_prompt, status, duration_sec,
+                        provider, provider_call_sid, transcript_json, transcript_text, call_result_summary,
+                        decision_options_json, caller_intent, transfer_status, created_at)
+                       VALUES (?, ?, ?, 'inbound', ?, ?, 'in_progress', 0, 'telnyx-voice-ai-inbound', ?, ?, ?, ?, '[]', 'inbound_ai_live', 'answered_by_ai', ?)""",
+                    (
+                        "all",
+                        display_caller,
+                        norm_from,
+                        "Llamada entrante atendida en vivo por El Jefesito (Recepcionista IA 24/7)",
+                        "Asistente Ejecutivo Entrante — atender, ayudar al interlocutor, tomar recado/cita y registrar transcripción.",
+                        sid_clean,
+                        json.dumps(init_turns, ensure_ascii=False),
+                        f"[00:00] El Jefesito (Recepcionista IA En Vivo): Contestando llamada entrante de {display_caller} ({norm_from}).",
+                        f"📞 Llamada entrante en curso desde {norm_from} atendida por El Jefesito IA. Grabando audio y transcripción…",
+                        now,
+                    ),
+                )
+                call_id = int(cur.lastrowid or 0)
+                conn.commit()
+            if call_id:
+                _start_telnyx_call_watcher(call_id, sid_clean, norm_from, db_path=db_path)
+            try:
+                import audit_ledger
+                audit_ledger.log_event(
+                    "call", "inbound_ai_answered",
+                    f"Llamada entrante contestada por IA: {display_caller} ({norm_from})",
+                    f"Call ID #{call_id} · Assistant {asst_id}", "voice_call", str(call_id), channel="voice_call"
+                )
+            except Exception:
+                pass
+        except Exception:
+            pass
+
+        greet_name = _xml_esc(c_name or "mucho gusto")
+        safe_asst = _xml_esc(asst_id)
+        safe_from = _xml_esc(norm_from)
+        return (
+            "<?xml version='1.0' encoding='UTF-8'?>"
+            "<Response>"
+            "<Connect>"
+            f"<AIAssistant id='{safe_asst}'>"
+            f"<Parameter name='call_direction' value='inbound'/>"
+            f"<Parameter name='contact_name' value='{greet_name}'/>"
+            "<Parameter name='executive_name' value='el despacho ejecutivo de Juan David García'/>"
+            f"<Parameter name='caller_phone' value='{safe_from}'/>"
+            "<Parameter name='objective' value='Atender amablemente esta llamada entrante al despacho de Juan David García, ayudar al interlocutor con preguntas sobre sus empresas (UNITEC USA, Espacios Importados, Building Innovation, AI Dynamics), tomar su nombre, motivo, teléfono/correo o agendar una devolución de llamada, y confirmar que Juan David recibirá el reporte de inmediato.'/>"
+            "</AIAssistant>"
+            "</Connect>"
             "</Response>"
         )
 
