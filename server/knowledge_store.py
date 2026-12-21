@@ -817,15 +817,15 @@ def confirm_event_attendees(eid: str, custom_message: str = "") -> dict:
         if "@" in tok and "." in tok:
             try:
                 import google_workspace
-                r = google_workspace.send_gmail_reply(
-                    to_email=tok,
-                    subject=f"Confirmación de reunión: {ev.get('title')} ({ev.get('date')} {ev.get('time') or ''})",
-                    body=msg,
+                r = google_workspace.send_gmail_smtp(
+                    tok,
+                    f"Confirmación de reunión: {ev.get('title')} ({ev.get('date')} {ev.get('time') or ''})",
+                    msg,
                 )
-                ok = bool(r.get("ok"))
+                ok = bool(r)
                 if ok:
                     sent_cnt += 1
-                results.append({"target": tok, "channel": "email", "ok": ok, "detail": r.get("error") or "enviado"})
+                results.append({"target": tok, "channel": "email", "ok": ok, "detail": str(r or "pausado o sin SMTP")})
             except Exception as exc:
                 results.append({"target": tok, "channel": "email", "ok": False, "detail": str(exc)[:140]})
         elif re.search(r"\d{7,}", tok):
