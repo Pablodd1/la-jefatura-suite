@@ -1175,3 +1175,181 @@ def handle_walk_and_talk(
     # 6. Delegate to Spark unified live turn
     import spark_followup_engine
     return spark_followup_engine.handle_live_turn(txt, channel=channel, lang=lang)
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# WEARABLES LIVE SYNC (Oura Ring API v2 + Garmin Connect CSV Import)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+WEARABLES_SECRET_FILE = os.path.join(ROOT, "data", "wellness_wearables.secret.json")
+
+
+def _load_wearables_secret() -> dict[str, Any]:
+    cfg = {
+        "oura_token": os.environ.get("OURA_PERSONAL_ACCESS_TOKEN", "").strip(),
+        "garmin_email": os.environ.get("GARMIN_EMAIL", "").strip(),
+        "last_oura_sync": "",
+        "last_garmin_import": "",
+    }
+    if os.path.isfile(WEARABLES_SECRET_FILE):
+        try:
+            saved = json.loads(open(WEARABLES_SECRET_FILE, encoding="utf-8").read())
+            for k in ("oura_token", "garmin_email", "last_oura_sync", "last_garmin_import"):
+                if saved.get(k):
+                    cfg[k] = str(saved[k]).strip()
+        except Exception:
+            pass
+    return cfg
+
+
+def _save_wearables_secret(updates: dict[str, Any]) -> dict[str, Any]:
+    cfg = _load_wearables_secret()
+    for k, v in updates.items():
+        if v is not None:
+            cfg[k] = str(v).strip()
+    os.makedirs(os.path.dirname(WEARABLES_SECRET_FILE), exist_ok=True)
+    with open(WEARABLES_SECRET_FILE, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, indent=2, ensure_ascii=False)
+    return cfg
+
+
+def get_wearables_status() -> dict[str, Any]:
+    cfg = _load_wearables_secret()
+    tok = cfg.get("oura_token", "")
+    return {
+        "ok": True,
+        "oura_connected": bool(tok),
+        "oura_token_preview": (tok[:4] + "..." + tok[-4:]) if len(tok) > 10 else ("***" if tok else ""),
+        "last_oura_sync": cfg.get("last_oura_sync", ""),
+        "garmin_email": cfg.get("garmin_email", ""),
+        "last_garmin_import": cfg.get("last_garmin_import", ""),
+    }
+
+
+def sync_oura_live(oura_token: str = "", days: int = 3, db_path: str | None = None) -> dict[str, Any]:
+    """Save optional Oura Personal Access Token and pull real Sleep, HRV, and Readiness via Oura API v2."""
+    import urllib.request
+    import urllib.error
+
+    cfg = _load_wearables_secret()
+    tok = (oura_token or "").strip() or cfg.get("oura_token", "")
+    if not tok:
+        return {
+            "ok": False,
+            "error": "Pega tu Oura Personal Access Token (desde cloud.ouraring.com/personal-access-tokens) para sincronizar Oura en vivo.",
+        }
+    if oura_token and oura_token.strip():
+        _save_wearables_secret({"oura_token": tok})
+        save_wellness_profile({"wearable_source": "oura"}, db_path=db_path)
+
+    end_d = datetime.utcnow().date()
+    start_d = end_d - timedelta(days=max(1, min(int(days or 3), 14)))
+    qs = f"start_date={start_d.isoformat()}&end_date={end_d.isoformat()}"
+
+    def _oura_get(endpoint: str) -> list[dict[str, Any]]:
+        req = urllib.request.Request(
+            f"https://api.ouraring.com/v2/usercollection/{endpoint}?{qs}",
+            headers={"Authorization": f"Bearer {tok}", "Accept": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            return json.loads(resp.read().decode("utf-8", errors="replace")).get("data") or []
+
+    try:
+        readiness_rows = _oura_get("daily_readiness")
+        sleep_daily_rows = _oura_get("daily_sleep")
+        sleep_detail_rows = _oura_get("sleep")
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="replace")[:200]
+        return {"ok": False, "http_status": exc.code, "error": f"Oura API rechazó el token ({exc.code}): {body}"}
+    except Exception as exc:
+        return {"ok": False, "error": f"No se pudo conectar a Oura API v2: {exc}"}
+
+    by_day: dict[str, dict[str, Any]] = {}
+    for r in readiness_rows:
+        day = str(r.get("day") or "")
+        if day:
+            by_day.setdefault(day, {})["readiness"] = r.get("score")
+    for s in sleep_daily_rows:
+        day = str(s.get("day") or "")
+        if day:
+            by_day.setdefault(day, {})["sleep_score"] = s.get("score")
+    for s in sleep_detail_rows:
+        day = str(s.get("day") or "")
+        if not day:
+            continue
+        ent = by_day.setdefault(day, {})
+        dur_sec = s.get("total_sleep_duration")
+        if dur_sec and (ent.get("sleep_hours") or 0) < (float(dur_sec) / 3600.0):
+            ent["sleep_hours"] = round(float(dur_sec) / 3600.0, 2)
+        avg_hrv = s.get("average_hrv")
+        if avg_hrv:
+            ent["hrv_ms"] = round(float(avg_hrv), 1)
+
+    synced = 0
+    for day, vals in sorted(by_day.items()):
+        payload: dict[str, Any] = {"log_date": day, "notes": "Sincronizado en vivo desde Oura Ring API v2"}
+        if vals.get("sleep_hours") is not None:
+            payload["sleep_hours"] = vals["sleep_hours"]
+        if vals.get("sleep_score") is not None:
+            payload["sleep_quality"] = int(vals["sleep_score"])
+        if vals.get("hrv_ms") is not None:
+            payload["hrv_ms"] = vals["hrv_ms"]
+        if len(payload) > 2:
+            log_wellness_day(payload, db_path=db_path)
+            synced += 1
+
+    now_iso = datetime.utcnow().isoformat(timespec="seconds") + "Z"
+    _save_wearables_secret({"last_oura_sync": now_iso})
+    return {
+        "ok": True,
+        "provider": "oura",
+        "days_synced": synced,
+        "last_oura_sync": now_iso,
+        "wellness": get_wellness_overview(db_path=db_path),
+    }
+
+
+def import_garmin_csv(csv_text: str, db_path: str | None = None) -> dict[str, Any]:
+    """Import Garmin Connect exported CSV (Sleep / HRV / Daily Summary) into personal_wellness_logs."""
+    import csv
+    import io
+
+    txt = (csv_text or "").strip()
+    if not txt:
+        return {"ok": False, "error": "Pega o sube un archivo CSV exportado desde Garmin Connect."}
+    reader = csv.DictReader(io.StringIO(txt))
+    imported = 0
+    for row in reader:
+        low = {str(k or "").strip().lower(): str(v or "").strip() for k, v in row.items()}
+        day_raw = low.get("date") or low.get("fecha") or low.get("calendar date") or low.get("day") or ""
+        m_day = re.search(r"(\d{4}-\d{2}-\d{2})", day_raw)
+        log_date = m_day.group(1) if m_day else datetime.utcnow().date().isoformat()
+        payload: dict[str, Any] = {"log_date": log_date, "notes": "Importado desde Garmin Connect CSV"}
+        for k, v in low.items():
+            if not v or v in ("--", "n/a", "null"):
+                continue
+            num_m = re.search(r"(\d+(?:\.\d+)?)", v)
+            if not num_m:
+                continue
+            val = float(num_m.group(1))
+            if "hrv" in k:
+                payload["hrv_ms"] = val
+            elif "sleep" in k and ("score" in k or "quality" in k or "calidad" in k):
+                payload["sleep_quality"] = int(round(val))
+            elif ("sleep" in k or "sueño" in k) and ("hour" in k or "dur" in k or "time" in k or "tiempo" in k):
+                payload["sleep_hours"] = round(val / 60.0, 2) if val > 24 else round(val, 2)
+        if len(payload) > 2:
+            log_wellness_day(payload, db_path=db_path)
+            imported += 1
+
+    if imported:
+        now_iso = datetime.utcnow().isoformat(timespec="seconds") + "Z"
+        _save_wearables_secret({"last_garmin_import": now_iso})
+        save_wellness_profile({"wearable_source": "garmin"}, db_path=db_path)
+    return {
+        "ok": imported > 0,
+        "provider": "garmin",
+        "days_imported": imported,
+        "error": "" if imported > 0 else "No se detectaron columnas de sueño/HRV en el CSV. Usa columnas como Date, Sleep Hours, Sleep Score, HRV.",
+        "wellness": get_wellness_overview(db_path=db_path),
+    }

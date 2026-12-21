@@ -196,9 +196,21 @@ def _db(db_path: str | None = None):
 
 def ensure_seeded():
     c = _db()
-    # C5: Removed destructive runtime DELETE cleanup and gated demo text rows behind SEED_DEMO_DATA=1
+    seed_demo = os.environ.get("SEED_DEMO_DATA", "").strip().lower() in ("1", "true", "yes")
+    if not seed_demo:
+        # Purge legacy synthetic seed contacts & demo messages (keep real sent/received traffic)
+        demo_ids = ("tg-unitec-miami", "tg-building-innovation", "+573104458920", "+13058904412")
+        c.execute(f"DELETE FROM whatsapp_watchlist WHERE identifier IN ({','.join('?' for _ in demo_ids)})", demo_ids)
+        demo_names = (
+            "Telegram · Grupo Nuevos Productos & Bodega (Diana Sofía)",
+            "Roberto Silva · Telegram UNITEC USA Miami",
+            "Andrés Gómez · Telegram Building Innovation",
+            "Carlos Méndez · Aduanas & Muelle 1",
+        )
+        c.execute(f"DELETE FROM text_messages WHERE contact_name IN ({','.join('?' for _ in demo_names)})", demo_names)
+        c.commit()
     w_cnt = c.execute("SELECT COUNT(*) FROM whatsapp_watchlist").fetchone()[0]
-    if w_cnt == 0 and os.environ.get("SEED_DEMO_DATA", "").strip().lower() in ("1", "true", "yes"):
+    if w_cnt == 0 and seed_demo:
         now = time.time()
         for w in DEFAULT_WATCHLIST:
             c.execute(

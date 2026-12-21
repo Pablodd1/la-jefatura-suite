@@ -24,6 +24,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import sqlite3
 import time
 import urllib.error
@@ -172,6 +173,22 @@ def init_voice_calls_db(db_path: Path = DB_PATH) -> None:
                 conn.execute(col_sql)
             except Exception:
                 pass
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS ceo_contacts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                phone TEXT NOT NULL,
+                phone_norm TEXT NOT NULL UNIQUE,
+                email TEXT DEFAULT '',
+                company TEXT DEFAULT '',
+                notes TEXT DEFAULT '',
+                is_us_plus1 INTEGER DEFAULT 0,
+                source TEXT DEFAULT 'manual',
+                created_at TEXT NOT NULL
+            )
+            """
+        )
         conn.commit()
     _seed_initial_voice_calls(db_path)
 
@@ -179,6 +196,11 @@ def init_voice_calls_db(db_path: Path = DB_PATH) -> None:
 def _seed_initial_voice_calls(db_path: Path = DB_PATH) -> None:
     # C5: Never auto-seed synthetic/demo calls into clean production databases unless explicitly opted in.
     if os.environ.get("SEED_DEMO_DATA", "").strip().lower() not in ("1", "true", "yes"):
+        with sqlite3.connect(db_path) as conn:
+            conn.execute(
+                "DELETE FROM voice_calls WHERE provider_call_sid IN ('CA_LK_99284102_MIAMI', 'CA_LK_99284103_MUELLE1')"
+            )
+            conn.commit()
         return
     now = _now_iso()
     with sqlite3.connect(db_path) as conn:
@@ -500,19 +522,69 @@ def _seed_initial_voice_calls(db_path: Path = DB_PATH) -> None:
         conn.commit()
 
 
-def resolve_contact_info(contact_hint: str, to_phone: str = "", company: str = "") -> Dict[str, str]:
-    hint_lower = (contact_hint or "").strip().lower()
-    for key, info in DIRECTORY_CONTACTS.items():
-        if key in hint_lower:
-            return {
-                "name": info["name"],
-                "phone": to_phone or info["phone"],
-                "company": company or info["company"],
-            }
+def normalize_phone_e164(raw: str) -> str:
+    """Normalize phone string to E.164. 10-digit NANP numbers become +1XXXXXXXXXX."""
+    s = (raw or "").strip()
+    if not s:
+        return ""
+    has_plus = s.startswith("+")
+    digits = re.sub(r"\D+", "", s)
+    if not digits:
+        return ""
+    if has_plus:
+        return "+" + digits
+    if len(digits) == 10:
+        return "+1" + digits
+    if len(digits) == 11 and digits.startswith("1"):
+        return "+" + digits
+    return "+" + digits
+
+
+def is_us_plus1_phone(phone: str) -> bool:
+    """True iff normalized E.164 phone is a US/Canada +1 NANP number (+1 + 10 digits)."""
+    norm = normalize_phone_e164(phone)
+    return bool(re.fullmatch(r"\+1[2-9]\d{9}", norm))
+
+
+def resolve_contact_info(contact_hint: str, to_phone: str = "", company: str = "", db_path: Path = DB_PATH) -> Dict[str, str]:
+    hint_clean = (contact_hint or "").strip()
+    hint_lower = hint_clean.lower()
+    norm_explicit = normalize_phone_e164(to_phone) if to_phone else ""
+    if norm_explicit:
+        return {
+            "name": hint_clean or "Contacto Ejecutivo",
+            "phone": norm_explicit,
+            "company": company.strip() or "all",
+        }
+    # 1) Search real imported CEO contacts in SQLite first
+    if hint_lower:
+        try:
+            init_voice_calls_db(db_path)
+            with sqlite3.connect(db_path) as conn:
+                conn.row_factory = sqlite3.Row
+                row = conn.execute(
+                    "SELECT name, phone_norm, company FROM ceo_contacts WHERE lower(name) LIKE ? ORDER BY is_us_plus1 DESC, id DESC LIMIT 1",
+                    (f"%{hint_lower}%",),
+                ).fetchone()
+                if row:
+                    return {
+                        "name": str(row["name"]),
+                        "phone": str(row["phone_norm"]),
+                        "company": company or str(row["company"] or "all"),
+                    }
+        except Exception:
+            pass
+    # 2) Fallback to explicit non-fake entries (Juan CEO) if matched
+    if "juan" in hint_lower:
+        return {
+            "name": "Juan David García (CEO)",
+            "phone": get_telephony_status().get("ceo_direct_phone") or "+17866575441",
+            "company": company or "all",
+        }
     return {
-        "name": contact_hint.strip() or "Contacto Ejecutivo",
-        "phone": to_phone.strip() or "+573000000000",
-        "company": company.strip() or "espacios_importados",
+        "name": hint_clean or "Contacto Ejecutivo",
+        "phone": norm_explicit,
+        "company": company.strip() or "all",
     }
 
 
@@ -1099,12 +1171,46 @@ def initiate_ai_phone_call(
     into `mc.db`, and optionally notifies Telegram.
     """
     init_voice_calls_db(db_path)
-    resolved = resolve_contact_info(contact_name, to_phone=to_phone, company=company)
+    resolved = resolve_contact_info(contact_name, to_phone=to_phone, company=company, db_path=db_path)
     c_name = resolved["name"]
-    c_phone = resolved["phone"]
+    c_phone = normalize_phone_e164(resolved["phone"])
     c_comp = resolved["company"]
     voice_clean = (voice or "ara").strip().lower()
     obj = (objective or script_prompt or "Seguimiento ejecutivo delegado por el CEO").strip()
+
+    if not c_phone:
+        return {
+            "ok": False,
+            "live_dispatched": False,
+            "error": f"No se encontró número telefónico para '{c_name}'. Importa tus contactos o ingresa un número +1.",
+        }
+
+    # Strict CEO +1-only dialing guardrail (blocks non-+1 international numbers while resolving international routing)
+    tel_cfg = get_telephony_status()
+    if tel_cfg.get("only_us_plus1", True) and not is_us_plus1_phone(c_phone):
+        try:
+            import audit_ledger
+            audit_ledger.log_event(
+                "call",
+                "blocked_non_us_call",
+                f"Llamada bloqueada (+1 only): {c_name} ({c_phone})",
+                "Bloqueo CEO activo: solo se permiten números +1 (EE. UU./Canadá).",
+                "voice_call",
+                c_phone,
+                channel="voice_call",
+            )
+        except Exception:
+            pass
+        return {
+            "ok": False,
+            "live_dispatched": False,
+            "blocked_non_us": True,
+            "only_us_plus1": True,
+            "to_phone": c_phone,
+            "contact_name": c_name,
+            "error": f"Bloqueo CEO (+1) activo: {c_phone} no es un número +1 (EE. UU./Canadá). Las llamadas con otro indicativo están bloqueadas por seguridad mientras se habilita ruteo internacional.",
+        }
+
     exec_lbl = executive_label.strip() or (
         "Jasmel Acosta en El Jefecito" if "7866575441" in c_phone else "Juan David García en La Jefatura"
     )
@@ -1971,6 +2077,7 @@ def get_telephony_status(include_secrets: bool = False) -> Dict[str, Any]:
         "space_url": os.environ.get("SIGNALWIRE_SPACE_URL", "").strip(),
         "grok_bridge_url": os.environ.get("GROK_VOICE_BRIDGE_URL", "").strip(),
         "ceo_direct_phone": os.environ.get("CEO_DIRECT_PHONE", CEO_DIRECT_PHONE).strip() or "+17866575441",
+        "only_us_plus1": os.environ.get("CALLS_ONLY_US_PLUS1", "1").strip().lower() not in ("0", "false", "no"),
     }
     if TELEPHONY_SECRET_FILE.exists():
         try:
@@ -1978,6 +2085,8 @@ def get_telephony_status(include_secrets: bool = False) -> Dict[str, Any]:
             for k in ("active_provider", "account_sid_or_key", "auth_token_or_secret", "from_number", "ai_assistant_id", "space_url", "grok_bridge_url", "ceo_direct_phone"):
                 if saved.get(k):
                     cfg[k] = str(saved[k]).strip()
+            if "only_us_plus1" in saved:
+                cfg["only_us_plus1"] = bool(saved["only_us_plus1"])
         except Exception:
             pass
     configured = bool(cfg["account_sid_or_key"] and cfg["from_number"])
@@ -1996,6 +2105,7 @@ def get_telephony_status(include_secrets: bool = False) -> Dict[str, Any]:
         "space_url": cfg["space_url"],
         "grok_bridge_url": cfg["grok_bridge_url"],
         "ceo_direct_phone": cfg["ceo_direct_phone"],
+        "only_us_plus1": bool(cfg["only_us_plus1"]),
         "inbound_webhook_url": f"{webhook_base}/api/calls/twilio_inbound_webhook",
         "outbound_webhook_url": f"{webhook_base}/api/calls/outbound_webhook",
         "providers_comparison": TELEPHONY_PROVIDERS_COMPARISON,
@@ -2013,6 +2123,8 @@ def save_telephony_config(payload: Dict[str, Any]) -> Dict[str, Any]:
     space_url = str(payload.get("space_url") if "space_url" in payload else cur["space_url"]).strip()
     grok_url = str(payload.get("grok_bridge_url") if "grok_bridge_url" in payload else cur["grok_bridge_url"]).strip()
     ceo_phone = str(payload.get("ceo_direct_phone") if "ceo_direct_phone" in payload else cur["ceo_direct_phone"]).strip() or "+17866575441"
+    only_us = bool(payload["only_us_plus1"]) if "only_us_plus1" in payload else bool(cur.get("only_us_plus1", True))
+    os.environ["CALLS_ONLY_US_PLUS1"] = "1" if only_us else "0"
 
     CEO_DIRECT_PHONE = ceo_phone
     os.environ["CEO_DIRECT_PHONE"] = ceo_phone
@@ -2047,6 +2159,7 @@ def save_telephony_config(payload: Dict[str, Any]) -> Dict[str, Any]:
                 "space_url": space_url,
                 "grok_bridge_url": grok_url,
                 "ceo_direct_phone": ceo_phone,
+                "only_us_plus1": only_us,
                 "updated_at": _now_iso(),
             },
             indent=2,
@@ -2709,4 +2822,260 @@ def autoprovision_telnyx(
         "buy_numbers_url": "https://portal.telnyx.com/#/app/numbers/buy-numbers",
         "webhooks": {"inbound": inbound_url, "outbound": outbound_url, "ai": ai_webhook_url},
         "telephony_status": saved_cfg,
+    }
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# CEO CONTACTS DIRECTORY (vCard .vcf / CSV Bulk Import) & +1 Filtering
+# ═══════════════════════════════════════════════════════════════════════════════
+
+def list_ceo_contacts(query: str = "", only_us: bool = False, limit: int = 300, db_path: Path = DB_PATH) -> Dict[str, Any]:
+    init_voice_calls_db(db_path)
+    q = (query or "").strip().lower()
+    with sqlite3.connect(db_path) as conn:
+        conn.row_factory = sqlite3.Row
+        sql = "SELECT id, name, phone, phone_norm, email, company, notes, is_us_plus1, source, created_at FROM ceo_contacts WHERE 1=1"
+        params: List[Any] = []
+        if only_us:
+            sql += " AND is_us_plus1 = 1"
+        if q:
+            sql += " AND (lower(name) LIKE ? OR lower(phone_norm) LIKE ? OR lower(email) LIKE ? OR lower(company) LIKE ?)"
+            like = f"%{q}%"
+            params.extend([like, like, like, like])
+        sql += " ORDER BY is_us_plus1 DESC, lower(name) ASC LIMIT ?"
+        params.append(max(1, min(int(limit or 300), 1000)))
+        rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
+        tot = conn.execute("SELECT COUNT(*), SUM(CASE WHEN is_us_plus1=1 THEN 1 ELSE 0 END) FROM ceo_contacts").fetchone()
+    return {
+        "ok": True,
+        "total": int(tot[0] or 0),
+        "us_plus1_count": int(tot[1] or 0),
+        "non_us_count": max(0, int(tot[0] or 0) - int(tot[1] or 0)),
+        "only_us_plus1_guard": bool(get_telephony_status().get("only_us_plus1", True)),
+        "contacts": rows,
+    }
+
+
+def add_ceo_contact(
+    name: str,
+    phone: str,
+    email: str = "",
+    company: str = "",
+    notes: str = "",
+    source: str = "manual",
+    db_path: Path = DB_PATH,
+) -> Dict[str, Any]:
+    init_voice_calls_db(db_path)
+    nm = (name or "").strip()
+    ph_norm = normalize_phone_e164(phone)
+    if not nm or not ph_norm or len(re.sub(r"\D+", "", ph_norm)) < 7:
+        return {"ok": False, "error": "Nombre y número de teléfono válido son requeridos."}
+    is_us = 1 if is_us_plus1_phone(ph_norm) else 0
+    now = _now_iso()
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            """INSERT INTO ceo_contacts (name, phone, phone_norm, email, company, notes, is_us_plus1, source, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(phone_norm) DO UPDATE SET
+                 name=excluded.name,
+                 email=CASE WHEN excluded.email<>'' THEN excluded.email ELSE ceo_contacts.email END,
+                 company=CASE WHEN excluded.company<>'' THEN excluded.company ELSE ceo_contacts.company END,
+                 notes=CASE WHEN excluded.notes<>'' THEN excluded.notes ELSE ceo_contacts.notes END,
+                 is_us_plus1=excluded.is_us_plus1""",
+            (nm[:160], str(phone).strip()[:40], ph_norm, (email or "").strip()[:160], (company or "").strip()[:120], (notes or "").strip()[:240], is_us, source[:40], now),
+        )
+        conn.commit()
+    return {"ok": True, "name": nm, "phone_norm": ph_norm, "is_us_plus1": bool(is_us)}
+
+
+def delete_ceo_contact(contact_id: int, db_path: Path = DB_PATH) -> Dict[str, Any]:
+    init_voice_calls_db(db_path)
+    with sqlite3.connect(db_path) as conn:
+        cur = conn.execute("DELETE FROM ceo_contacts WHERE id = ?", (int(contact_id),))
+        conn.commit()
+    return {"ok": True, "deleted": cur.rowcount}
+
+
+def import_contacts_bulk(raw_text: str, filename: str = "", source: str = "upload", db_path: Path = DB_PATH) -> Dict[str, Any]:
+    """Import contacts from iPhone/Mac/Google vCard (.vcf) or CSV (name,phone,email,company)."""
+    import csv
+    import io
+
+    init_voice_calls_db(db_path)
+    txt = (raw_text or "").strip()
+    if not txt:
+        return {"ok": False, "error": "Archivo o texto de contactos vacío."}
+
+    parsed: List[Dict[str, str]] = []
+    if "BEGIN:VCARD" in txt.upper() or filename.lower().endswith(".vcf"):
+        cards = re.split(r"BEGIN:VCARD", txt, flags=re.I)
+        for card in cards[1:]:
+            fn_m = re.search(r"^FN(?:;[^:]*)?:(.*)$", card, flags=re.M | re.I)
+            n_m = re.search(r"^N(?:;[^:]*)?:(.*)$", card, flags=re.M | re.I)
+            org_m = re.search(r"^ORG(?:;[^:]*)?:(.*)$", card, flags=re.M | re.I)
+            em_m = re.search(r"^EMAIL(?:;[^:]*)?:(.*)$", card, flags=re.M | re.I)
+            name_val = (fn_m.group(1).strip() if fn_m else "")
+            if not name_val and n_m:
+                parts = [p.strip() for p in n_m.group(1).split(";") if p.strip()]
+                name_val = " ".join(reversed(parts[:2])) if parts else ""
+            org_val = org_m.group(1).replace(";", " ").strip() if org_m else ""
+            em_val = em_m.group(1).strip() if em_m else ""
+            tels = re.findall(r"^TEL(?:;[^:]*)?:(.*)$", card, flags=re.M | re.I)
+            for t in tels:
+                ph = t.strip()
+                if ph:
+                    parsed.append({"name": name_val or ph, "phone": ph, "email": em_val, "company": org_val})
+    else:
+        # CSV or line-per-contact ("Nombre, +1305...")
+        reader = csv.reader(io.StringIO(txt))
+        rows = list(reader)
+        if rows:
+            hdr = [c.strip().lower() for c in rows[0]]
+            has_hdr = any(h in ("name", "nombre", "first name", "phone", "teléfono", "telefono", "phone 1 - value") for h in hdr)
+            start_idx = 1 if has_hdr else 0
+            idx_name = next((i for i, h in enumerate(hdr) if h in ("name", "nombre", "full name", "first name")), 0)
+            idx_last = next((i for i, h in enumerate(hdr) if h in ("last name", "apellido")), -1)
+            idx_phone = next((i for i, h in enumerate(hdr) if "phone" in h or "tel" in h or "mobile" in h or "cel" in h), 1)
+            idx_email = next((i for i, h in enumerate(hdr) if "email" in h or "correo" in h), 2)
+            idx_comp = next((i for i, h in enumerate(hdr) if "company" in h or "org" in h or "empresa" in h), 3)
+            for row in rows[start_idx:]:
+                if not row or all(not c.strip() for c in row):
+                    continue
+                if has_hdr:
+                    nm = (row[idx_name].strip() if idx_name < len(row) else "")
+                    if idx_last >= 0 and idx_last < len(row) and row[idx_last].strip():
+                        nm = (nm + " " + row[idx_last].strip()).strip()
+                    ph = row[idx_phone].strip() if idx_phone < len(row) else ""
+                    em = row[idx_email].strip() if idx_email < len(row) else ""
+                    co = row[idx_comp].strip() if idx_comp < len(row) else ""
+                else:
+                    nm = row[0].strip() if len(row) > 0 else ""
+                    ph = row[1].strip() if len(row) > 1 else ""
+                    em = row[2].strip() if len(row) > 2 else ""
+                    co = row[3].strip() if len(row) > 3 else ""
+                if ph:
+                    parsed.append({"name": nm or ph, "phone": ph, "email": em, "company": co})
+
+    imported = 0
+    us_cnt = 0
+    non_us_cnt = 0
+    for item in parsed:
+        res = add_ceo_contact(
+            name=item["name"],
+            phone=item["phone"],
+            email=item.get("email", ""),
+            company=item.get("company", ""),
+            source=source or "import",
+            db_path=db_path,
+        )
+        if res.get("ok"):
+            imported += 1
+            if res.get("is_us_plus1"):
+                us_cnt += 1
+            else:
+                non_us_cnt += 1
+
+    try:
+        import audit_ledger
+        audit_ledger.log_event(
+            "call", "contacts_import",
+            f"Contactos importados: {imported} (+1: {us_cnt}, otros: {non_us_cnt})",
+            filename or source, "ceo_contacts", str(imported), channel="voice_call"
+        )
+    except Exception:
+        pass
+
+    return {
+        "ok": True,
+        "imported": imported,
+        "us_plus1_count": us_cnt,
+        "non_us_count": non_us_cnt,
+        "only_us_plus1_guard": bool(get_telephony_status().get("only_us_plus1", True)),
+        "directory": list_ceo_contacts(db_path=db_path),
+    }
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# VOICE AI TRAINING CHAT + LIVE TELNYX ASSISTANT KNOWLEDGE SYNC
+# ═══════════════════════════════════════════════════════════════════════════════
+
+def get_voice_ai_training_state() -> Dict[str, Any]:
+    """Return all CEO training rules + company chatbot knowledge currently feeding El Jefesito Voice AI."""
+    rules: List[Dict[str, Any]] = []
+    try:
+        import knowledge_store
+        all_mem = knowledge_store.list_memories(limit=80)
+        for m in all_mem:
+            cat = str(m.get("category") or "").lower()
+            if cat in ("voice_training", "company_knowledge", "fact", "preference", "rule", "playbook"):
+                rules.append({
+                    "id": m.get("id"),
+                    "category": cat,
+                    "content": m.get("content", ""),
+                    "company": m.get("company", "all"),
+                })
+    except Exception:
+        pass
+    tel = get_telephony_status()
+    return {
+        "ok": True,
+        "ai_assistant_id": tel.get("ai_assistant_id", ""),
+        "from_number": tel.get("from_number", ""),
+        "configured": bool(tel.get("configured")),
+        "only_us_plus1": bool(tel.get("only_us_plus1", True)),
+        "rules_count": len(rules),
+        "rules": rules[:60],
+    }
+
+
+def sync_telnyx_assistant_instructions() -> Dict[str, Any]:
+    """Push combined CEO training rules & chatbot knowledge to the live Telnyx Voice AI Assistant."""
+    tel = get_telephony_status(include_secrets=True)
+    key = tel.get("account_sid_or_key", "")
+    asst_id = tel.get("ai_assistant_id", "")
+    if not key or not asst_id or tel.get("active_provider") != "telnyx":
+        return {"ok": False, "telnyx_synced": False, "reason": "Telnyx AI Assistant no configurado."}
+
+    state = get_voice_ai_training_state()
+    rules_txt = "\n".join(f"- [{r['category']}] {r['content']}" for r in state.get("rules", [])[:40])
+    instructions = (
+        "Eres El Jefesito, el asistente ejecutivo profesional de voz IA de Juan David García Montoya (CEO de UNITEC USA, Espacios Importados, Building Innovation, Saleinn y AI Dynamics). "
+        "Hablas en español natural, directo y profesional (o inglés impecable si el interlocutor habla en inglés). "
+        "NUNCA inventes precios, fechas ni promesas que no estén en tu conocimiento. Si no sabes algo, anótalo y dile al cliente que Juan David o su equipo le confirmarán hoy mismo.\n\n"
+        "CONOCIMIENTO Y REGLAS ENSEÑADAS POR EL CEO:\n"
+        + (rules_txt or "- Atender con cortesía ejecutiva, confirmar nombre, empresa, motivo de la llamada y capturar compromisos exactos.")
+    )
+    try:
+        _telnyx_api("POST", f"/v2/ai/assistants/{asst_id}", key, {"instructions": instructions[:7500]})
+        return {"ok": True, "telnyx_synced": True, "ai_assistant_id": asst_id, "rules_synced": len(state.get("rules", []))}
+    except Exception as exc:
+        return {"ok": False, "telnyx_synced": False, "ai_assistant_id": asst_id, "error": str(exc)[:240]}
+
+
+def train_voice_assistant(instruction: str, company: str = "all", sync_telnyx: bool = True) -> Dict[str, Any]:
+    """Save a new CEO training rule for Voice & Chat and immediately sync it to Telnyx Voice AI."""
+    text = (instruction or "").strip()
+    if not text or len(text) < 3:
+        return {"ok": False, "error": "Escribe una instrucción o regla para entrenar a El Jefesito."}
+    saved = None
+    try:
+        import knowledge_store
+        saved = knowledge_store.remember(text, category="voice_training", source="ceo_voice_trainer")
+    except Exception as exc:
+        return {"ok": False, "error": f"Error guardando en memoria: {exc}"}
+    sync_res = sync_telnyx_assistant_instructions() if sync_telnyx else {"telnyx_synced": False}
+    try:
+        import audit_ledger
+        audit_ledger.log_event(
+            "call", "train_voice_ai",
+            "Regla agregada al Asistente de Voz IA",
+            text[:220], "voice_training", str((saved or {}).get("id") or ""), channel="voice_call"
+        )
+    except Exception:
+        pass
+    return {
+        "ok": True,
+        "saved": saved,
+        "telnyx_sync": sync_res,
+        "state": get_voice_ai_training_state(),
     }

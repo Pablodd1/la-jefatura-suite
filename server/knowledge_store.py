@@ -664,7 +664,20 @@ def _evdb():
     c = _db()
     if not _EV_DONE or _EV_DB_PATH != DB:
         c.executescript(_EV_SCHEMA)
+        ecols = {r[1] for r in c.execute("PRAGMA table_info(events)").fetchall()}
+        for col, ddl in (
+            ("attendees", "ALTER TABLE events ADD COLUMN attendees TEXT DEFAULT ''"),
+            ("reminder_30m_sent", "ALTER TABLE events ADD COLUMN reminder_30m_sent INTEGER DEFAULT 0"),
+            ("attendees_confirmed", "ALTER TABLE events ADD COLUMN attendees_confirmed INTEGER DEFAULT 0"),
+        ):
+            if col not in ecols:
+                c.execute(ddl)
+                c.commit()
         seed_demo = os.environ.get("SEED_DEMO_DATA", "").strip().lower() in ("1", "true", "yes")
+        if not seed_demo:
+            demo_ids = [row[0] for row in DEMO_EVENTS_SEED]
+            c.execute(f"DELETE FROM events WHERE id IN ({','.join('?' for _ in demo_ids)})", demo_ids)
+            c.commit()
         n = c.execute("SELECT COUNT(*) FROM events").fetchone()[0]
         if n == 0 and seed_demo:
             now = time.time()
@@ -678,7 +691,7 @@ def _evdb():
 
 
 def add_event(title: str, date: str, time_: str = "", duration: int = 30, company: str = "all",
-              notes: str = "", source: str = "Google Calendar & Outlook") -> dict:
+              notes: str = "", source: str = "Google Calendar & Outlook", attendees: str = "") -> dict:
     title = _clean(title, 300)
     date = (date or "").strip()
     if not title or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
@@ -688,16 +701,20 @@ def add_event(title: str, date: str, time_: str = "", duration: int = 30, compan
         return {"ok": False, "error": "time must be HH:MM"}
     eid = "E-" + uuid.uuid4().hex[:8]
     c = _evdb()
-    c.execute("INSERT INTO events VALUES(?,?,?,?,?,?,?,?,?,?)",
-              (eid, title, date, time_, int(duration or 30), company or "all",
-               _clean(notes or f"Sincronizado con {source}", 1000),
-               source or "Google Calendar & Outlook", "scheduled", time.time()))
+    c.execute(
+        "INSERT INTO events(id, title, date, time, duration, company, notes, source, status, ts, attendees, reminder_30m_sent, attendees_confirmed) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (eid, title, date, time_, int(duration or 30), company or "all",
+         _clean(notes or f"Sincronizado con {source}", 1000),
+         source or "Google Calendar & Outlook", "scheduled", time.time(),
+         _clean(attendees, 600), 0, 0),
+    )
     c.commit(); c.close()
-    return {"ok": True, "id": eid, "title": title, "date": date, "time": time_, "source": source}
+    return {"ok": True, "id": eid, "title": title, "date": date, "time": time_, "source": source, "attendees": _clean(attendees, 600)}
 
 
 def update_event(eid: str, **fields) -> dict:
-    allowed = {"title", "date", "time", "duration", "company", "notes", "source", "status"}
+    allowed = {"title", "date", "time", "duration", "company", "notes", "source", "status", "attendees", "reminder_30m_sent", "attendees_confirmed"}
     sets = {k: v for k, v in fields.items() if k in allowed and v is not None}
     if not sets:
         return {"ok": False, "error": "nothing to update"}
@@ -720,6 +737,179 @@ def list_events() -> list:
     rows = [dict(r) for r in c.execute("SELECT * FROM events ORDER BY date, time").fetchall()]
     c.close()
     return rows
+
+
+_CAL_AUTO_FILE = os.path.join(os.path.dirname(DB), "calendar_automation.json")
+
+
+def get_calendar_automation_settings() -> dict:
+    cfg = {
+        "sms_reminder_30m": True,
+        "auto_confirm_attendees": True,
+        "reminder_lead_minutes": 30,
+        "ceo_sms_phone": os.environ.get("CEO_DIRECT_PHONE", "+17866575441").strip() or "+17866575441",
+    }
+    if os.path.isfile(_CAL_AUTO_FILE):
+        try:
+            saved = json.loads(open(_CAL_AUTO_FILE, encoding="utf-8").read())
+            for k in ("sms_reminder_30m", "auto_confirm_attendees"):
+                if k in saved:
+                    cfg[k] = bool(saved[k])
+            if saved.get("reminder_lead_minutes"):
+                cfg["reminder_lead_minutes"] = max(5, min(int(saved["reminder_lead_minutes"]), 120))
+            if saved.get("ceo_sms_phone"):
+                cfg["ceo_sms_phone"] = str(saved["ceo_sms_phone"]).strip()
+        except Exception:
+            pass
+    return cfg
+
+
+def save_calendar_automation_settings(payload: dict) -> dict:
+    cfg = get_calendar_automation_settings()
+    if "sms_reminder_30m" in payload:
+        cfg["sms_reminder_30m"] = bool(payload["sms_reminder_30m"])
+    if "auto_confirm_attendees" in payload:
+        cfg["auto_confirm_attendees"] = bool(payload["auto_confirm_attendees"])
+    if "reminder_lead_minutes" in payload and payload["reminder_lead_minutes"]:
+        cfg["reminder_lead_minutes"] = max(5, min(int(payload["reminder_lead_minutes"]), 120))
+    if payload.get("ceo_sms_phone"):
+        cfg["ceo_sms_phone"] = str(payload["ceo_sms_phone"]).strip()
+    os.makedirs(os.path.dirname(_CAL_AUTO_FILE), exist_ok=True)
+    with open(_CAL_AUTO_FILE, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, indent=2, ensure_ascii=False)
+    return {"ok": True, **cfg}
+
+
+def _send_calendar_sms(to_phone: str, text: str) -> dict:
+    """Send SMS reminder or attendee confirmation via Telnyx SMS (respecting +1 guardrail)."""
+    try:
+        import voice_calls_engine
+        norm = voice_calls_engine.normalize_phone_e164(to_phone)
+        if not voice_calls_engine.is_us_plus1_phone(norm):
+            return {"ok": False, "skipped": True, "reason": f"Bloqueo +1: {norm} no es número +1."}
+        import text_messaging
+        return text_messaging.send_telnyx_sms(norm, text)
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)[:200]}
+
+
+def confirm_event_attendees(eid: str, custom_message: str = "") -> dict:
+    """Send automatic confirmation via SMS (+1) and/or Email to attendees of a scheduled event."""
+    c = _evdb()
+    row = c.execute("SELECT * FROM events WHERE id=?", (eid,)).fetchone()
+    c.close()
+    if not row:
+        return {"ok": False, "error": f"Evento {eid} no encontrado."}
+    ev = dict(row)
+    raw_att = str(ev.get("attendees") or "").strip()
+    if not raw_att:
+        return {"ok": False, "error": "Este evento no tiene asistentes (correos o teléfonos +1) registrados."}
+
+    tokens = [t.strip() for t in re.split(r"[,;\n]+", raw_att) if t.strip()]
+    msg = (custom_message or "").strip() or (
+        f"Hola, te saluda El Jefesito (asistente de Juan David García). "
+        f"Confirmamos nuestra reunión «{ev.get('title')}» el {ev.get('date')} a las {ev.get('time') or 'hora acordada'}. "
+        f"Por favor responde confirmando asistencia."
+    )
+    results = []
+    sent_cnt = 0
+    for tok in tokens:
+        if "@" in tok and "." in tok:
+            try:
+                import google_workspace
+                r = google_workspace.send_gmail_reply(
+                    to_email=tok,
+                    subject=f"Confirmación de reunión: {ev.get('title')} ({ev.get('date')} {ev.get('time') or ''})",
+                    body=msg,
+                )
+                ok = bool(r.get("ok"))
+                if ok:
+                    sent_cnt += 1
+                results.append({"target": tok, "channel": "email", "ok": ok, "detail": r.get("error") or "enviado"})
+            except Exception as exc:
+                results.append({"target": tok, "channel": "email", "ok": False, "detail": str(exc)[:140]})
+        elif re.search(r"\d{7,}", tok):
+            r = _send_calendar_sms(tok, msg)
+            ok = bool(r.get("ok"))
+            if ok:
+                sent_cnt += 1
+            results.append({"target": tok, "channel": "sms", "ok": ok, "detail": r.get("error") or r.get("reason") or "enviado"})
+
+    if sent_cnt > 0:
+        update_event(eid, attendees_confirmed=1)
+    try:
+        import audit_ledger
+        audit_ledger.log_event(
+            "calendar", "confirm_attendees",
+            f"Confirmación asistentes ({sent_cnt}/{len(results)}): {ev.get('title')}",
+            raw_att[:200], "event", eid, channel="calendar"
+        )
+    except Exception:
+        pass
+    return {"ok": True, "event_id": eid, "sent_count": sent_cnt, "total_targets": len(results), "results": results}
+
+
+def send_event_30m_reminder(eid: str) -> dict:
+    """Send 30-min pre-meeting SMS reminder to the CEO and optionally auto-confirm attendees."""
+    c = _evdb()
+    row = c.execute("SELECT * FROM events WHERE id=?", (eid,)).fetchone()
+    c.close()
+    if not row:
+        return {"ok": False, "error": f"Evento {eid} no encontrado."}
+    ev = dict(row)
+    cfg = get_calendar_automation_settings()
+    ceo_phone = cfg.get("ceo_sms_phone") or "+17866575441"
+    sms_text = (
+        f"⏰ Recordatorio 30 min — El Jefesito: «{ev.get('title')}» hoy {ev.get('date')} a las {ev.get('time') or 'breve'}."
+        + (f" Asistentes: {ev.get('attendees')}" if ev.get("attendees") else "")
+    )
+    sms_res = _send_calendar_sms(ceo_phone, sms_text)
+    att_res = None
+    if cfg.get("auto_confirm_attendees") and ev.get("attendees") and not ev.get("attendees_confirmed"):
+        att_res = confirm_event_attendees(eid)
+    if sms_res.get("ok"):
+        update_event(eid, reminder_30m_sent=1)
+    try:
+        import audit_ledger
+        audit_ledger.log_event(
+            "calendar", "reminder_30m_sms",
+            f"Recordatorio SMS 30m: {ev.get('title')}",
+            f"CEO {ceo_phone} · ok={sms_res.get('ok')}", "event", eid, channel="sms"
+        )
+    except Exception:
+        pass
+    return {"ok": bool(sms_res.get("ok")), "event_id": eid, "sms": sms_res, "attendees_confirm": att_res}
+
+
+def check_upcoming_30m_reminders() -> dict:
+    """Check scheduled events starting in the next 15–35 minutes and fire 30m SMS reminders automatically."""
+    import datetime as _dt
+    cfg = get_calendar_automation_settings()
+    if not cfg.get("sms_reminder_30m"):
+        return {"ok": True, "checked": 0, "sent": 0, "reason": "sms_reminder_30m_disabled"}
+    lead = int(cfg.get("reminder_lead_minutes") or 30)
+    now = _dt.datetime.now()
+    evs = list_events()
+    sent = 0
+    fired = []
+    for ev in evs:
+        if ev.get("status") != "scheduled" or ev.get("reminder_30m_sent"):
+            continue
+        d_str = str(ev.get("date") or "").strip()
+        t_str = str(ev.get("time") or "").strip()
+        if not d_str or not t_str:
+            continue
+        try:
+            ev_dt = _dt.datetime.strptime(f"{d_str} {t_str}", "%Y-%m-%d %H:%M")
+        except Exception:
+            continue
+        diff_min = (ev_dt - now).total_seconds() / 60.0
+        if 5.0 <= diff_min <= (lead + 5.0):
+            res = send_event_30m_reminder(ev["id"])
+            if res.get("ok"):
+                sent += 1
+            fired.append({"id": ev["id"], "title": ev.get("title"), "diff_min": round(diff_min, 1), "ok": res.get("ok")})
+    return {"ok": True, "checked": len(evs), "sent": sent, "fired": fired}
 
 
 def update_task(tid: str, title=None, due=None, status=None, company=None, severity=None) -> dict:

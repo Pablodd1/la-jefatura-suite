@@ -1056,6 +1056,14 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, ceo_live_onboarding.get_live_onboarding_status())
         elif path == "/api/calls/telephony_status":
             self._send(200, voice_calls_engine.get_telephony_status())
+        elif path == "/api/calls/contacts":
+            q_c = (qs.get("q") or [""])[0]
+            only_us = (qs.get("only_us") or ["0"])[0] in ("1", "true")
+            self._send(200, voice_calls_engine.list_ceo_contacts(query=q_c, only_us=only_us))
+        elif path == "/api/calls/training":
+            self._send(200, voice_calls_engine.get_voice_ai_training_state())
+        elif path == "/api/calendar/settings":
+            self._send(200, knowledge_store.get_calendar_automation_settings())
         elif path == "/api/ceo/reminders":
             self._send(200, {"reminders": ceo_action_brain.list_reminders()})
         elif path == "/api/ceo/ideas":
@@ -1301,7 +1309,11 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, unified_life_os.list_browser_tasks())
         elif path == "/api/os/wellness":
             dt_q = (qs.get("date") or [None])[0]
-            self._send(200, unified_life_os.get_wellness_overview(log_date=dt_q))
+            ov = unified_life_os.get_wellness_overview(log_date=dt_q)
+            ov["wearables"] = unified_life_os.get_wearables_status()
+            self._send(200, ov)
+        elif path == "/api/os/wellness/wearables":
+            self._send(200, unified_life_os.get_wearables_status())
         elif path == "/api/onboarding/state":
             self._send(200, _get_onboarding())
         elif path == "/api/report.pdf":
@@ -1409,7 +1421,37 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             r = knowledge_store.update_event(body.get("id", ""), **{k: v for k, v in body.items() if k != "id"})
             self._send(200 if r["ok"] else 400, r)
         elif path == "/api/calendar/sync":
-            self._send(200, knowledge_store.sync_calendar_integrations())
+            gcal_res = None
+            try:
+                gcal_res = google_workspace.sync_google_calendar()
+            except Exception:
+                gcal_res = None
+            cal_res = knowledge_store.sync_calendar_integrations()
+            if isinstance(cal_res, dict) and gcal_res:
+                cal_res["google_calendar"] = gcal_res
+            self._send(200, cal_res)
+        elif path == "/api/calendar/create":
+            r = knowledge_store.add_event(
+                title=body.get("title", ""),
+                date=body.get("date", ""),
+                time_=body.get("time", ""),
+                duration=int(body.get("duration") or 30),
+                company=body.get("company", "all"),
+                notes=body.get("notes", ""),
+                source=body.get("source", "Google Calendar & CEO"),
+                attendees=body.get("attendees", ""),
+            )
+            self._send(200 if r.get("ok") else 400, r)
+        elif path == "/api/calendar/settings":
+            self._send(200, knowledge_store.save_calendar_automation_settings(body))
+        elif path == "/api/calendar/confirm_attendees":
+            r = knowledge_store.confirm_event_attendees(str(body.get("id") or body.get("event_id") or ""), str(body.get("message") or ""))
+            self._send(200 if r.get("ok") else 400, r)
+        elif path == "/api/calendar/reminder_30m":
+            r = knowledge_store.send_event_30m_reminder(str(body.get("id") or body.get("event_id") or ""))
+            self._send(200 if r.get("ok") else 400, r)
+        elif path == "/api/calendar/check_reminders_30m":
+            self._send(200, knowledge_store.check_upcoming_30m_reminders())
         elif path == "/api/events/delete":
             self._send(200, knowledge_store.delete_event(body.get("id", "")))
         elif path == "/api/tasks/update":
@@ -2153,7 +2195,44 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                     dosage_or_notes=str(body.get("dosage_or_notes") or body.get("notes") or ""),
                 )
             self._send(200 if w_res.get("ok") else 400, w_res)
-        elif path == "/api/ceo/followups/resolve":
+        elif path == "/api/os/wellness/oura_sync":
+            w_res = unified_life_os.sync_oura_live(
+                oura_token=str(body.get("oura_token") or body.get("token") or ""),
+                days=int(body.get("days") or 3),
+            )
+            self._send(200 if w_res.get("ok") else 400, w_res)
+        elif path == "/api/os/wellness/garmin_import":
+            w_res = unified_life_os.import_garmin_csv(str(body.get("csv_text") or body.get("csv") or ""))
+            self._send(200 if w_res.get("ok") else 400, w_res)
+        elif path == "/api/calls/contacts/import":
+            c_res = voice_calls_engine.import_contacts_bulk(
+                raw_text=str(body.get("raw_text") or body.get("content") or ""),
+                filename=str(body.get("filename") or ""),
+                source=str(body.get("source") or "upload"),
+            )
+            self._send(200 if c_res.get("ok") else 400, c_res)
+        elif path == "/api/calls/contacts/add":
+            c_res = voice_calls_engine.add_ceo_contact(
+                name=str(body.get("name") or ""),
+                phone=str(body.get("phone") or ""),
+                email=str(body.get("email") or ""),
+                company=str(body.get("company") or ""),
+                notes=str(body.get("notes") or ""),
+            )
+            self._send(200 if c_res.get("ok") else 400, c_res)
+        elif path == "/api/calls/contacts/delete":
+            c_res = voice_calls_engine.delete_ceo_contact(int(body.get("id") or 0))
+            self._send(200, c_res)
+        elif path == "/api/calls/training/add":
+            t_res = voice_calls_engine.train_voice_assistant(
+                instruction=str(body.get("instruction") or body.get("text") or ""),
+                company=str(body.get("company") or "all"),
+                sync_telnyx=bool(body.get("sync_telnyx", True)),
+            )
+            self._send(200 if t_res.get("ok") else 400, t_res)
+        elif path == "/api/calls/training/sync":
+            t_res = voice_calls_engine.sync_telnyx_assistant_instructions()
+            self._send(200 if t_res.get("ok") else 400, t_res)
             self._send(200, ceo_action_brain.resolve_followup(body.get("id", "")))
         elif path == "/api/ceo/approve_inline":
             self._send(200, ceo_action_brain.approve_inline_action(

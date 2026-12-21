@@ -303,6 +303,20 @@
       <a class="btn" href="/demo.html?nosplash=1">🏡 Abrir Vida Privada ↗</a>
     </div>
     <div class="box" style="margin-top:10px">
+      <b>💍 Conectar Oura Ring (API v2 en Vivo · 20 seg) &amp; ⌚ Garmin Connect (CSV)</b>
+      <p style="margin:4px 0 8px;font-size:12px">Oura sincroniza sueño, HRV y Readiness automáticamente. Garmin importa tu exportación CSV de <a href="https://connect.garmin.com" target="_blank" style="color:var(--info)">connect.garmin.com ↗</a>.</p>
+      <div class="row">
+        <input id="wlOuraToken" type="password" class="inp" style="max-width:320px" placeholder="Oura Personal Access Token…">
+        <button class="btn primary" type="button" onclick="syncOuraFromConectar()">🔄 Guardar &amp; Sincronizar Oura</button>
+        <a class="btn" href="https://cloud.ouraring.com/personal-access-tokens" target="_blank" rel="noopener">🔑 Obtener Token Oura ↗</a>
+      </div>
+      <div class="row" style="margin-top:6px">
+        <input id="wlGarminFile" type="file" accept=".csv,text/csv" class="inp" style="max-width:300px">
+        <button class="btn info" type="button" onclick="importGarminFromConectar()">⌚ Importar CSV Garmin</button>
+        <span id="wlWearableStat" style="font-size:12px;color:var(--muted)"></span>
+      </div>
+    </div>
+    <div class="box" style="margin-top:10px">
       <b>💊 Recordatorios de Suplementos, Entrenamiento &amp; Descanso</b>
       <div class="row" style="margin-top:8px">
         <select id="wlConRemKind" class="inp" style="max-width:165px">
@@ -318,8 +332,25 @@
         <input id="wlConRemTime" type="time" class="inp" style="max-width:125px" value="07:30">
         <button class="btn info" type="button" onclick="addWellnessReminderFromConectar()">+ Agregar</button>
       </div>
-      <div id="wlConRemList" style="margin-top:8px;color:var(--muted)">Cargando recordatorios…</div>
+    <div id="wlConRemList" style="margin-top:8px;color:var(--muted)">Cargando recordatorios…</div>
     </div>
+  </section>
+
+  <!-- PASO 7: LLAMADAS IA (+1 ONLY) · IMPORTAR CONTACTOS (.VCF / .CSV) & ENTRENAR VOZ -->
+  <section class="step-card" id="callsContactsSetup">
+    <div class="step-head">
+      <h2>7️⃣ Llamadas IA (+1 EE. UU. / Canadá) · Contactos iPhone/Google &amp; Entrenamiento</h2>
+      <span id="badgeCallsGuard" class="pill ok">🛡️ SOLO +1 ACTIVO</span>
+    </div>
+    <p>Tu línea IA (<code>+14752198133</code> · Telnyx) ya está activa. Exporta tus contactos desde <b>iPhone / Mac Contactos (vCard .vcf)</b> o <b>Google Contacts (.csv)</b> y súbelos aquí para que El Jefesito llame solo a números <b>+1</b> (bloqueando otros indicativos hasta resolver ruteo internacional):</p>
+    <div class="row">
+      <input id="ctImportFile" type="file" accept=".vcf,.csv,text/vcard,text/csv" class="inp" style="max-width:310px">
+      <button class="btn primary" type="button" onclick="importContactsFromConectar()">📇 Importar Contactos (.vcf / .csv)</button>
+      <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;cursor:pointer">
+        <input id="chkOnlyPlus1" type="checkbox" checked onchange="togglePlus1Guard(this.checked)"> 🛡️ Bloquear números que NO sean +1
+      </label>
+    </div>
+    <div id="ctImportSummary" class="box" style="margin-top:8px">Cargando directorio de contactos…</div>
   </section>
 </div>
 
@@ -590,7 +621,71 @@ async function loadNexusAndCvBadges() {
 }
 
 async function refreshAll() {
-  await Promise.all([loadStatus(), loadWhatsAppBridge(), loadDeviceSummary(), loadNexusAndCvBadges(), loadWellnessBaselines()]);
+  await Promise.all([loadStatus(), loadWhatsAppBridge(), loadDeviceSummary(), loadNexusAndCvBadges(), loadWellnessBaselines(), loadCallsContactsConectar()]);
+}
+async function syncOuraFromConectar() {
+  const tok = (document.getElementById('wlOuraToken')?.value || '').trim();
+  showToast('⏳ Sincronizando Oura Ring API v2…');
+  const r = await fetch('/api/os/wellness/oura_sync', {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ oura_token: tok, days: 5 })
+  });
+  const d = await r.json();
+  await loadWellnessBaselines();
+  showToast(d.ok ? `✅ Oura sincronizado (${d.days_synced} días).` : ('⚠️ ' + (d.error || 'Error Oura')), !!d.ok);
+}
+async function importGarminFromConectar() {
+  const fi = document.getElementById('wlGarminFile');
+  if (!fi || !fi.files || !fi.files[0]) { showToast('⚠️ Selecciona primero un archivo CSV de Garmin Connect.', false); return; }
+  const txt = await fi.files[0].text();
+  const r = await fetch('/api/os/wellness/garmin_import', {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ csv_text: txt })
+  });
+  const d = await r.json();
+  await loadWellnessBaselines();
+  showToast(d.ok ? `✅ Garmin importado (${d.days_imported} días).` : ('⚠️ ' + (d.error || 'Error CSV')), !!d.ok);
+}
+async function loadCallsContactsConectar() {
+  try {
+    const [cR, tR] = await Promise.all([
+      fetch('/api/calls/contacts').then(r => r.json()).catch(() => null),
+      fetch('/api/calls/telephony_status').then(r => r.json()).catch(() => null)
+    ]);
+    const guard = tR ? !!tR.only_us_plus1 : true;
+    const chk = document.getElementById('chkOnlyPlus1');
+    if (chk) chk.checked = guard;
+    const bg = document.getElementById('badgeCallsGuard');
+    if (bg) {
+      bg.textContent = guard ? '🛡️ SOLO +1 ACTIVO' : '🌍 INTERNACIONAL ABIERTO';
+      bg.className = 'pill ' + (guard ? 'ok' : 'warn');
+    }
+    const box = document.getElementById('ctImportSummary');
+    if (box && cR && cR.ok) {
+      box.innerHTML = `📇 <b>${cR.total}</b> contactos en directorio · <b>${cR.us_plus1_count}</b> habilitados (<code>+1</code>) · <b>${cR.non_us_count}</b> bloqueados (otros indicativos).`;
+    }
+  } catch (e) {}
+}
+async function importContactsFromConectar() {
+  const fi = document.getElementById('ctImportFile');
+  if (!fi || !fi.files || !fi.files[0]) { showToast('⚠️ Selecciona un archivo .vcf (iPhone/Mac) o .csv (Google).', false); return; }
+  const txt = await fi.files[0].text();
+  showToast('⏳ Importando contactos…');
+  const r = await fetch('/api/calls/contacts/import', {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ raw_text: txt, filename: fi.files[0].name, source: 'conectar_upload' })
+  });
+  const d = await r.json();
+  await loadCallsContactsConectar();
+  showToast(d.ok ? `✅ Importados ${d.imported} contactos (+1: ${d.us_plus1_count}, bloqueados: ${d.non_us_count}).` : ('⚠️ ' + (d.error || 'Error')), !!d.ok);
+}
+async function togglePlus1Guard(checked) {
+  await fetch('/api/calls/telephony_config', {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ only_us_plus1: !!checked })
+  });
+  await loadCallsContactsConectar();
+  showToast(checked ? '🛡️ Bloqueo +1 activado: llamadas fuera de +1 bloqueadas.' : '🌍 Bloqueo +1 desactivado.');
 }
 async function loadWellnessBaselines() {
   try {

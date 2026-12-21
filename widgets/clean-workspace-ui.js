@@ -4766,21 +4766,6 @@
     ]).then(([tData, wa]) => {
       UI_STATE.waStatus = wa;
       const list = [];
-      if (wa && wa.ok) {
-        const groups = wa.watchlist || [];
-        groups.forEach((g) => {
-          list.push({
-            id: g.chat_id || ("wa-" + g.name),
-            channel: "whatsapp",
-            contact: g.name || "Grupo WhatsApp",
-            target: g.chat_id || "WhatsApp Meta/Multi-Device",
-            company: g.company || "all",
-            incoming: g.last_msg_preview || g.notes || "Grupo WhatsApp en lista de monitoreo Anti-Baneo.",
-            draft: "Recibido equipo. Por favor confirmen estado y fecha de entrega hoy antes de las 5:00 PM.",
-            status: "pending",
-          });
-        });
-      }
       (tData.messages || []).forEach((m) => {
         let ch = (m.channel || "telegram").toLowerCase();
         if (ch !== "whatsapp" && ch !== "sms") ch = "telegram";
@@ -5064,12 +5049,17 @@
       fetch("/api/assistant/queue").then((r) => r.json()).catch(() => ({})),
       fetch("/api/meetings").then((r) => r.json()).catch(() => ({ meetings: [] })),
       fetch("/api/os/meeting_prep?hours=48").then((r) => r.json()).catch(() => ({ dossiers: [] })),
-    ]).then(([q, mData, prepData]) => {
+      fetch("/api/calendar/settings").then((r) => r.json()).catch(() => ({ sms_reminder_30m: true, auto_confirm_attendees: true })),
+      fetch("/api/google/status").then((r) => r.json()).catch(() => ({ calendar_connected: false })),
+    ]).then(([q, mData, prepData, calCfg, gStat]) => {
       const tasks = q.tasks || [];
       const events = (q.calendar || []).slice().sort((a, b) => String(a.date + " " + a.time).localeCompare(String(b.date + " " + b.time)));
       const reminders = q.reminders || [];
       const meetings = mData.meetings || mData.items || [];
       const dossiers = prepData.dossiers || [];
+      const calConnected = !!(gStat && gStat.calendar_connected);
+      const sms30 = calCfg && calCfg.sms_reminder_30m !== false;
+      const autoConf = !!(calCfg && calCfg.auto_confirm_attendees);
 
       const bEl = document.getElementById("wtBadgePlan");
       if (bEl) bEl.textContent = String(tasks.length + events.length + reminders.length);
@@ -5083,16 +5073,20 @@
       const calHtml = Object.keys(grouped).length ? Object.keys(grouped).map((dt) => `
         <div class="lj-date-lbl">${esc(dt)}</div>
         ${grouped[dt].map((ev) => `
-          <div class="lj-cal-row">
+          <div class="lj-cal-row" style="flex-wrap:wrap">
             <span class="lj-time-chip">${esc(ev.time || "Todo día")}</span>
-            <div style="flex:1;min-width:0">
+            <div style="flex:1;min-width:180px">
               <div style="font-size:13px;font-weight:800;color:var(--txt)">${esc(ev.title)}</div>
-              ${ev.notes ? `<div class="muted" style="font-size:11.5px;margin-top:2px">${esc(String(ev.notes).slice(0, 120))}</div>` : ""}
+              ${ev.attendees ? `<div class="muted" style="font-size:11px;margin-top:2px">👥 ${esc(ev.attendees)} ${ev.attendees_confirmed ? '<span class="lj-sem ok" style="font-size:9px">CONFIRMADO</span>' : ''}</div>` : ""}
+              ${ev.notes ? `<div class="muted" style="font-size:11px;margin-top:2px">${esc(String(ev.notes).slice(0, 120))}</div>` : ""}
             </div>
-            <span class="lj-sem ok" style="font-size:9.5px">${esc((ev.company || "CEO").toUpperCase())}</span>
-            <button type="button" class="lj-del-x" data-pact="remove" data-pkind="event" data-pid="${esc(ev.id)}" title="Cancelar evento">✕</button>
+            <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap">
+              ${ev.attendees ? `<button type="button" class="lj-mini-btn" data-cal-confirm="${esc(ev.id)}" title="Confirmar asistentes por SMS/Email">✅ Confirmar</button>` : ""}
+              <button type="button" class="lj-mini-btn" data-cal-rem30="${esc(ev.id)}" title="Enviar recordatorio SMS 30m">${ev.reminder_30m_sent ? "📲 Enviado" : "📲 SMS 30m"}</button>
+              <button type="button" class="lj-del-x" data-pact="remove" data-pkind="event" data-pid="${esc(ev.id)}" title="Cancelar evento">✕</button>
+            </div>
           </div>`).join("")}
-      `).join("") : `<div class="muted" style="font-size:12px">Sin citas en calendario. Usa «Auto-Llenar» o agrega una arriba.</div>`;
+      `).join("") : `<div class="muted" style="font-size:12px;line-height:1.5">Sin citas reales todavía (cero datos falsos). Conecta tu <b>Google Calendar</b> en <a href="/conectar" target="_blank" style="color:var(--acc);font-weight:700">/conectar ↗</a> o crea una cita interactiva arriba.</div>`;
 
       const tasksHtml = tasks.length ? tasks.map((t) => {
         const done = t.status === "done";
@@ -5175,13 +5169,23 @@
               </div>
             </div>
             <div id="ljPlanTbPreviewNote" style="display:none;padding:8px 12px;border-radius:10px;background:var(--inset);border:1px solid var(--hair);font-size:12px;color:var(--txt)"></div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:8px 12px;border-radius:10px;background:var(--inset);border:1px solid var(--hair);font-size:11.5px">
+              <span class="lj-sem ${calConnected ? "ok" : "warn"}" style="font-size:9.5px">${calConnected ? "✅ GOOGLE CALENDAR EN VIVO" : "⏳ GOOGLE CALENDAR PENDIENTE"}</span>
+              <a href="/conectar" target="_blank" style="color:var(--acc);font-weight:700;text-decoration:none">🔗 Conectar Google Calendar ↗</a>
+              <button type="button" class="lj-mini-btn" id="ljCalSyncNowBtn">🔄 Sincronizar Calendar</button>
+              <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;font-weight:700"><input type="checkbox" id="ljCalSms30Chk" ${sms30 ? "checked" : ""}> 📲 Recordatorio SMS 30m antes</label>
+              <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;font-weight:700"><input type="checkbox" id="ljCalAutoConfChk" ${autoConf ? "checked" : ""}> ✅ Auto-confirmar asistentes</label>
+            </div>
             <div style="display:flex;gap:7px;flex-wrap:wrap">
-              <select id="ljPlanAddKind" class="lj-search-in" style="width:150px">
-                <option value="task">✅ Tarea</option>
+              <select id="ljPlanAddKind" class="lj-search-in" style="width:140px">
                 <option value="event">📅 Cita Calendario</option>
+                <option value="task">✅ Tarea</option>
                 <option value="reminder">⏰ Recordatorio</option>
               </select>
-              <input id="ljPlanAddTitle" class="lj-search-in" style="flex:1;min-width:220px" placeholder="Ej. Reunión con Juan mañana a las 11am / Revisar factura UNITEC…">
+              <input id="ljPlanAddTitle" class="lj-search-in" style="flex:1;min-width:190px" placeholder="Título (ej. Reunión revisión cámaras con Jasmel)…">
+              <input id="ljPlanAddDate" type="date" class="lj-search-in" style="width:138px" value="${new Date().toISOString().slice(0, 10)}">
+              <input id="ljPlanAddTime" type="time" class="lj-search-in" style="width:108px" value="10:00">
+              <input id="ljPlanAddAtt" class="lj-search-in" style="width:200px" placeholder="Asistentes (correo o +1…)">
               <button type="button" class="lj-mini-btn pri" id="ljPlanAddBtn">+ Agregar</button>
             </div>
           </div>
@@ -5216,7 +5220,23 @@
       const doAdd = () => {
         const title = (addIn && addIn.value || "").trim();
         if (!title) return;
-        const kind = (document.getElementById("ljPlanAddKind") || {}).value || "task";
+        const kind = (document.getElementById("ljPlanAddKind") || {}).value || "event";
+        if (kind === "event") {
+          const dtVal = (document.getElementById("ljPlanAddDate") || {}).value || new Date().toISOString().slice(0, 10);
+          const tmVal = (document.getElementById("ljPlanAddTime") || {}).value || "10:00";
+          const attVal = (document.getElementById("ljPlanAddAtt") || {}).value || "";
+          fetch("/api/calendar/create", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ title, date: dtVal, time: tmVal, attendees: attVal }),
+          }).then(() => {
+            if (addIn) addIn.value = "";
+            const attEl = document.getElementById("ljPlanAddAtt");
+            if (attEl) attEl.value = "";
+            renderCleanPlannerHub();
+            if (window.LJCopilot) window.LJCopilot.syncFromServer();
+          });
+          return;
+        }
         fetch("/api/assistant/item_action", {
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ action: "quick_add", kind, title }),
@@ -5228,6 +5248,47 @@
       };
       if (addBtn) addBtn.onclick = doAdd;
       if (addIn) addIn.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); doAdd(); } };
+
+      const syncCalBtn = document.getElementById("ljCalSyncNowBtn");
+      if (syncCalBtn) syncCalBtn.onclick = () => {
+        syncCalBtn.textContent = "⏳ Sincronizando…";
+        fetch("/api/calendar/sync", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
+          .then(() => renderCleanPlannerHub());
+      };
+      const sms30Chk = document.getElementById("ljCalSms30Chk");
+      const autoConfChk = document.getElementById("ljCalAutoConfChk");
+      const saveCalCfg = () => {
+        fetch("/api/calendar/settings", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            sms_reminder_30m: !!(sms30Chk && sms30Chk.checked),
+            auto_confirm_attendees: !!(autoConfChk && autoConfChk.checked),
+          }),
+        });
+      };
+      if (sms30Chk) sms30Chk.onchange = saveCalCfg;
+      if (autoConfChk) autoConfChk.onchange = saveCalCfg;
+
+      pane.querySelectorAll("[data-cal-confirm]").forEach((btn) => {
+        btn.onclick = () => {
+          btn.disabled = true;
+          btn.textContent = "⏳ Enviando…";
+          fetch("/api/calendar/confirm_attendees", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id: btn.dataset.calConfirm }),
+          }).then(() => renderCleanPlannerHub());
+        };
+      });
+      pane.querySelectorAll("[data-cal-rem30]").forEach((btn) => {
+        btn.onclick = () => {
+          btn.disabled = true;
+          btn.textContent = "⏳ SMS…";
+          fetch("/api/calendar/reminder_30m", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id: btn.dataset.calRem30 }),
+          }).then(() => renderCleanPlannerHub());
+        };
+      });
 
       const prevTbBtn = document.getElementById("ljPlanPreviewTbBtn");
       if (prevTbBtn) prevTbBtn.onclick = () => {

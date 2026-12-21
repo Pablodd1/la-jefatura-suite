@@ -179,8 +179,13 @@ def ensure_seeded():
         if col not in wcols:
             c.execute(ddl)
             c.commit()
+    seed_demo = os.environ.get("SEED_DEMO_DATA", "").strip().lower() in ("1", "true", "yes")
+    if not seed_demo:
+        demo_ids = [item["chat_id"] for item in DEFAULT_WATCHLIST]
+        c.execute(f"DELETE FROM wa_watchlist WHERE chat_id IN ({','.join('?' for _ in demo_ids)})", demo_ids)
+        c.commit()
     n = c.execute("SELECT COUNT(*) FROM wa_watchlist").fetchone()[0]
-    if n == 0:
+    if n == 0 and seed_demo:
         now = time.time()
         for item in DEFAULT_WATCHLIST:
             c.execute(

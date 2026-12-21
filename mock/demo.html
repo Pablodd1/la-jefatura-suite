@@ -2315,6 +2315,41 @@
         </div>
       </details>
 
+      <!-- CEO VOICE AI TRAINER + CONTACTS (.vcf/.csv) + STRICT +1 GUARDRAIL -->
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:10px;margin-bottom:12px">
+        <!-- A. Dedicated Voice AI Training Chat -->
+        <div style="padding:12px 14px;border-radius:14px;background:var(--inset);border:1.5px solid var(--hair)">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px">
+            <strong style="font-size:13px">🎓 Chat para Educar a El Jefesito (Voz IA + Chatbot)</strong>
+            <button type="button" class="btn ghost sm" style="font-size:10.5px" onclick="syncVoiceAiToTelnyx()">🔄 Sincronizar a Línea IA</button>
+          </div>
+          <div class="muted" style="font-size:11.5px;margin-bottom:8px">Escribe reglas, tono, horarios, respuestas de ventas o datos de tus empresas. Se guardan en memoria y actualizan tu línea de llamadas IA (<code>+14752198133</code>) en tiempo real.</div>
+          <div id="voiceTrainList" style="max-height:135px;overflow-y:auto;padding:8px;border-radius:10px;background:var(--panel);border:1px solid var(--hair);font-size:11.5px;margin-bottom:8px">Cargando conocimiento entrenado…</div>
+          <div style="display:flex;gap:6px">
+            <input id="voiceTrainInput" class="inp" style="flex:1;font-size:12px" placeholder="Ej. Cuando llamen por WPC en Miami, pide m² y ofrece enviar muestras hoy…" onkeydown="if(event.key==='Enter'){event.preventDefault();sendVoiceTrainRule();}">
+            <button type="button" class="btn sm" onclick="sendVoiceTrainRule()">🧠 Enseñar</button>
+          </div>
+        </div>
+
+        <!-- B. Contacts Import (.vcf/.csv) & Strict +1-Only Guardrail -->
+        <div style="padding:12px 14px;border-radius:14px;background:var(--inset);border:1.5px solid var(--hair)">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap">
+            <strong style="font-size:13px">📇 Contactos para Llamar &amp; 🛡️ Bloqueo +1</strong>
+            <label style="display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:700;cursor:pointer">
+              <input id="callsOnlyPlus1Chk" type="checkbox" checked onchange="toggleCallsPlus1Guard(this.checked)"> Solo marcar +1
+            </label>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px">
+            <input id="callsContactFile" type="file" accept=".vcf,.csv,text/vcard,text/csv" class="inp" style="flex:1;min-width:170px;font-size:11px">
+            <button type="button" class="btn sm" onclick="importCallsContactsFile()">📥 Importar .vcf/.csv</button>
+          </div>
+          <div style="display:flex;gap:6px;margin-bottom:6px">
+            <input id="callsContactSearch" class="inp" style="flex:1;font-size:11.5px" placeholder="Buscar contacto para llamar (+1 habilitado)…" oninput="loadCeoContactsDirectory(this.value)">
+          </div>
+          <div id="callsContactsList" style="max-height:115px;overflow-y:auto;padding:6px 8px;border-radius:10px;background:var(--panel);border:1px solid var(--hair);font-size:11.5px">Cargando contactos…</div>
+        </div>
+      </div>
+
       <!-- How the Call Command Works & 1-Click Live Testing Bar -->
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px;margin-bottom:12px">
         <div style="padding:10px 12px;border-radius:12px;background:var(--inset);border:1px solid var(--hair)">
@@ -3601,6 +3636,81 @@ function readAllPendingTextsAloud() {
     pending.slice(0, 3).map((m, i) => `Mensaje ${i+1} para ${m.contact_name}: ${m.ai_draft_reply || m.message_text}`).join('. ');
   playColombianTtsText(txt);
 }
+
+window.loadCeoVoiceTraining = async function () {
+  const box = document.getElementById('voiceTrainList');
+  if (!box) return;
+  try {
+    const r = await fetch('/api/calls/training');
+    const d = await r.json();
+    const rules = (d && d.rules) || [];
+    box.innerHTML = rules.length
+      ? rules.slice(0, 15).map((x) => `<div style="margin-bottom:4px">• <span style="opacity:.7">[${escHtml(x.category)}]</span> ${escHtml(x.content)}</div>`).join('')
+      : '<span class="muted">Aún sin reglas personalizadas. Escribe abajo para educar a El Jefesito en voz y chat.</span>';
+  } catch (e) { box.textContent = 'Error cargando entrenamiento.'; }
+};
+window.sendVoiceTrainRule = async function () {
+  const inp = document.getElementById('voiceTrainInput');
+  const txt = (inp && inp.value || '').trim();
+  if (!txt) return;
+  const r = await fetch('/api/calls/training/add', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ instruction: txt, sync_telnyx: true })
+  });
+  const d = await r.json();
+  if (d.ok && inp) inp.value = '';
+  if (typeof showToast === 'function') showToast(d.ok ? '🧠 Aprendido y sincronizado con la línea IA.' : ('⚠️ ' + (d.error || 'Error')));
+  loadCeoVoiceTraining();
+};
+window.syncVoiceAiToTelnyx = async function () {
+  const r = await fetch('/api/calls/training/sync', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  const d = await r.json();
+  if (typeof showToast === 'function') showToast(d.telnyx_synced ? `✅ Línea IA actualizada (${d.rules_synced} reglas).` : ('⚠️ ' + (d.error || d.reason || 'Sin cambios')));
+};
+window.loadCeoContactsDirectory = async function (q) {
+  const box = document.getElementById('callsContactsList');
+  if (!box) return;
+  try {
+    const r = await fetch('/api/calls/contacts?q=' + encodeURIComponent(q || ''));
+    const d = await r.json();
+    const chk = document.getElementById('callsOnlyPlus1Chk');
+    if (chk && typeof d.only_us_plus1_guard === 'boolean') chk.checked = d.only_us_plus1_guard;
+    const list = (d && d.contacts) || [];
+    if (!list.length) {
+      box.innerHTML = '<span class="muted">Sin contactos importados aún. Exporta tus contactos de iPhone (.vcf) o Google (.csv) y súbelos arriba.</span>';
+      return;
+    }
+    box.innerHTML = list.slice(0, 30).map((c) => {
+      const okUs = !!c.is_us_plus1;
+      const badge = okUs ? '<span class="tag ok" style="font-size:9px">+1 OK</span>' : '<span class="tag medium" style="font-size:9px">BLOQ ≠+1</span>';
+      const btn = okUs
+        ? `<button type="button" class="btn ghost sm" style="font-size:10px;padding:2px 6px" onclick="const p=document.getElementById('callPhoneInput');if(p)p.value='${escHtml(c.phone_norm)}';if(typeof showToast==='function')showToast('📞 Número cargado: ${escHtml(c.name).replace(/'/g, '')}');">📞</button>`
+        : '';
+      return `<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:3px 0;border-bottom:1px solid var(--hair)"><span><b>${escHtml(c.name)}</b> <span class="muted">${escHtml(c.phone_norm)}</span></span><span style="display:flex;gap:4px;align-items:center">${badge}${btn}</span></div>`;
+    }).join('');
+  } catch (e) { box.textContent = 'Error cargando contactos.'; }
+};
+window.importCallsContactsFile = async function () {
+  const fi = document.getElementById('callsContactFile');
+  if (!fi || !fi.files || !fi.files[0]) { if (typeof showToast === 'function') showToast('⚠️ Selecciona un archivo .vcf o .csv'); return; }
+  const txt = await fi.files[0].text();
+  const r = await fetch('/api/calls/contacts/import', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ raw_text: txt, filename: fi.files[0].name, source: 'calls_tab' })
+  });
+  const d = await r.json();
+  if (typeof showToast === 'function') showToast(d.ok ? `✅ Importados ${d.imported} (+1: ${d.us_plus1_count}, bloqueados: ${d.non_us_count}).` : ('⚠️ ' + (d.error || 'Error')));
+  loadCeoContactsDirectory('');
+};
+window.toggleCallsPlus1Guard = async function (checked) {
+  await fetch('/api/calls/telephony_config', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ only_us_plus1: !!checked })
+  });
+  if (typeof showToast === 'function') showToast(checked ? '🛡️ Bloqueo +1 activado.' : '🌍 Bloqueo +1 desactivado.');
+  loadCeoContactsDirectory(document.getElementById('callsContactSearch')?.value || '');
+};
+setTimeout(() => { loadCeoVoiceTraining(); loadCeoContactsDirectory(''); }, 1200);
 
 /* ── AI Voice Calls, Transcripts & Decision-Making Hub (`#pane-calls`) ── */
 let _voiceCallsCache = [];
@@ -9608,7 +9718,7 @@ code,pre,.lj-kbd{font-family:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,
 })();
 </script>
 <script src="/widgets/spark-copilot.js?v=20261220l"></script>
-<script src="/widgets/clean-workspace-ui.js?v=20261220l"></script>
+<script src="/widgets/clean-workspace-ui.js?v=20261220m"></script>
 <script src="/widgets/yellow-note-and-web-skill.js?v=20261216a"></script>
 <script>
 (function(){
