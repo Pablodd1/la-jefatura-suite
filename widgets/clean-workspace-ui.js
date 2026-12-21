@@ -4389,7 +4389,7 @@
                 <strong id="ljEmailCountLbl" style="font-size:13.5px;color:var(--txt)">✉️ Correos (${filtered.length})</strong>
                 <button type="button" class="lj-mini-btn" onclick="ljRefreshCleanEmail()">🔄</button>
               </div>
-              <input class="lj-search-in" id="ljEmailSearchIn" placeholder="Buscar remitente o asunto…" value="${esc(UI_STATE.emailSearch)}">
+              <input type="search" name="lj-email-filter" autocomplete="off" class="lj-search-in" id="ljEmailSearchIn" placeholder="Buscar remitente o asunto…" value="${esc(UI_STATE.emailSearch)}">
               <div class="lj-filter-row" title="Filtrar por Proveedor de Correo">
                 <button type="button" class="lj-fpill ${UI_STATE.emailProviderFilter === "all" ? "active" : ""}" data-eprov="all">Todos (${cntProv.all})</button>
                 <button type="button" class="lj-fpill ${UI_STATE.emailProviderFilter === "gmail" ? "active" : ""}" data-eprov="gmail">Gmail (${cntProv.gmail})</button>
@@ -4443,19 +4443,20 @@
             ` : `<div class="muted" style="padding:20px">Selecciona un correo de la lista izquierda para leerlo y responder en 1 clic, o conecta otra cuenta abajo.</div>`}
 
             <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:10px">
-              <details class="lj-details-clean">
-                <summary>🔌 Conectar Cuenta (Gmail · Hotmail · Hostinger)</summary>
-                <div style="display:flex;flex-direction:column;gap:8px;margin-top:10px">
+              <details class="lj-details-clean" ontoggle="const p=this.querySelector('#ljProvPass');if(p)p.type=this.open?'password':'text'">
+                <summary>🔌 Conectar Cuenta (Gmail · Hotmail · Hostinger · Yahoo)</summary>
+                <form autocomplete="off" onsubmit="return false" style="display:flex;flex-direction:column;gap:8px;margin-top:10px">
                   <select id="ljProvSelect" class="lj-search-in">
                     <option value="hotmail">Hotmail / Outlook (outlook.office365.com)</option>
                     <option value="hostinger">Hostinger Correo Corporativo (imap.hostinger.com)</option>
+                    <option value="yahoo">Yahoo Mail (imap.mail.yahoo.com + App Password)</option>
                     <option value="gmail">Gmail (imap.gmail.com + App Password)</option>
                   </select>
-                  <input id="ljProvEmail" class="lj-search-in" placeholder="Correo (ej. gerencia@tuempresa.com)…">
-                  <input id="ljProvPass" type="password" class="lj-search-in" placeholder="Contraseña o App Password…">
+                  <input id="ljProvEmail" autocomplete="off" class="lj-search-in" placeholder="Correo (ej. gerencia@tuempresa.com)…">
+                  <input id="ljProvPass" type="text" autocomplete="new-password" class="lj-search-in" placeholder="Contraseña o App Password…">
                   <div><button type="button" class="lj-mini-btn pri" id="ljProvSaveBtn">💾 Guardar y Sincronizar Cuenta</button></div>
                   <div id="ljProvSaveMsg" class="muted" style="font-size:11.5px"></div>
-                </div>
+                </form>
               </details>
 
               <details class="lj-details-clean">
