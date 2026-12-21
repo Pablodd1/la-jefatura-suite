@@ -90,6 +90,9 @@ def save_config(payload: dict) -> dict:
             val = str(payload[k]).strip()
             if k == "app_password":
                 val = val.replace(" ", "")
+            # Never wipe an existing secret credential with an empty string
+            if not val and k in ("app_password", "client_secret", "refresh_token", "access_token") and cfg.get(k):
+                continue
             cfg[k] = val
     os.makedirs(os.path.dirname(SECRET_FILE), exist_ok=True)
     with open(SECRET_FILE, "w", encoding="utf-8") as f:
@@ -490,17 +493,18 @@ def _sendmail_strict(s, addr: str, rcpt: str, msg_str: str, label: str):
         raise SmtpAmbiguousError(f"{label} sendmail uncertain outcome: {exc}") from exc
 
 
-def send_provider_smtp(provider: str, to_addr: str, subject: str, body: str) -> str | None:
-    """Send an email via Hotmail/Outlook (STARTTLS 587) or Hostinger (SSL 465)."""
-    try:
-        import alerts_pause
-        if alerts_pause.is_email_paused():
-            return None
-    except Exception:
-        pass
+def send_provider_smtp(provider: str, to_addr: str, subject: str, body: str, manual_override: bool = False) -> str | None:
+    """Send an email via Hotmail/Outlook (STARTTLS 587), Hostinger (SSL 465), or Yahoo (SSL 465)."""
+    if not manual_override:
+        try:
+            import alerts_pause
+            if alerts_pause.is_email_paused():
+                return None
+        except Exception:
+            pass
     prov = _norm_provider(provider)
     if prov == "gmail":
-        return send_gmail_smtp(to_addr, subject, body)
+        return send_gmail_smtp(to_addr, subject, body, manual_override=manual_override)
     accounts = _load_extra_accounts()
     cfg = accounts.get(prov) or {}
     addr = (cfg.get("email_address") or "").strip()
@@ -529,14 +533,15 @@ def send_provider_smtp(provider: str, to_addr: str, subject: str, body: str) -> 
     return f"{prov}-smtp-{int(time.time() * 1000)}"
 
 
-def send_gmail_smtp(to_addr: str, subject: str, body: str) -> str | None:
+def send_gmail_smtp(to_addr: str, subject: str, body: str, manual_override: bool = False) -> str | None:
     """Sends an approved email directly from Juan's Gmail via SMTP SSL 465 if configured."""
-    try:
-        import alerts_pause
-        if alerts_pause.is_email_paused():
-            return None
-    except Exception:
-        pass
+    if not manual_override:
+        try:
+            import alerts_pause
+            if alerts_pause.is_email_paused():
+                return None
+        except Exception:
+            pass
     cfg = load_config()
     addr = cfg.get("gmail_address", "").strip()
     app_pw = cfg.get("app_password", "").replace(" ", "").strip()
@@ -568,6 +573,7 @@ def _load_extra_accounts() -> dict:
     base = {
         "hotmail": {"email_address": "", "password": "", "imap_host": "outlook.office365.com", "imap_port": 993, "smtp_host": "smtp.office365.com", "smtp_port": 587, "connected": False, "last_sync_ts": 0, "last_sync_status": "not_configured"},
         "hostinger": {"email_address": "", "password": "", "imap_host": "imap.hostinger.com", "imap_port": 993, "smtp_host": "smtp.hostinger.com", "smtp_port": 465, "connected": False, "last_sync_ts": 0, "last_sync_status": "not_configured"},
+        "yahoo": {"email_address": "", "password": "", "imap_host": "imap.mail.yahoo.com", "imap_port": 993, "smtp_host": "smtp.mail.yahoo.com", "smtp_port": 465, "connected": False, "last_sync_ts": 0, "last_sync_status": "not_configured"},
     }
     if os.path.isfile(EXTRA_ACCOUNTS_FILE):
         try:

@@ -590,6 +590,18 @@ def _dispatch_via_telnyx_sms(to_phone: str, message: str) -> dict[str, Any]:
             "delivered": False,
             "error": f"Invalid destination phone number for SMS: {to_phone!r}",
         }
+    try:
+        import voice_calls_engine
+        tel_st = voice_calls_engine.get_telephony_status()
+        if tel_st.get("only_us_plus1", True) and not voice_calls_engine.is_us_plus1_phone(digits):
+            return {
+                "provider": "telnyx_sms_v2",
+                "delivered": False,
+                "blocked_non_us": True,
+                "error": f"Bloqueo CEO (+1) activo: SMS a {digits} bloqueado por indicativo internacional.",
+            }
+    except Exception:
+        pass
     payload = json.dumps({"from": from_num, "to": digits, "text": message[:1500]}).encode("utf-8")
     req = urllib.request.Request(
         "https://api.telnyx.com/v2/messages",
@@ -654,10 +666,7 @@ def _dispatch_via_telegram_bot(to_target: str, message: str, contact_name: str =
             "errors": ["TG_BOT_TOKEN / TELEGRAM_BOT_TOKEN not set in .env"],
         }
 
-    header = "📲 *Telegram / Texto Ejecutivo — La Jefatura*\n"
-    if contact_name:
-        header += f"👤 *Para:* {contact_name}\n\n"
-    full_text = f"{header}{message}"
+    full_text = str(message or "").strip()
 
     delivered_ok = False
     last_msg_id = ""
@@ -668,8 +677,7 @@ def _dispatch_via_telegram_bot(to_target: str, message: str, contact_name: str =
     payload = json.dumps(
         {
             "chat_id": target_chat,
-            "text": full_text,
-            "parse_mode": "Markdown",
+            "text": full_text[:4000],
         }
     ).encode("utf-8")
     req = urllib.request.Request(
@@ -812,6 +820,8 @@ def process_monitored_inbound(
     message_text: str,
     company_override: str | None = None,
     chat_type_override: str | None = None,
+    strict_whitelist: bool = False,
+    group_subject: str = "",
 ) -> dict[str, Any]:
     """Process incoming Telegram or SMS message, auto-draft reply in CEO voice, and create task."""
     ensure_seeded()
@@ -992,9 +1002,8 @@ def list_messages(company=None, channel=None):
         query += " AND lower(company) LIKE ?"
         params.append(f"%{str(company).lower().split('_')[0]}%")
     if channel and channel != "all":
-        clean_ch = "telegram" if channel == "whatsapp" else channel
         query += " AND channel=?"
-        params.append(clean_ch)
+        params.append(channel)
     query += " ORDER BY ts DESC LIMIT 60"
     rows = c.execute(query, params).fetchall()
     msgs = [dict(r) for r in rows]

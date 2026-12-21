@@ -1423,7 +1423,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
         elif path == "/api/calendar/sync":
             gcal_res = None
             try:
-                gcal_res = google_workspace.sync_google_calendar()
+                gcal_res = google_workspace.sync_gmail_and_calendar(limit=10)
             except Exception:
                 gcal_res = None
             cal_res = knowledge_store.sync_calendar_integrations()
@@ -2234,6 +2234,41 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
         elif path == "/api/calls/training/sync":
             t_res = voice_calls_engine.sync_telnyx_assistant_instructions()
             self._send(200 if t_res.get("ok") else 400, t_res)
+        elif path == "/api/cameras/hikconnect_credentials":
+            hc_user = str(body.get("account") or body.get("username") or "").strip()
+            hc_pass = str(body.get("password") or "").strip()
+            if not hc_pass:
+                self._send(400, {"ok": False, "error": "Ingresa la nueva contraseña de Hik-Connect."})
+                return
+            sec_p = os.path.join(ROOT, "data", "hikconnect.secret.json")
+            cur_hc = {}
+            if os.path.isfile(sec_p):
+                try:
+                    cur_hc = json.loads(open(sec_p, encoding="utf-8").read())
+                except Exception:
+                    cur_hc = {}
+            if hc_user:
+                cur_hc["account"] = hc_user
+                cur_hc["username"] = hc_user
+            cur_hc["password"] = hc_pass
+            os.makedirs(os.path.dirname(sec_p), exist_ok=True)
+            with open(sec_p, "w", encoding="utf-8") as f:
+                json.dump(cur_hc, f, indent=2, ensure_ascii=False)
+            os.environ["HIK_PASSWORD"] = hc_pass
+            if hc_user:
+                os.environ["HIK_ACCOUNT"] = hc_user
+            cd_p = os.path.join(ROOT, "data", "hikconnect_auth_cooldown.json")
+            if os.path.isfile(cd_p):
+                try:
+                    os.remove(cd_p)
+                except Exception:
+                    pass
+            try:
+                cam_st = cameras.get_cameras_status(force_refresh=True)
+            except Exception as exc:
+                cam_st = {"ok": False, "error": str(exc)[:200]}
+            self._send(200, {"ok": True, "saved": True, "cameras_status": cam_st})
+        elif path == "/api/ceo/followups/resolve":
             self._send(200, ceo_action_brain.resolve_followup(body.get("id", "")))
         elif path == "/api/ceo/approve_inline":
             self._send(200, ceo_action_brain.approve_inline_action(

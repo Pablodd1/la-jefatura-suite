@@ -373,9 +373,13 @@ def ingest_message(chat_id: str, sender: str, text: str, kind: str = "direct",
                 '"due_date": "YYYY-MM-DD", '
                 '"followup_what": "qué se debe dar seguimiento después"}'
             )
-            ai_r = llm_router.generate_text(prompt=va_prompt, task_type="fast", json_mode=True, max_tokens=320)
-            if ai_r.get("ok") and ai_r.get("text"):
-                ai_extracted = json.loads(ai_r["text"])
+            ai_txt = llm_router.generate_text(prompt=va_prompt, max_tokens=320)
+            if isinstance(ai_txt, str) and ai_txt.strip():
+                raw_j = ai_txt.strip()
+                if "```" in raw_j:
+                    raw_j = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_j, flags=re.S).strip()
+                m_j = re.search(r"\{.*\}", raw_j, flags=re.S)
+                ai_extracted = json.loads(m_j.group(0) if m_j else raw_j)
         except Exception:
             ai_extracted = {}
 

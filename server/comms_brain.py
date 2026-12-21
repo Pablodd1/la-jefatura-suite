@@ -919,7 +919,7 @@ def _send_email_transport(to, subject, body, provider="gmail"):
         raise RuntimeError(f"email_pause_state_unreadable: {exc}") from exc
     import urllib.request
     prov = (provider or "gmail").strip().lower()
-    if prov in ("hotmail", "outlook", "hostinger"):
+    if prov in ("hotmail", "outlook", "hostinger", "yahoo"):
         try:
             import google_workspace
             if hasattr(google_workspace, "send_provider_smtp"):

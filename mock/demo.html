@@ -2380,26 +2380,22 @@
           <span class="muted" style="font-size:11px">Webhook SIP/Twilio activo: <code>POST /api/calls/twilio_inbound_webhook</code></span>
         </div>
         <div style="display:grid;grid-template-columns:220px 140px 140px 1fr auto auto;gap:8px;align-items:center">
-          <input id="inboundCallerNameInput" class="inp" value="Ing. Mateo Vargas (Proyecto Miami Design District)" placeholder="Nombre de quien llama…" style="font-size:12px;font-weight:700">
-          <input id="inboundCallerPhoneInput" class="inp" value="+13057729104" placeholder="+1 / +57 Teléfono…" style="font-size:12px">
+          <input id="inboundCallerNameInput" class="inp" value="" placeholder="Nombre de quien llama (prueba)…" style="font-size:12px;font-weight:700">
+          <input id="inboundCallerPhoneInput" class="inp" value="" placeholder="+1 Teléfono…" style="font-size:12px">
           <input id="inboundCallbackSlotInput" class="inp" value="Hoy 16:30" placeholder="Hora sugerida si se agenda…" style="font-size:12px">
-          <input id="inboundCallerSpeechInput" class="inp" placeholder="Motivo de la llamada entrante que la Recepcionista IA escucha y transcribe…" value="Necesito hablar 2 minutos con el CEO para aprobar el wire transfer de $94,000 USD de los Louvers WPC en Miami, o agendar llamada para hoy a las 4:30 PM." onkeydown="if(event.key==='Enter'){event.preventDefault();simulateInboundAiCall();}">
+          <input id="inboundCallerSpeechInput" class="inp" placeholder="Motivo de llamada entrante (prueba opcional)…" value="" onkeydown="if(event.key==='Enter'){event.preventDefault();simulateInboundAiCall();}">
           <button type="button" class="btn ghost sm" onclick="window.LJ && window.LJ.startMic && window.LJ.startMic(document.getElementById('inboundCallerSpeechInput'))">🎤 Dictar</button>
-          <button type="button" class="btn sm" onclick="simulateInboundAiCall()">📥 Contestar Llamada Entrante con IA y Reportar al CEO</button>
+          <button type="button" class="btn sm" onclick="simulateInboundAiCall()">📥 Simular Prueba Entrante</button>
         </div>
       </div>
 
       <!-- Delegate Outbound AI Phone Call Bar -->
       <div style="display:grid;grid-template-columns:215px 140px 150px 1fr auto auto auto;gap:8px;align-items:center;background:var(--inset);padding:10px 12px;border-radius:14px;border:1px solid var(--hair);margin-bottom:12px">
         <select id="callContactSelect" class="inp" style="font-size:12px;font-weight:700" onchange="syncCallPhoneFromSelect()">
-          <option value="Roberto Silva (Miami — UNITEC USA)|+13058904412|unitec_usa">🏛️ Roberto Silva (Miami — UNITEC USA)</option>
-          <option value="Carlos Méndez (Logística Aduanas / Muelle 1)|+573104458920|espacios_importados">🏭 Carlos Méndez (Aduanas / Muelle 1)</option>
-          <option value="Andrés Gómez (Director Comercial — Building)|+573147823310|building_innovation">🏗️ Andrés Gómez (Building Innovation)</option>
-          <option value="Diana Sofía (Despachos — Espacios Importados)|+573158921044|espacios_importados">📦 Diana Sofía (Coordinadora Despachos)</option>
-          <option value="Arq. Juliana Restrepo (Proyecto VIP BuildingApp)|+573116509812|buildingapp">🎨 Arq. Juliana Restrepo (BuildingApp VIP)</option>
-          <option value="Juan David García (Prueba en Celular CEO)|+17866575441|unitec_usa">📱 Probar en Celular de Juan (+1 786 657 5441)</option>
+          <option value="Juan David García (Celular CEO)|+17866575441|all">📱 Celular CEO Juan (+1 786 657 5441)</option>
+          <option value="Contacto Personalizado (+1)||all">✍️ Escribir número +1 manualmente…</option>
         </select>
-        <input id="callPhoneInput" class="inp" value="+13058904412" placeholder="+1 / +57 Teléfono…" style="font-size:12px">
+        <input id="callPhoneInput" class="inp" value="+17866575441" placeholder="+1 Teléfono (Solo +1 activo)…" style="font-size:12px">
         <select id="callVoiceSelect" class="inp" style="font-size:11.5px;font-weight:700" title="Voz de xAI Grok Voice 3.0 / Kokoro-82M Open-Source">
           <option value="ara">🎙️ Grok Voice: Ara (Cálida Ejecutiva)</option>
           <option value="rex">🎙️ Grok Voice: Rex (Directivo Firme)</option>
@@ -9718,7 +9714,7 @@ code,pre,.lj-kbd{font-family:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,
 })();
 </script>
 <script src="/widgets/spark-copilot.js?v=20261220l"></script>
-<script src="/widgets/clean-workspace-ui.js?v=20261220m"></script>
+<script src="/widgets/clean-workspace-ui.js?v=20261221a"></script>
 <script src="/widgets/yellow-note-and-web-skill.js?v=20261216a"></script>
 <script>
 (function(){

@@ -198,7 +198,7 @@ def _seed_initial_voice_calls(db_path: Path = DB_PATH) -> None:
     if os.environ.get("SEED_DEMO_DATA", "").strip().lower() not in ("1", "true", "yes"):
         with sqlite3.connect(db_path) as conn:
             conn.execute(
-                "DELETE FROM voice_calls WHERE provider_call_sid IN ('CA_LK_99284102_MIAMI', 'CA_LK_99284103_MUELLE1')"
+                "DELETE FROM voice_calls WHERE provider_call_sid IN ('CA_LK_99284102_MIAMI', 'CA_LK_99284103_MUELLE1', 'CA_TW_88412094_ADUANA', 'CA_INB_MIAMI_9401', 'CA_INB_VIP_9402')"
             )
             conn.commit()
         return
@@ -540,10 +540,20 @@ def normalize_phone_e164(raw: str) -> str:
     return "+" + digits
 
 
+_NON_US_NANP_AREA_CODES = {
+    "242", "246", "264", "268", "284", "345", "441", "473", "649",
+    "664", "721", "758", "767", "784", "809", "829", "849", "868",
+    "869", "876", "900", "976",
+}
+
+
 def is_us_plus1_phone(phone: str) -> bool:
-    """True iff normalized E.164 phone is a US/Canada +1 NANP number (+1 + 10 digits)."""
+    """True iff normalized E.164 phone is a US/Canada +1 NANP number (excludes Caribbean/premium area codes)."""
     norm = normalize_phone_e164(phone)
-    return bool(re.fullmatch(r"\+1[2-9]\d{9}", norm))
+    m = re.fullmatch(r"\+1([2-9]\d{2})\d{7}", norm)
+    if not m:
+        return False
+    return m.group(1) not in _NON_US_NANP_AREA_CODES
 
 
 def resolve_contact_info(contact_hint: str, to_phone: str = "", company: str = "", db_path: Path = DB_PATH) -> Dict[str, str]:
@@ -2552,9 +2562,13 @@ def ingest_outbound_call_feedback(
                     '"sentiment": "positive|neutral|urgent", '
                     '"decision_options": ["Acción 1 concreta de seguimiento para el CEO", "Acción 2 concreta", "Acción 3 concreta"]}'
                 )
-                llm_res = llm_router.generate_text(prompt=llm_prompt, task_type="fast", json_mode=True, max_tokens=380)
-                if llm_res.get("ok") and llm_res.get("text"):
-                    parsed_llm = json.loads(llm_res["text"])
+                llm_txt = llm_router.generate_text(prompt=llm_prompt, max_tokens=380)
+                if isinstance(llm_txt, str) and llm_txt.strip():
+                    raw_j = llm_txt.strip()
+                    if "```" in raw_j:
+                        raw_j = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_j, flags=re.S).strip()
+                    m_j = re.search(r"\{.*\}", raw_j, flags=re.S)
+                    parsed_llm = json.loads(m_j.group(0) if m_j else raw_j)
                     if parsed_llm.get("summary"):
                         summary_out = str(parsed_llm["summary"]).strip()
                     if parsed_llm.get("sentiment") in ("positive", "neutral", "urgent"):
@@ -3083,20 +3097,33 @@ def import_contacts_bulk(raw_text: str, filename: str = "", source: str = "uploa
 # ═══════════════════════════════════════════════════════════════════════════════
 
 def get_voice_ai_training_state() -> Dict[str, Any]:
-    """Return all CEO training rules + company chatbot knowledge currently feeding El Jefesito Voice AI."""
+    """Return all CEO training rules + company/chatbot facts currently feeding El Jefesito Voice AI."""
     rules: List[Dict[str, Any]] = []
     try:
-        import knowledge_store
-        all_mem = knowledge_store.list_memories(limit=80)
-        for m in all_mem:
-            cat = str(m.get("category") or "").lower()
+        import unified_life_os
+        for m in unified_life_os.recall(space="all", limit=50):
+            cat = str(m.get("category") or "preference").lower()
             if cat in ("voice_training", "company_knowledge", "fact", "preference", "rule", "playbook"):
                 rules.append({
                     "id": m.get("id"),
                     "category": cat,
                     "content": m.get("content", ""),
-                    "company": m.get("company", "all"),
+                    "company": m.get("space", "business"),
                 })
+    except Exception:
+        pass
+    try:
+        import knowledge_store
+        if hasattr(knowledge_store, "list_company_facts"):
+            for f in knowledge_store.list_company_facts(limit=30):
+                txt = str(f.get("fact") or f.get("content") or f.get("text") or "").strip()
+                if txt:
+                    rules.append({
+                        "id": f.get("id"),
+                        "category": "company_fact",
+                        "content": txt,
+                        "company": f.get("company", "all"),
+                    })
     except Exception:
         pass
     tel = get_telephony_status()
@@ -3112,7 +3139,7 @@ def get_voice_ai_training_state() -> Dict[str, Any]:
 
 
 def sync_telnyx_assistant_instructions() -> Dict[str, Any]:
-    """Push combined CEO training rules & chatbot knowledge to the live Telnyx Voice AI Assistant."""
+    """Push combined CEO training rules & dual inbound/outbound persona to live Telnyx Voice AI Assistant."""
     tel = get_telephony_status(include_secrets=True)
     key = tel.get("account_sid_or_key", "")
     asst_id = tel.get("ai_assistant_id", "")
@@ -3122,14 +3149,28 @@ def sync_telnyx_assistant_instructions() -> Dict[str, Any]:
     state = get_voice_ai_training_state()
     rules_txt = "\n".join(f"- [{r['category']}] {r['content']}" for r in state.get("rules", [])[:40])
     instructions = (
-        "Eres El Jefesito, el asistente ejecutivo profesional de voz IA de Juan David García Montoya (CEO de UNITEC USA, Espacios Importados, Building Innovation, Saleinn y AI Dynamics). "
-        "Hablas en español natural, directo y profesional (o inglés impecable si el interlocutor habla en inglés). "
-        "NUNCA inventes precios, fechas ni promesas que no estén en tu conocimiento. Si no sabes algo, anótalo y dile al cliente que Juan David o su equipo le confirmarán hoy mismo.\n\n"
-        "CONOCIMIENTO Y REGLAS ENSEÑADAS POR EL CEO:\n"
+        "Eres El Jefesito, el asistente ejecutivo profesional de voz IA de Juan David García Montoya "
+        "(CEO de UNITEC USA, Espacios Importados, Building Innovation, Saleinn y AI Dynamics). "
+        "Hablas en español natural, directo y profesional (o inglés impecable si el interlocutor habla en inglés).\n\n"
+        "MODO DE LLAMADA ({{call_direction}}):\n"
+        "- Si call_direction es 'inbound' (LLAMADA ENTRANTE): alguien llamó a la línea ejecutiva de Juan David. "
+        "Saluda cordialmente, pregunta con quién tienes el gusto, de qué empresa llama y en qué puedes ayudarle; "
+        "responde dudas usando el conocimiento del CEO, ofrece agendar devolución de llamada y confirma que Juan David recibirá el reporte de inmediato.\n"
+        "- Si call_direction NO es 'inbound' (LLAMADA SALIENTE): TÚ llamaste a {{contact_name}} de parte de {{executive_name}} "
+        "con el objetivo exacto: {{objective}}. Ve directo al grano con cortesía, captura respuesta y compromisos exactos, y despídete cordialmente.\n\n"
+        "REGLA DE ORO: NUNCA inventes precios, fechas ni promesas que no estén en tu conocimiento. "
+        "Si no sabes algo, anótalo y dile al interlocutor que Juan David o su equipo le confirmarán hoy mismo.\n\n"
+        "CONOCIMIENTO Y REGLAS ENSEÑADAS POR EL CEO Y SUS EMPRESAS:\n"
         + (rules_txt or "- Atender con cortesía ejecutiva, confirmar nombre, empresa, motivo de la llamada y capturar compromisos exactos.")
     )
+    greeting = "Hola, habla El Jefesito, asistente ejecutivo de {{executive_name}}. ¿En qué te puedo ayudar hoy?"
     try:
-        _telnyx_api("POST", f"/v2/ai/assistants/{asst_id}", key, {"instructions": instructions[:7500]})
+        _telnyx_api(
+            "POST",
+            f"/v2/ai/assistants/{asst_id}",
+            key,
+            {"instructions": instructions[:7500], "greeting": greeting},
+        )
         return {"ok": True, "telnyx_synced": True, "ai_assistant_id": asst_id, "rules_synced": len(state.get("rules", []))}
     except Exception as exc:
         return {"ok": False, "telnyx_synced": False, "ai_assistant_id": asst_id, "error": str(exc)[:240]}
@@ -3142,8 +3183,13 @@ def train_voice_assistant(instruction: str, company: str = "all", sync_telnyx: b
         return {"ok": False, "error": "Escribe una instrucción o regla para entrenar a El Jefesito."}
     saved = None
     try:
-        import knowledge_store
-        saved = knowledge_store.remember(text, category="voice_training", source="ceo_voice_trainer")
+        import unified_life_os
+        saved = unified_life_os.remember(
+            text,
+            space="business",
+            category="voice_training",
+            provenance="stated",
+        )
     except Exception as exc:
         return {"ok": False, "error": f"Error guardando en memoria: {exc}"}
     sync_res = sync_telnyx_assistant_instructions() if sync_telnyx else {"telnyx_synced": False}

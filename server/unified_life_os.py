@@ -890,21 +890,32 @@ def save_wellness_profile(payload: dict[str, Any], db_path: str | None = None) -
         ("relax_target_min", 480.0),
     ]
     parsed: dict[str, Any] = {}
-    for key, mx in specs:
-        val, ok = _opt_nonneg_float(payload.get(key), mx)
-        if not ok:
-            return {"ok": False, "error": f"invalid_{key}"}
-        parsed[key] = val
-    tr_days, ok_tr = _opt_int_range(payload.get("training_days_per_week"), 0, 7)
-    if not ok_tr:
-        return {"ok": False, "error": "invalid_training_days_per_week"}
-    parsed["training_days_per_week"] = tr_days
-    src = str(payload.get("wearable_source") or "manual").strip().lower()
-    if src not in _WEARABLE_SOURCES:
-        return {"ok": False, "error": "invalid_wearable_source"}
-    notes = str(payload.get("notes") or "").strip()[:400]
-    now = time.time()
     c = _con(db_path)
+    existing_row = c.execute("SELECT * FROM personal_wellness_profile WHERE id='default'").fetchone()
+    cur_prof = dict(existing_row) if existing_row else {}
+    for key, mx in specs:
+        if key in payload:
+            val, ok = _opt_nonneg_float(payload.get(key), mx)
+            if not ok:
+                c.close()
+                return {"ok": False, "error": f"invalid_{key}"}
+            parsed[key] = val
+        else:
+            parsed[key] = cur_prof.get(key)
+    if "training_days_per_week" in payload:
+        tr_days, ok_tr = _opt_int_range(payload.get("training_days_per_week"), 0, 7)
+        if not ok_tr:
+            c.close()
+            return {"ok": False, "error": "invalid_training_days_per_week"}
+        parsed["training_days_per_week"] = tr_days
+    else:
+        parsed["training_days_per_week"] = cur_prof.get("training_days_per_week")
+    src = str(payload.get("wearable_source") if "wearable_source" in payload else (cur_prof.get("wearable_source") or "manual")).strip().lower()
+    if src not in _WEARABLE_SOURCES:
+        c.close()
+        return {"ok": False, "error": "invalid_wearable_source"}
+    notes = str(payload.get("notes") if "notes" in payload and payload.get("notes") is not None else (cur_prof.get("notes") or "")).strip()[:400]
+    now = time.time()
     c.execute(
         """INSERT INTO personal_wellness_profile
            (id, protein_target_g, carbs_target_g, hrv_baseline_ms, sleep_target_h,
@@ -1291,7 +1302,8 @@ def sync_oura_live(oura_token: str = "", days: int = 3, db_path: str | None = No
         if vals.get("sleep_hours") is not None:
             payload["sleep_hours"] = vals["sleep_hours"]
         if vals.get("sleep_score") is not None:
-            payload["sleep_quality"] = int(vals["sleep_score"])
+            sc_raw = float(vals["sleep_score"])
+            payload["sleep_quality"] = max(1, min(10, int(round(sc_raw / 10.0)))) if sc_raw > 10 else max(1, min(10, int(round(sc_raw))))
         if vals.get("hrv_ms") is not None:
             payload["hrv_ms"] = vals["hrv_ms"]
         if len(payload) > 2:
@@ -1323,11 +1335,24 @@ def import_garmin_csv(csv_text: str, db_path: str | None = None) -> dict[str, An
         low = {str(k or "").strip().lower(): str(v or "").strip() for k, v in row.items()}
         day_raw = low.get("date") or low.get("fecha") or low.get("calendar date") or low.get("day") or ""
         m_day = re.search(r"(\d{4}-\d{2}-\d{2})", day_raw)
-        log_date = m_day.group(1) if m_day else datetime.utcnow().date().isoformat()
+        if m_day:
+            log_date = m_day.group(1)
+        else:
+            m_us = re.search(r"(\d{1,2})/(\d{1,2})/(\d{4})", day_raw)
+            log_date = f"{m_us.group(3)}-{int(m_us.group(1)):02d}-{int(m_us.group(2)):02d}" if m_us else (datetime.utcnow() - timedelta(hours=5)).date().isoformat()
         payload: dict[str, Any] = {"log_date": log_date, "notes": "Importado desde Garmin Connect CSV"}
         for k, v in low.items():
             if not v or v in ("--", "n/a", "null"):
                 continue
+            if ("sleep" in k or "sueño" in k) and ("hour" in k or "dur" in k or "time" in k or "tiempo" in k):
+                m_hm = re.search(r"(\d+)\s*h(?:\s*(\d+)\s*m)?", v, flags=re.I)
+                m_col = re.search(r"^(\d{1,2}):(\d{2})(?::\d{2})?$", v.strip())
+                if m_hm:
+                    payload["sleep_hours"] = round(float(m_hm.group(1)) + float(m_hm.group(2) or 0) / 60.0, 2)
+                    continue
+                if m_col:
+                    payload["sleep_hours"] = round(float(m_col.group(1)) + float(m_col.group(2)) / 60.0, 2)
+                    continue
             num_m = re.search(r"(\d+(?:\.\d+)?)", v)
             if not num_m:
                 continue
@@ -1335,9 +1360,14 @@ def import_garmin_csv(csv_text: str, db_path: str | None = None) -> dict[str, An
             if "hrv" in k:
                 payload["hrv_ms"] = val
             elif "sleep" in k and ("score" in k or "quality" in k or "calidad" in k):
-                payload["sleep_quality"] = int(round(val))
+                payload["sleep_quality"] = max(1, min(10, int(round(val / 10.0)))) if val > 10 else max(1, min(10, int(round(val))))
             elif ("sleep" in k or "sueño" in k) and ("hour" in k or "dur" in k or "time" in k or "tiempo" in k):
-                payload["sleep_hours"] = round(val / 60.0, 2) if val > 24 else round(val, 2)
+                if val > 1440:
+                    payload["sleep_hours"] = round(val / 3600.0, 2)
+                elif val > 24:
+                    payload["sleep_hours"] = round(val / 60.0, 2)
+                else:
+                    payload["sleep_hours"] = round(val, 2)
         if len(payload) > 2:
             log_wellness_day(payload, db_path=db_path)
             imported += 1

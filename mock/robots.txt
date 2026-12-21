@@ -1,11 +1,12 @@
 User-agent: *
 Allow: /website
-Allow: /conectar
 Allow: /llms.txt
 Allow: /sitemap.xml
 Allow: /css/
 Allow: /js/
 Allow: /assets/
+Disallow: /conectar
+Disallow: /demo.html
 Disallow: /api/
 Disallow: /admin
 
@@ -14,28 +15,28 @@ Sitemap: https://la-jefatura-portal.vercel.app/sitemap.xml
 # Explicitly allow AI Search & Answer Engines (GEO / AEO / LLMO)
 User-agent: GPTBot
 Allow: /website
-Allow: /conectar
 Allow: /llms.txt
+Disallow: /conectar
 
 User-agent: OAI-SearchBot
 Allow: /website
-Allow: /conectar
 Allow: /llms.txt
+Disallow: /conectar
 
 User-agent: ChatGPT-User
 Allow: /website
-Allow: /conectar
 Allow: /llms.txt
+Disallow: /conectar
 
 User-agent: PerplexityBot
 Allow: /website
-Allow: /conectar
 Allow: /llms.txt
+Disallow: /conectar
 
 User-agent: ClaudeBot
 Allow: /website
-Allow: /conectar
 Allow: /llms.txt
+Disallow: /conectar
 
 User-agent: Google-Extended
 Allow: /website

@@ -788,9 +788,19 @@ def _send_calendar_sms(to_phone: str, text: str) -> dict:
         if not voice_calls_engine.is_us_plus1_phone(norm):
             return {"ok": False, "skipped": True, "reason": f"Bloqueo +1: {norm} no es número +1."}
         import text_messaging
-        return text_messaging.send_telnyx_sms(norm, text)
+        return text_messaging.send_text_message(norm, text, channel="sms", contact_name="Recordatorio Calendario")
     except Exception as exc:
         return {"ok": False, "error": str(exc)[:200]}
+
+
+def _send_calendar_telegram_mirror(text: str) -> dict:
+    """Mirror 30m meeting reminder to CEO Telegram DM so delivery works even while 10DLC SMS is pending."""
+    try:
+        import text_messaging
+        chat_id = os.environ.get("TG_CEO_CHAT_ID", "7838956683").strip() or "7838956683"
+        return text_messaging._dispatch_via_telegram_bot(chat_id, text, contact_name="CEO")
+    except Exception as exc:
+        return {"delivered": False, "error": str(exc)[:160]}
 
 
 def confirm_event_attendees(eid: str, custom_message: str = "") -> dict:
@@ -821,6 +831,7 @@ def confirm_event_attendees(eid: str, custom_message: str = "") -> dict:
                     tok,
                     f"Confirmación de reunión: {ev.get('title')} ({ev.get('date')} {ev.get('time') or ''})",
                     msg,
+                    manual_override=True,
                 )
                 ok = bool(r)
                 if ok:
@@ -846,11 +857,11 @@ def confirm_event_attendees(eid: str, custom_message: str = "") -> dict:
         )
     except Exception:
         pass
-    return {"ok": True, "event_id": eid, "sent_count": sent_cnt, "total_targets": len(results), "results": results}
+    return {"ok": sent_cnt > 0, "event_id": eid, "sent_count": sent_cnt, "total_targets": len(results), "results": results}
 
 
 def send_event_30m_reminder(eid: str) -> dict:
-    """Send 30-min pre-meeting SMS reminder to the CEO and optionally auto-confirm attendees."""
+    """Send 30-min pre-meeting SMS + Telegram mirror reminder to the CEO and optionally auto-confirm attendees."""
     c = _evdb()
     row = c.execute("SELECT * FROM events WHERE id=?", (eid,)).fetchone()
     c.close()
@@ -864,31 +875,37 @@ def send_event_30m_reminder(eid: str) -> dict:
         + (f" Asistentes: {ev.get('attendees')}" if ev.get("attendees") else "")
     )
     sms_res = _send_calendar_sms(ceo_phone, sms_text)
+    tg_res = _send_calendar_telegram_mirror(sms_text)
+    delivered_any = bool(sms_res.get("ok") or tg_res.get("delivered"))
     att_res = None
     if cfg.get("auto_confirm_attendees") and ev.get("attendees") and not ev.get("attendees_confirmed"):
         att_res = confirm_event_attendees(eid)
-    if sms_res.get("ok"):
-        update_event(eid, reminder_30m_sent=1)
+    # Mark attempted/sent to prevent 60s retry storm
+    update_event(eid, reminder_30m_sent=1)
     try:
         import audit_ledger
         audit_ledger.log_event(
             "calendar", "reminder_30m_sms",
-            f"Recordatorio SMS 30m: {ev.get('title')}",
-            f"CEO {ceo_phone} · ok={sms_res.get('ok')}", "event", eid, channel="sms"
+            f"Recordatorio 30m (SMS+TG): {ev.get('title')}",
+            f"CEO {ceo_phone} · sms={sms_res.get('ok')} · tg={tg_res.get('delivered')}", "event", eid, channel="sms"
         )
     except Exception:
         pass
-    return {"ok": bool(sms_res.get("ok")), "event_id": eid, "sms": sms_res, "attendees_confirm": att_res}
+    return {"ok": delivered_any, "event_id": eid, "sms": sms_res, "telegram": tg_res, "attendees_confirm": att_res}
 
 
 def check_upcoming_30m_reminders() -> dict:
-    """Check scheduled events starting in the next 15–35 minutes and fire 30m SMS reminders automatically."""
+    """Check scheduled events starting in the next 5–35 minutes (America/New_York) and fire 30m reminders."""
     import datetime as _dt
+    try:
+        from zoneinfo import ZoneInfo
+        now = _dt.datetime.now(ZoneInfo("America/New_York")).replace(tzinfo=None)
+    except Exception:
+        now = _dt.datetime.utcnow() - _dt.timedelta(hours=5)
     cfg = get_calendar_automation_settings()
     if not cfg.get("sms_reminder_30m"):
         return {"ok": True, "checked": 0, "sent": 0, "reason": "sms_reminder_30m_disabled"}
     lead = int(cfg.get("reminder_lead_minutes") or 30)
-    now = _dt.datetime.now()
     evs = list_events()
     sent = 0
     fired = []

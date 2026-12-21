@@ -2,6 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="UTF-8">
+<meta name="robots" content="noindex, nofollow">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>Conectar La Jefatura &amp; El Jefesito · Guía en Español para Juan David (CEO)</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -291,6 +292,15 @@
       <li><b>Cámaras Wi-Fi IDEO:</b> Verifica que <code>SALÓN IDEO (BF4860946)</code> y <code>OFICINA IDEO (BF4862037)</code> tengan corriente y Wi-Fi <code>UNITECUSA</code>.</li>
       <li><b>Conteo 24/7 desde el NVR local:</b> En cualquier PC o Mac conectada a la misma red local (LAN) de los grabadores Hikvision, ejecuta <code>python3 hik_isapi_agent.py --host IP_NVR --user admin --password CLAVE --serial SERIAL --snapshots --poll-interval-sec 60</code> (o sube fotos de prueba directo en la pestaña <b>📹 Cámaras</b>).</li>
     </ol>
+    <div class="box" style="margin:8px 0">
+      <b>🔑 Actualizar Credenciales Hik-Connect (Resolver Error 1226 / Caché Antigua)</b>
+      <p style="font-size:12px;margin:4px 0 8px">Si Hik-Connect muestra caché antigua por cambio de contraseña (código <code>1226</code>), ingresa aquí tu contraseña actual de <code>il6usm</code> para reconectar las 55 cámaras en vivo al instante:</p>
+      <div class="row" style="margin-top:0">
+        <input id="inpHikUser" class="inp" style="max-width:190px" value="il6usm" placeholder="Usuario Hik-Connect…">
+        <input id="inpHikPass" type="password" class="inp" style="max-width:220px" placeholder="Nueva contraseña Hik-Connect…">
+        <button class="btn primary" type="button" onclick="saveHikConnectCreds()">💾 Guardar &amp; Reconectar</button>
+      </div>
+    </div>
     <div class="row">
       <button class="btn primary" type="button" onclick="testSection('cameras')">📹 Verificar Cámaras IDEO Ahora</button>
       <a class="btn" href="/demo.html?nosplash=1">Abrir Panel de Cámaras &amp; Visión YOLO11 ↗</a>
@@ -696,6 +706,21 @@ async function syncTelegramNow() {
   const r = await fetch('/api/telegram/sync', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ send_reply: false }) });
   const d = await r.json();
   showToast(d.ok ? `✅ Telegram al día (${d.ingested_count || 0} mensajes nuevos procesados).` : '⚠️ Error sincronizando Telegram.', !!d.ok);
+}
+
+async function saveHikConnectCreds() {
+  const account = (document.getElementById('inpHikUser')?.value || '').trim();
+  const password = (document.getElementById('inpHikPass')?.value || '').trim();
+  if (!password) { showToast('⚠️ Ingresa la contraseña actual de Hik-Connect.', false); return; }
+  showToast('⏳ Guardando credenciales Hik-Connect y reconectando cámaras…');
+  const r = await fetch('/api/cameras/hikconnect_credentials', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ account, password })
+  });
+  const d = await r.json();
+  await loadStatus();
+  const st = d.cameras_status || {};
+  showToast(d.ok && !st.cached_fallback ? '✅ Hik-Connect reconectado en vivo!' : ('⚠️ Guardado; estado: ' + (st.last_sync_error || 'revisar credenciales')), !!(d.ok && !st.cached_fallback));
 }
 
 async function confirmHotmailForward() {

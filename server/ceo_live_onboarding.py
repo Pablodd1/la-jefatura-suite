@@ -228,12 +228,15 @@ def handle_live_onboarding_save(body: Dict[str, Any]) -> Dict[str, Any]:
         gmail_address = str(body.get("gmail_address") or "juangerenciagarcia@gmail.com").strip()
         app_password = str(body.get("app_password") or "").replace(" ", "").strip()
         calendar_ical_url = str(body.get("calendar_ical_url") or "").strip()
-        google_workspace.save_config({
+        patch_g = {
             "account_owner": "Juan David García (CEO)",
             "gmail_address": gmail_address,
-            "app_password": app_password,
-            "calendar_ical_url": calendar_ical_url,
-        })
+        }
+        if app_password:
+            patch_g["app_password"] = app_password
+        if calendar_ical_url:
+            patch_g["calendar_ical_url"] = calendar_ical_url
+        google_workspace.save_config(patch_g)
         sync_res = google_workspace.sync_gmail_and_calendar(limit=6)
         return {
             "ok": True,

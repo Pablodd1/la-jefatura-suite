@@ -4777,7 +4777,7 @@
           company: m.company || "all",
           incoming: m.message_text || "",
           draft: m.ai_draft_reply || m.message_text || "",
-          status: (m.status === "sent" || m.status === "replied") ? "sent" : "pending",
+          status: (["sent", "replied", "accepted", "delivered"].includes(String(m.status || "").toLowerCase())) ? "sent" : "pending",
         });
       });
       UI_STATE.textsCache = list;
@@ -4940,15 +4940,10 @@
           return;
         }
         appBtn.disabled = true; appBtn.textContent = "Enviando…";
-        const p = sel.channel === "whatsapp"
-          ? fetch("/api/assistant/item_action", {
-              method: "POST", headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ action: "approve_send", kind: "whatsapp_reply", channel: "whatsapp", target: sel.contact, draft_text: trimmed }),
-            })
-          : fetch("/api/texts/approve_send", {
-              method: "POST", headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ id: sel.id, body: trimmed }),
-            });
+        const p = fetch("/api/texts/approve_send", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: sel.id, body: trimmed }),
+        });
         p.then(async (r) => {
           const res = await r.json().catch(() => ({}));
           const okSend = !!(r.ok && res && res.ok === true && ["sent", "accepted", "delivered"].includes(String(res.status || "").toLowerCase()));
@@ -5276,17 +5271,27 @@
           fetch("/api/calendar/confirm_attendees", {
             method: "POST", headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ id: btn.dataset.calConfirm }),
-          }).then(() => renderCleanPlannerHub());
+          }).then((r) => r.json().catch(() => ({}))).then((res) => {
+            if (typeof window.showToast === "function") {
+              window.showToast(res.ok ? `✅ Asistentes confirmados (${res.sent_count || 1}).` : `⚠️ No se pudo confirmar: ${res.error || "verifica asistentes/SMTP"}`);
+            }
+            renderCleanPlannerHub();
+          });
         };
       });
       pane.querySelectorAll("[data-cal-rem30]").forEach((btn) => {
         btn.onclick = () => {
           btn.disabled = true;
-          btn.textContent = "⏳ SMS…";
+          btn.textContent = "⏳ Enviando…";
           fetch("/api/calendar/reminder_30m", {
             method: "POST", headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ id: btn.dataset.calRem30 }),
-          }).then(() => renderCleanPlannerHub());
+          }).then((r) => r.json().catch(() => ({}))).then((res) => {
+            if (typeof window.showToast === "function") {
+              window.showToast(res.ok ? "📲 Recordatorio 30m enviado (SMS + Telegram)." : `⚠️ Error enviando recordatorio: ${res.error || "revisar canal"}`);
+            }
+            renderCleanPlannerHub();
+          });
         };
       });
 
