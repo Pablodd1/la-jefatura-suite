@@ -128,6 +128,30 @@ CREATE TABLE IF NOT EXISTS personal_wellness_reminders (
     last_done_date TEXT DEFAULT '',
     created_at REAL
 );
+
+CREATE TABLE IF NOT EXISTS personal_training_workouts (
+    id TEXT PRIMARY KEY,
+    workout_date TEXT NOT NULL,
+    start_time TEXT DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'planned',
+    source TEXT NOT NULL DEFAULT 'manual',
+    sport TEXT DEFAULT 'Training',
+    title TEXT NOT NULL,
+    planned_duration_min REAL,
+    actual_duration_min REAL,
+    distance_km REAL,
+    planned_tss REAL,
+    actual_tss REAL,
+    intensity_factor REAL,
+    avg_hr_bpm REAL,
+    max_hr_bpm REAL,
+    avg_power_w REAL,
+    calories_kcal REAL,
+    coach_notes TEXT DEFAULT '',
+    athlete_comments TEXT DEFAULT '',
+    updated_at REAL
+);
+CREATE INDEX IF NOT EXISTS ix_training_date ON personal_training_workouts(workout_date, status);
 """
 
 
@@ -786,7 +810,7 @@ def list_browser_tasks(db_path: str | None = None) -> dict[str, Any]:
 # ── 8. Personal Wellness, Baselines, Readiness & Recovery Reminders ───────────
 
 _WELLNESS_REM_KINDS = {"supplement", "training", "quiet_time", "meditation", "read", "relax", "sleep"}
-_WEARABLE_SOURCES = {"manual", "apple_health", "oura", "whoop", "garmin"}
+_WEARABLE_SOURCES = {"manual", "apple_health", "oura", "whoop", "garmin", "trainingpeaks", "garmin_trainingpeaks"}
 
 
 def _opt_nonneg_float(val: Any, max_val: float) -> tuple[float | None, bool]:
@@ -1100,6 +1124,7 @@ def get_wellness_overview(log_date: str | None = None, db_path: str | None = Non
     for r in rems_raw:
         r["done_today"] = str(r.get("last_done_date") or "") == today_str
     readiness = _compute_readiness(today_log, profile)
+    training = get_training_intelligence(today_str=today_str, readiness=readiness, profile=profile, db_path=db_path)
     return {
         "ok": True,
         "date": today_str,
@@ -1109,6 +1134,8 @@ def get_wellness_overview(log_date: str | None = None, db_path: str | None = Non
         "readiness": readiness,
         "reminders": rems_raw,
         "history_7d": hist,
+        "training": training,
+        "wearables": get_wearables_status(),
     }
 
 
@@ -1199,13 +1226,18 @@ def _load_wearables_secret() -> dict[str, Any]:
     cfg = {
         "oura_token": os.environ.get("OURA_PERSONAL_ACCESS_TOKEN", "").strip(),
         "garmin_email": os.environ.get("GARMIN_EMAIL", "").strip(),
+        "trainingpeaks_ical_url": os.environ.get("TRAININGPEAKS_ICAL_URL", "").strip(),
+        "garmin_ical_url": os.environ.get("GARMIN_ICAL_URL", "").strip(),
         "last_oura_sync": "",
         "last_garmin_import": "",
+        "last_garmin_activities_import": "",
+        "last_trainingpeaks_sync": "",
+        "last_trainingpeaks_csv_import": "",
     }
     if os.path.isfile(WEARABLES_SECRET_FILE):
         try:
             saved = json.loads(open(WEARABLES_SECRET_FILE, encoding="utf-8").read())
-            for k in ("oura_token", "garmin_email", "last_oura_sync", "last_garmin_import"):
+            for k in tuple(cfg.keys()):
                 if saved.get(k):
                     cfg[k] = str(saved[k]).strip()
         except Exception:
@@ -1227,13 +1259,24 @@ def _save_wearables_secret(updates: dict[str, Any]) -> dict[str, Any]:
 def get_wearables_status() -> dict[str, Any]:
     cfg = _load_wearables_secret()
     tok = cfg.get("oura_token", "")
+    tp_url = cfg.get("trainingpeaks_ical_url", "")
+    gm_url = cfg.get("garmin_ical_url", "")
+    tp_conn = bool(tp_url or cfg.get("last_trainingpeaks_sync") or cfg.get("last_trainingpeaks_csv_import"))
+    gm_conn = bool(gm_url or cfg.get("last_garmin_import") or cfg.get("last_garmin_activities_import"))
     return {
         "ok": True,
         "oura_connected": bool(tok),
         "oura_token_preview": (tok[:4] + "..." + tok[-4:]) if len(tok) > 10 else ("***" if tok else ""),
         "last_oura_sync": cfg.get("last_oura_sync", ""),
+        "garmin_connected": gm_conn,
+        "garmin_ical_configured": bool(gm_url),
         "garmin_email": cfg.get("garmin_email", ""),
         "last_garmin_import": cfg.get("last_garmin_import", ""),
+        "last_garmin_activities_import": cfg.get("last_garmin_activities_import", ""),
+        "trainingpeaks_connected": tp_conn,
+        "trainingpeaks_ical_configured": bool(tp_url),
+        "last_trainingpeaks_sync": cfg.get("last_trainingpeaks_sync", ""),
+        "last_trainingpeaks_csv_import": cfg.get("last_trainingpeaks_csv_import", ""),
     }
 
 
@@ -1321,25 +1364,662 @@ def sync_oura_live(oura_token: str = "", days: int = 3, db_path: str | None = No
     }
 
 
-def import_garmin_csv(csv_text: str, db_path: str | None = None) -> dict[str, Any]:
-    """Import Garmin Connect exported CSV (Sleep / HRV / Daily Summary) into personal_wellness_logs."""
+def _normalize_sport(raw_sport: str = "", title: str = "") -> str:
+    txt = f"{raw_sport or ''} {title or ''}".strip().lower()
+    if re.search(r"\b(day\s*off|rest\s*day|descanso|libre)\b", txt):
+        return "Rest"
+    if re.search(r"\b(triathlon|triatl[oó]n|brick|multisport)\b", txt):
+        return "Triathlon"
+    if re.search(r"\b(bike|biking|cycling|ciclismo|bicicleta|mtb|gravel|spin|zwift|rodillo|ruta)\b", txt):
+        return "Bike"
+    if re.search(r"\b(run|running|treadmill|trail|carrera|correr|trote|5k|10k|21k|marat[oó]n)\b", txt):
+        return "Run"
+    if re.search(r"\b(swim|swimming|open\s*water|pool|nataci[oó]n|piscina|aguas\s*abiertas)\b", txt):
+        return "Swim"
+    if re.search(r"\b(strength|weights?|gym|fuerza|pesas|crossfit|core|functional|acondicionamiento)\b", txt):
+        return "Strength"
+    if re.search(r"\b(yoga|pilates|mobility|stretch|estiramiento|movilidad)\b", txt):
+        return "Mobility"
+    if re.search(r"\b(walk|walking|hike|hiking|caminata|senderismo)\b", txt):
+        return "Walk/Hike"
+    clean = (raw_sport or "").strip().title()
+    return clean[:32] if clean else "Training"
+
+
+def _parse_duration_to_minutes(raw: str) -> float | None:
+    s = (raw or "").strip()
+    if not s or s in ("--", "null", "n/a", "0", "0:00", "00:00:00"):
+        return None
+    m_hms = re.match(r"^(\d{1,3}):(\d{2})(?::(\d{2})(?:\.\d+)?)?$", s)
+    if m_hms:
+        hh = float(m_hms.group(1))
+        mm = float(m_hms.group(2))
+        ss = float(m_hms.group(3) or 0)
+        # Note: Garmin short intervals sometimes format MM:SS.s when 2 parts; standard Activities.csv uses HH:MM:SS
+        if m_hms.group(3) is not None:
+            return round(hh * 60.0 + mm + ss / 60.0, 1)
+        return round(hh * 60.0 + mm, 1)
+    m_hm = re.search(r"(?:(\d+(?:\.\d+)?)\s*h(?:rs?|oras?)?)?\s*(?:(\d+(?:\.\d+)?)\s*m(?:in(?:s|utos?)?)?)?", s, flags=re.I)
+    if m_hm and (m_hm.group(1) or m_hm.group(2)) and re.search(r"[hm]", s, flags=re.I):
+        hh = float(m_hm.group(1) or 0)
+        mm = float(m_hm.group(2) or 0)
+        tot = round(hh * 60.0 + mm, 1)
+        return tot if tot > 0 else None
+    try:
+        num = float(re.sub(r"[^\d.]", "", s))
+        return round(num, 1) if num > 0 else None
+    except Exception:
+        return None
+
+
+def _parse_any_date(raw: str) -> tuple[str, str]:
+    """Extract (YYYY-MM-DD, HH:MM) from ISO, US MM/DD/YYYY, or iCal DTSTART strings."""
+    s = (raw or "").strip()
+    hhmm = ""
+    m_time = re.search(r"[T\s](\d{1,2}):(\d{2})", s)
+    if m_time:
+        hhmm = f"{int(m_time.group(1)):02d}:{int(m_time.group(2)):02d}"
+    m_iso = re.search(r"(\d{4})-(\d{2})-(\d{2})", s)
+    if m_iso:
+        return f"{m_iso.group(1)}-{m_iso.group(2)}-{m_iso.group(3)}", hhmm
+    m_ical = re.search(r"(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2}))?", s)
+    if m_ical:
+        if m_ical.group(4) and m_ical.group(5):
+            hhmm = f"{m_ical.group(4)}:{m_ical.group(5)}"
+        return f"{m_ical.group(1)}-{m_ical.group(2)}-{m_ical.group(3)}", hhmm
+    m_us = re.search(r"(\d{1,2})/(\d{1,2})/(\d{4})", s)
+    if m_us:
+        p1, p2, yr = int(m_us.group(1)), int(m_us.group(2)), m_us.group(3)
+        if p1 > 12:
+            return f"{yr}-{p2:02d}-{p1:02d}", hhmm
+        return f"{yr}-{p1:02d}-{p2:02d}", hhmm
+    return "", hhmm
+
+
+def _safe_float(raw: Any, max_val: float = 100000.0) -> float | None:
+    if raw is None:
+        return None
+    s = str(raw).strip().replace(",", "")
+    if not s or s.lower() in ("--", "null", "none", "n/a", "nan"):
+        return None
+    m = re.search(r"-?\d+(?:\.\d+)?", s)
+    if not m:
+        return None
+    try:
+        v = float(m.group(0))
+        if v < 0 or v > max_val or v != v:
+            return None
+        return round(v, 2)
+    except Exception:
+        return None
+
+
+def upsert_training_workout(payload: dict[str, Any], db_path: str | None = None) -> dict[str, Any]:
+    """Create or update a planned or completed workout (manual, TrainingPeaks, or Garmin)."""
+    import hashlib
+
+    if not isinstance(payload, dict):
+        return {"ok": False, "error": "invalid_payload"}
+    w_date, start_t = _parse_any_date(str(payload.get("workout_date") or payload.get("date") or ""))
+    if not w_date:
+        w_date = (datetime.utcnow() - timedelta(hours=5)).date().isoformat()
+    if payload.get("start_time"):
+        start_t = str(payload.get("start_time")).strip()[:5]
+    raw_title = str(payload.get("title") or "").strip()
+    sport = _normalize_sport(str(payload.get("sport") or ""), raw_title)
+    title = (raw_title or f"Sesión de {sport}")[:180]
+    status = str(payload.get("status") or "planned").strip().lower()
+    if status not in ("planned", "completed", "skipped"):
+        status = "planned"
+    source = str(payload.get("source") or "manual").strip().lower()[:40]
+
+    wid = str(payload.get("id") or "").strip()
+    if not wid:
+        sig = f"{source}:{w_date}:{sport}:{title.lower()}"
+        wid = "TRW-" + hashlib.sha1(sig.encode("utf-8")).hexdigest()[:12]
+
+    p_dur = _safe_float(payload.get("planned_duration_min"), 1440.0)
+    a_dur = _safe_float(payload.get("actual_duration_min"), 1440.0)
+    dist_km = _safe_float(payload.get("distance_km"), 2000.0)
+    p_tss = _safe_float(payload.get("planned_tss"), 1500.0)
+    a_tss = _safe_float(payload.get("actual_tss"), 1500.0)
+    if_val = _safe_float(payload.get("intensity_factor"), 3.0)
+    avg_hr = _safe_float(payload.get("avg_hr_bpm"), 260.0)
+    max_hr = _safe_float(payload.get("max_hr_bpm"), 260.0)
+    avg_pw = _safe_float(payload.get("avg_power_w"), 3000.0)
+    kcal = _safe_float(payload.get("calories_kcal"), 25000.0)
+    c_notes = str(payload.get("coach_notes") or "").strip()[:1200]
+    a_comm = str(payload.get("athlete_comments") or "").strip()[:600]
+
+    c = _con(db_path)
+    # Auto-pair: if we are inserting a completed Garmin/TP session and an unpaired planned session exists on same date+sport, merge!
+    existing = c.execute("SELECT * FROM personal_training_workouts WHERE id=?", (wid,)).fetchone()
+    if not existing and status == "completed" and source in ("garmin_csv", "trainingpeaks_csv", "manual"):
+        planned_match = c.execute(
+            """SELECT * FROM personal_training_workouts
+               WHERE workout_date=? AND sport=? AND status='planned'
+               ORDER BY updated_at DESC LIMIT 1""",
+            (w_date, sport),
+        ).fetchone()
+        if planned_match:
+            existing = planned_match
+            wid = str(planned_match["id"])
+
+    if existing:
+        ex = dict(existing)
+        # Never downgrade a completed workout back to planned during an iCal re-sync
+        if ex.get("status") == "completed" and status == "planned" and source.endswith("_ical"):
+            status = "completed"
+        p_dur = p_dur if p_dur is not None else ex.get("planned_duration_min")
+        a_dur = a_dur if a_dur is not None else ex.get("actual_duration_min")
+        dist_km = dist_km if dist_km is not None else ex.get("distance_km")
+        p_tss = p_tss if p_tss is not None else ex.get("planned_tss")
+        a_tss = a_tss if a_tss is not None else ex.get("actual_tss")
+        if_val = if_val if if_val is not None else ex.get("intensity_factor")
+        avg_hr = avg_hr if avg_hr is not None else ex.get("avg_hr_bpm")
+        max_hr = max_hr if max_hr is not None else ex.get("max_hr_bpm")
+        avg_pw = avg_pw if avg_pw is not None else ex.get("avg_power_w")
+        kcal = kcal if kcal is not None else ex.get("calories_kcal")
+        c_notes = c_notes or str(ex.get("coach_notes") or "")
+        a_comm = a_comm or str(ex.get("athlete_comments") or "")
+        start_t = start_t or str(ex.get("start_time") or "")
+
+    now = time.time()
+    c.execute(
+        """INSERT INTO personal_training_workouts
+           (id, workout_date, start_time, status, source, sport, title,
+            planned_duration_min, actual_duration_min, distance_km,
+            planned_tss, actual_tss, intensity_factor, avg_hr_bpm, max_hr_bpm,
+            avg_power_w, calories_kcal, coach_notes, athlete_comments, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET
+            workout_date=excluded.workout_date,
+            start_time=excluded.start_time,
+            status=excluded.status,
+            source=excluded.source,
+            sport=excluded.sport,
+            title=excluded.title,
+            planned_duration_min=excluded.planned_duration_min,
+            actual_duration_min=excluded.actual_duration_min,
+            distance_km=excluded.distance_km,
+            planned_tss=excluded.planned_tss,
+            actual_tss=excluded.actual_tss,
+            intensity_factor=excluded.intensity_factor,
+            avg_hr_bpm=excluded.avg_hr_bpm,
+            max_hr_bpm=excluded.max_hr_bpm,
+            avg_power_w=excluded.avg_power_w,
+            calories_kcal=excluded.calories_kcal,
+            coach_notes=excluded.coach_notes,
+            athlete_comments=excluded.athlete_comments,
+            updated_at=excluded.updated_at""",
+        (
+            wid, w_date, start_t, status, source, sport, title,
+            p_dur, a_dur, dist_km, p_tss, a_tss, if_val, avg_hr, max_hr,
+            avg_pw, kcal, c_notes, a_comm, now,
+        ),
+    )
+    c.commit()
+    c.close()
+    return {"ok": True, "id": wid, "workout_date": w_date, "status": status, "sport": sport, "title": title}
+
+
+def complete_training_workout(
+    workout_id: str,
+    actual_duration_min: float | None = None,
+    actual_tss: float | None = None,
+    distance_km: float | None = None,
+    db_path: str | None = None,
+) -> dict[str, Any]:
+    wid = (workout_id or "").strip()
+    if not wid:
+        return {"ok": False, "error": "id_required"}
+    c = _con(db_path)
+    row = c.execute("SELECT * FROM personal_training_workouts WHERE id=?", (wid,)).fetchone()
+    if not row:
+        c.close()
+        return {"ok": False, "error": "workout_not_found"}
+    ex = dict(row)
+    new_st = "planned" if ex.get("status") == "completed" and actual_duration_min is None else "completed"
+    a_dur = actual_duration_min if actual_duration_min is not None else (ex.get("actual_duration_min") or ex.get("planned_duration_min"))
+    a_tss = actual_tss if actual_tss is not None else (ex.get("actual_tss") or ex.get("planned_tss"))
+    dist = distance_km if distance_km is not None else ex.get("distance_km")
+    c.execute(
+        """UPDATE personal_training_workouts
+           SET status=?, actual_duration_min=?, actual_tss=?, distance_km=?, updated_at=?
+           WHERE id=?""",
+        (new_st, a_dur if new_st == "completed" else None, a_tss if new_st == "completed" else None, dist, time.time(), wid),
+    )
+    c.commit()
+    c.close()
+    return {"ok": True, "id": wid, "status": new_st}
+
+
+def delete_training_workout(workout_id: str, db_path: str | None = None) -> dict[str, Any]:
+    wid = (workout_id or "").strip()
+    if not wid:
+        return {"ok": False, "error": "id_required"}
+    c = _con(db_path)
+    cur = c.execute("DELETE FROM personal_training_workouts WHERE id=?", (wid,))
+    c.commit()
+    c.close()
+    return {"ok": cur.rowcount > 0, "id": wid}
+
+
+def sync_training_ical(
+    ical_url: str = "",
+    provider: str = "trainingpeaks",
+    db_path: str | None = None,
+) -> dict[str, Any]:
+    """Fetch & parse live TrainingPeaks (webcal:// or https://) or Garmin Calendar iCal feed into personal_training_workouts."""
+    import hashlib
+    import ipaddress
+    import socket
+    import urllib.parse
+    import urllib.request
+
+    prov = "garmin" if str(provider or "").strip().lower() == "garmin" else "trainingpeaks"
+    sec_key = "garmin_ical_url" if prov == "garmin" else "trainingpeaks_ical_url"
+    sync_key = "last_garmin_activities_import" if prov == "garmin" else "last_trainingpeaks_sync"
+    cfg = _load_wearables_secret()
+    raw_url = (ical_url or "").strip() or cfg.get(sec_key, "")
+    if not raw_url:
+        return {
+            "ok": False,
+            "error": "Pega tu enlace Calendar Sync (webcal:// o https://) de TrainingPeaks o Garmin Connect.",
+        }
+    norm_url = re.sub(r"^webcals?://", "https://", raw_url, flags=re.I)
+    parsed = urllib.parse.urlparse(norm_url)
+    if parsed.scheme not in ("https", "http") or not parsed.hostname:
+        return {"ok": False, "error": "URL iCal inválida (debe iniciar con webcal:// o https://)."}
+    host_low = parsed.hostname.lower()
+    if host_low in ("localhost", "0.0.0.0") or host_low.endswith(".local"):
+        return {"ok": False, "error": "Host local no permitido por seguridad."}
+    try:
+        for info in socket.getaddrinfo(parsed.hostname, None):
+            ip_obj = ipaddress.ip_address(info[4][0])
+            if ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local:
+                return {"ok": False, "error": "IP privada bloqueada por seguridad."}
+    except Exception as exc:
+        return {"ok": False, "error": f"No se pudo resolver el servidor del calendario: {exc}"}
+
+    req = urllib.request.Request(
+        norm_url,
+        headers={"User-Agent": "LaJefatura-ElJefesito-TrainingSync/2.0", "Accept": "text/calendar,text/plain,*/*"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            ics_raw = resp.read().decode("utf-8", errors="replace")
+    except Exception as exc:
+        return {"ok": False, "error": f"No se pudo descargar el calendario iCal de {prov.title()}: {exc}"}
+
+    if "BEGIN:VCALENDAR" not in ics_raw:
+        return {"ok": False, "error": "El enlace no devolvió un archivo iCal (.ics) válido."}
+
+    if ical_url and ical_url.strip():
+        _save_wearables_secret({sec_key: norm_url})
+        cur_src = (get_wellness_overview(db_path=db_path).get("profile") or {}).get("wearable_source") or "manual"
+        new_src = "garmin_trainingpeaks" if cur_src in ("garmin", "trainingpeaks", "garmin_trainingpeaks") and cur_src != prov else prov
+        if new_src in _WEARABLE_SOURCES:
+            save_wellness_profile({"wearable_source": new_src}, db_path=db_path)
+
+    # Unfold RFC-5545 folded lines
+    unfolded = re.sub(r"\r?\n[ \t]", "", ics_raw)
+    blocks = re.findall(r"BEGIN:VEVENT(.*?)END:VEVENT", unfolded, flags=re.S)
+    count = 0
+    for blk in blocks:
+        fields: dict[str, str] = {}
+        for ln in blk.splitlines():
+            if ":" not in ln:
+                continue
+            k_part, v_part = ln.split(":", 1)
+            k_base = k_part.split(";", 1)[0].strip().upper()
+            if k_base in ("UID", "SUMMARY", "DESCRIPTION", "DTSTART", "DTEND"):
+                fields[k_base] = v_part.strip()
+        summary = (
+            fields.get("SUMMARY", "")
+            .replace("\\n", " ")
+            .replace("\\,", ",")
+            .replace("\\;", ";")
+            .strip()
+        )
+        desc = (
+            fields.get("DESCRIPTION", "")
+            .replace("\\n", "\n")
+            .replace("\\,", ",")
+            .replace("\\;", ";")
+            .strip()
+        )
+        dt_start = fields.get("DTSTART", "")
+        if not summary or not dt_start:
+            continue
+        w_date, start_t = _parse_any_date(dt_start)
+        if not w_date:
+            continue
+        sport_raw = ""
+        clean_title = summary
+        if ":" in summary:
+            maybe_sp, rest = summary.split(":", 1)
+            if len(maybe_sp.strip()) <= 24:
+                sport_raw = maybe_sp.strip()
+                clean_title = rest.strip() or summary
+        sport = _normalize_sport(sport_raw, summary)
+        p_dur = _parse_duration_to_minutes(summary) or _parse_duration_to_minutes(desc)
+        m_tss = re.search(r"(\d+(?:\.\d+)?)\s*tss|tss\s*[:=]?\s*(\d+(?:\.\d+)?)", f"{summary}\n{desc}", flags=re.I)
+        p_tss = float(m_tss.group(1) or m_tss.group(2)) if m_tss else None
+        m_if = re.search(r"\bIF\s*[:=]\s*(\d\.\d+)", f"{summary}\n{desc}")
+        if_val = float(m_if.group(1)) if m_if else None
+        m_km = re.search(r"(\d+(?:\.\d+)?)\s*km\b", f"{summary}\n{desc}", flags=re.I)
+        dist_km = float(m_km.group(1)) if m_km else None
+
+        uid_raw = fields.get("UID") or f"{prov}:{w_date}:{summary}"
+        wid = "TRW-" + hashlib.sha1(f"{prov}:{uid_raw}".encode("utf-8")).hexdigest()[:12]
+        upsert_training_workout(
+            {
+                "id": wid,
+                "workout_date": w_date,
+                "start_time": start_t,
+                "status": "planned",
+                "source": f"{prov}_ical",
+                "sport": sport,
+                "title": clean_title,
+                "planned_duration_min": p_dur,
+                "distance_km": dist_km,
+                "planned_tss": p_tss,
+                "intensity_factor": if_val,
+                "coach_notes": desc[:1100],
+            },
+            db_path=db_path,
+        )
+        count += 1
+
+    now_iso = datetime.utcnow().isoformat(timespec="seconds") + "Z"
+    _save_wearables_secret({sync_key: now_iso})
+    return {
+        "ok": True,
+        "provider": prov,
+        "workouts_synced": count,
+        "synced_at": now_iso,
+        "wellness": get_wellness_overview(db_path=db_path),
+    }
+
+
+def import_trainingpeaks_csv(csv_text: str, db_path: str | None = None) -> dict[str, Any]:
+    """Import TrainingPeaks Workout Summary CSV (both Planned & Completed workouts with TSS, IF, HR, Power & Coach Notes)."""
     import csv
     import io
 
-    txt = (csv_text or "").strip()
+    txt = (csv_text or "").lstrip("\ufeff").strip()
     if not txt:
-        return {"ok": False, "error": "Pega o sube un archivo CSV exportado desde Garmin Connect."}
+        return {"ok": False, "error": "Sube el archivo CSV exportado desde TrainingPeaks (Settings → Export Data → Workout Summary)."}
     reader = csv.DictReader(io.StringIO(txt))
-    imported = 0
+    planned_cnt = 0
+    completed_cnt = 0
+    for row in reader:
+        low = {re.sub(r"[^a-z0-9]", "", str(k or "").lower()): str(v or "").strip() for k, v in row.items()}
+        day_raw = low.get("workoutday") or low.get("date") or low.get("fecha") or low.get("day") or ""
+        w_date, start_t = _parse_any_date(day_raw)
+        if not w_date:
+            continue
+        if low.get("time") or low.get("starttime"):
+            _, t_override = _parse_any_date("2026-01-01 " + (low.get("time") or low.get("starttime") or ""))
+            if t_override:
+                start_t = t_override
+        sport_raw = low.get("workouttype") or low.get("sport") or low.get("type") or ""
+        title_raw = low.get("title") or low.get("workoutname") or sport_raw or "Entrenamiento TrainingPeaks"
+        sport = _normalize_sport(sport_raw, title_raw)
+
+        # TrainingPeaks exports PlannedDuration and TotalTimeInHours in decimal hours
+        p_hrs = _safe_float(low.get("plannedduration"), 48.0)
+        a_hrs = _safe_float(low.get("totaltimeinhours") or low.get("actualduration"), 48.0)
+        p_dur = round(p_hrs * 60.0, 1) if p_hrs is not None else _parse_duration_to_minutes(low.get("plannedtime") or "")
+        a_dur = round(a_hrs * 60.0, 1) if a_hrs is not None else _parse_duration_to_minutes(low.get("actualtime") or "")
+
+        dist_m = _safe_float(low.get("distanceinmeters") or low.get("planneddistanceinmeters"), 1_000_000.0)
+        dist_km = round(dist_m / 1000.0, 2) if dist_m is not None and dist_m > 0 else _safe_float(low.get("distancekm") or low.get("distance"), 2000.0)
+
+        p_tss = _safe_float(low.get("plannedtss"), 1500.0)
+        a_tss = _safe_float(low.get("tss") or low.get("actualtss"), 1500.0)
+        if_val = _safe_float(low.get("if") or low.get("plannedif") or low.get("intensityfactor"), 3.0)
+        avg_hr = _safe_float(low.get("heartrateaverage") or low.get("avghr"), 260.0)
+        max_hr = _safe_float(low.get("heartratemax") or low.get("maxhr"), 260.0)
+        avg_pw = _safe_float(low.get("poweraverage") or low.get("avgpower"), 3000.0)
+        kcal = _safe_float(low.get("energy") or low.get("calories"), 25000.0)
+
+        desc_parts = [p for p in (low.get("workoutdescription"), low.get("coachcomments")) if p]
+        coach_notes = " | ".join(desc_parts)[:1100]
+        ath_comm = (low.get("athletecomments") or "")[:600]
+
+        is_done = bool((a_dur and a_dur > 0) or (a_tss and a_tss > 0) or (avg_hr and avg_hr > 0))
+        st = "completed" if is_done else "planned"
+        upsert_training_workout(
+            {
+                "workout_date": w_date,
+                "start_time": start_t,
+                "status": st,
+                "source": "trainingpeaks_csv",
+                "sport": sport,
+                "title": title_raw,
+                "planned_duration_min": p_dur,
+                "actual_duration_min": a_dur if is_done else None,
+                "distance_km": dist_km,
+                "planned_tss": p_tss,
+                "actual_tss": a_tss if is_done else None,
+                "intensity_factor": if_val,
+                "avg_hr_bpm": avg_hr,
+                "max_hr_bpm": max_hr,
+                "avg_power_w": avg_pw,
+                "calories_kcal": kcal,
+                "coach_notes": coach_notes,
+                "athlete_comments": ath_comm,
+            },
+            db_path=db_path,
+        )
+        if is_done:
+            completed_cnt += 1
+        else:
+            planned_cnt += 1
+
+    total = planned_cnt + completed_cnt
+    if total > 0:
+        now_iso = datetime.utcnow().isoformat(timespec="seconds") + "Z"
+        _save_wearables_secret({"last_trainingpeaks_csv_import": now_iso})
+        cur_src = (get_wellness_overview(db_path=db_path).get("profile") or {}).get("wearable_source") or "manual"
+        new_src = "garmin_trainingpeaks" if cur_src in ("garmin", "garmin_trainingpeaks") else "trainingpeaks"
+        save_wellness_profile({"wearable_source": new_src}, db_path=db_path)
+    return {
+        "ok": total > 0,
+        "provider": "trainingpeaks",
+        "total_imported": total,
+        "planned_imported": planned_cnt,
+        "completed_imported": completed_cnt,
+        "error": "" if total > 0 else "No se detectaron columnas de TrainingPeaks (ej. WorkoutDay, WorkoutType, Title, PlannedDuration, TotalTimeInHours, TSS).",
+        "wellness": get_wellness_overview(db_path=db_path),
+    }
+
+
+def get_training_intelligence(
+    today_str: str | None = None,
+    readiness: dict[str, Any] | None = None,
+    profile: dict[str, Any] | None = None,
+    db_path: str | None = None,
+) -> dict[str, Any]:
+    """Compute completed vs planned Garmin + TrainingPeaks training intelligence & Readiness crossover."""
+    t_str = (today_str or (datetime.utcnow() - timedelta(hours=5)).date().isoformat()).strip()
+    try:
+        t_dt = datetime.strptime(t_str, "%Y-%m-%d").date()
+    except Exception:
+        t_dt = datetime.utcnow().date()
+        t_str = t_dt.isoformat()
+    past_7_str = (t_dt - timedelta(days=6)).isoformat()
+    next_7_str = (t_dt + timedelta(days=7)).isoformat()
+
+    c = _con(db_path)
+    today_rows = [dict(r) for r in c.execute(
+        "SELECT * FROM personal_training_workouts WHERE workout_date=? ORDER BY CASE status WHEN 'planned' THEN 0 ELSE 1 END, start_time ASC",
+        (t_str,),
+    ).fetchall()]
+    upcoming_rows = [dict(r) for r in c.execute(
+        "SELECT * FROM personal_training_workouts WHERE workout_date>=? AND workout_date<=? AND status='planned' ORDER BY workout_date ASC, start_time ASC LIMIT 16",
+        (t_str, next_7_str),
+    ).fetchall()]
+    recent_completed = [dict(r) for r in c.execute(
+        "SELECT * FROM personal_training_workouts WHERE status='completed' ORDER BY workout_date DESC, updated_at DESC LIMIT 14",
+    ).fetchall()]
+    window_7d = [dict(r) for r in c.execute(
+        "SELECT * FROM personal_training_workouts WHERE workout_date>=? AND workout_date<=?",
+        (past_7_str, t_str),
+    ).fetchall()]
+    c.close()
+
+    comp_7d = [w for w in window_7d if w.get("status") == "completed" and w.get("sport") != "Rest"]
+    plan_window_7d = [w for w in window_7d if w.get("sport") != "Rest" and (w.get("planned_duration_min") or w.get("status") == "planned")]
+    comp_min = round(sum(float(w.get("actual_duration_min") or w.get("planned_duration_min") or 0.0) for w in comp_7d), 1)
+    plan_min = round(sum(float(w.get("planned_duration_min") or w.get("actual_duration_min") or 0.0) for w in plan_window_7d), 1)
+    dist_7d = round(sum(float(w.get("distance_km") or 0.0) for w in comp_7d), 1)
+    tss_7d = round(sum(float(w.get("actual_tss") or w.get("planned_tss") or 0.0) for w in comp_7d), 1)
+    plan_tss_7d = round(sum(float(w.get("planned_tss") or 0.0) for w in plan_window_7d), 1)
+    hrs_list = [float(w["avg_hr_bpm"]) for w in comp_7d if w.get("avg_hr_bpm")]
+    avg_hr_7d = int(round(sum(hrs_list) / len(hrs_list))) if hrs_list else None
+
+    sports_bk: dict[str, int] = {}
+    for w in comp_7d:
+        sp = str(w.get("sport") or "Training")
+        sports_bk[sp] = sports_bk.get(sp, 0) + 1
+
+    if plan_min > 0:
+        compliance_pct: int | None = int(round((comp_min / plan_min) * 100.0))
+    elif len(plan_window_7d) > 0:
+        compliance_pct = int(round((len(comp_7d) / len(plan_window_7d)) * 100.0))
+    else:
+        compliance_pct = None
+
+    # Executive Readiness x Today's Planned Workout Recommendation
+    r_score = (readiness or {}).get("score")
+    today_active = [w for w in today_rows if w.get("sport") != "Rest"]
+    today_pending = [w for w in today_active if w.get("status") != "completed"]
+    today_done = [w for w in today_active if w.get("status") == "completed"]
+    today_plan_min = sum(float(w.get("planned_duration_min") or w.get("actual_duration_min") or 0.0) for w in today_active)
+    today_plan_tss = sum(float(w.get("planned_tss") or w.get("actual_tss") or 0.0) for w in today_active)
+    high_load_today = today_plan_min >= 75 or today_plan_tss >= 75
+
+    if not today_rows and not recent_completed and not upcoming_rows:
+        coach_brief_es = "Conecta tu enlace iCal o CSV de TrainingPeaks y Garmin para que El Jefesito cruce tu carga realizada, tu plan de la semana y tu Readiness diario."
+        decision_band = "setup"
+    elif not today_active:
+        coach_brief_es = (
+            f"Hoy no tienes sesión exigente programada (día de recuperación o libre). Acumulas {len(comp_7d)} sesiones ({round(comp_min/60.0, 1)}h · {int(tss_7d)} TSS) en los últimos 7 días."
+        )
+        decision_band = "rest"
+    elif not today_pending and today_done:
+        done_titles = " + ".join(f"{w['sport']} ({w['title']})" for w in today_done[:2])
+        rd_note = f" · Readiness {r_score}/100" if r_score is not None else ""
+        fuel_done = " Prioriza proteína post-entreno y reposición de carbohidratos." if high_load_today else " Prioriza hidratación y proteína de recuperación."
+        coach_brief_es = f"✅ Entrenamiento de hoy cumplido: {done_titles} ({int(today_plan_min)} min{rd_note}).{fuel_done}"
+        decision_band = "green"
+    else:
+        titles_today = " + ".join(f"{w['sport']} ({w['title']})" for w in today_pending[:2])
+        fuel_tip = " Día de carga alta: prioriza tu meta completa de carbohidratos e hidratación." if high_load_today else ""
+        if r_score is None:
+            coach_brief_es = f"Hoy pendiente en tu plan: {titles_today} ({int(today_plan_min)} min). Registra sueño/HRV (Oura o Garmin) para activar el semáforo de intensidad.{fuel_tip}"
+            decision_band = "neutral"
+        elif r_score >= 80:
+            coach_brief_es = f"🟢 Luz verde ({r_score}/100): tu recuperación soporta al 100% la sesión pendiente de hoy ({titles_today}).{fuel_tip}"
+            decision_band = "green"
+        elif r_score >= 60:
+            coach_brief_es = f"🟡 Readiness estable ({r_score}/100): ejecuta {titles_today} respetando zonas prescritas sin sobrepasar vatios/pulso.{fuel_tip}"
+            decision_band = "amber"
+        else:
+            coach_brief_es = f"🟠 Readiness bajo ({r_score}/100): considera reducir intensidad de {titles_today} a Zona 2 regenerativa o acortar volumen 25%."
+            decision_band = "caution"
+
+    return {
+        "today_workouts": today_rows,
+        "upcoming_7d": upcoming_rows,
+        "recent_completed": recent_completed,
+        "summary_7d": {
+            "completed_sessions": len(comp_7d),
+            "planned_sessions": len(plan_window_7d),
+            "completed_minutes": comp_min,
+            "completed_hours": round(comp_min / 60.0, 1),
+            "planned_minutes": plan_min,
+            "distance_km": dist_7d,
+            "tss_completed": tss_7d,
+            "tss_planned": plan_tss_7d,
+            "avg_hr_bpm": avg_hr_7d,
+            "compliance_pct": compliance_pct,
+            "sports_breakdown": sports_bk,
+        },
+        "decision_band": decision_band,
+        "coach_brief_es": coach_brief_es,
+    }
+
+
+def import_garmin_csv(csv_text: str, db_path: str | None = None) -> dict[str, Any]:
+    """Import Garmin Connect exported CSV: supports BOTH Activities.csv (completed workouts) AND Sleep/HRV summary CSVs."""
+    import csv
+    import io
+
+    txt = (csv_text or "").lstrip("\ufeff").strip()
+    if not txt:
+        return {"ok": False, "error": "Pega o sube un archivo CSV exportado desde Garmin Connect (Activities.csv o Sueño/HRV)."}
+    reader = csv.DictReader(io.StringIO(txt))
+    imported_wellness = 0
+    imported_activities = 0
+
     for row in reader:
         low = {str(k or "").strip().lower(): str(v or "").strip() for k, v in row.items()}
         day_raw = low.get("date") or low.get("fecha") or low.get("calendar date") or low.get("day") or ""
-        m_day = re.search(r"(\d{4}-\d{2}-\d{2})", day_raw)
-        if m_day:
-            log_date = m_day.group(1)
-        else:
-            m_us = re.search(r"(\d{1,2})/(\d{1,2})/(\d{4})", day_raw)
-            log_date = f"{m_us.group(3)}-{int(m_us.group(1)):02d}-{int(m_us.group(2)):02d}" if m_us else (datetime.utcnow() - timedelta(hours=5)).date().isoformat()
+        log_date, start_t = _parse_any_date(day_raw)
+        if not log_date:
+            log_date = (datetime.utcnow() - timedelta(hours=5)).date().isoformat()
+
+        # Branch A: Garmin Connect Activities.csv (completed workouts)
+        act_type = low.get("activity type") or low.get("tipo de actividad") or low.get("deporte") or ""
+        if act_type:
+            sport = _normalize_sport(act_type, low.get("title") or low.get("título") or "")
+            title = (low.get("title") or low.get("título") or act_type).strip()
+            dur_min = (
+                _parse_duration_to_minutes(low.get("time") or "")
+                or _parse_duration_to_minutes(low.get("moving time") or "")
+                or _parse_duration_to_minutes(low.get("tiempo") or "")
+                or _parse_duration_to_minutes(low.get("elapsed time") or "")
+            )
+            dist_raw = _safe_float(low.get("distance") or low.get("distancia"), 500000.0)
+            # Garmin Swim distance is usually exported in meters/yards (e.g., 2,500) whereas Run/Bike is km/mi
+            dist_km = round(dist_raw / 1000.0, 2) if (dist_raw and sport == "Swim" and dist_raw > 50) else dist_raw
+            avg_hr = _safe_float(low.get("avg hr") or low.get("frecuencia cardíaca media") or low.get("fc media"), 260.0)
+            max_hr = _safe_float(low.get("max hr") or low.get("fc máxima"), 260.0)
+            kcal = _safe_float(low.get("calories") or low.get("calorías"), 25000.0)
+            avg_pw = _safe_float(
+                low.get("avg power") or low.get("normalized power® (np®)") or low.get("normalized power (np)") or low.get("potencia media"),
+                3000.0,
+            )
+            tss_val = _safe_float(
+                low.get("training stress score®") or low.get("training stress score") or low.get("tss®") or low.get("tss"),
+                1500.0,
+            )
+            upsert_training_workout(
+                {
+                    "workout_date": log_date,
+                    "start_time": start_t,
+                    "status": "completed",
+                    "source": "garmin_csv",
+                    "sport": sport,
+                    "title": title,
+                    "actual_duration_min": dur_min,
+                    "distance_km": dist_km,
+                    "actual_tss": tss_val,
+                    "avg_hr_bpm": avg_hr,
+                    "max_hr_bpm": max_hr,
+                    "avg_power_w": avg_pw,
+                    "calories_kcal": kcal,
+                },
+                db_path=db_path,
+            )
+            imported_activities += 1
+            continue
+
+        # Branch B: Garmin Sleep / HRV / Daily Wellness CSV
         payload: dict[str, Any] = {"log_date": log_date, "notes": "Importado desde Garmin Connect CSV"}
         for k, v in low.items():
             if not v or v in ("--", "n/a", "null"):
@@ -1370,16 +2050,26 @@ def import_garmin_csv(csv_text: str, db_path: str | None = None) -> dict[str, An
                     payload["sleep_hours"] = round(val, 2)
         if len(payload) > 2:
             log_wellness_day(payload, db_path=db_path)
-            imported += 1
+            imported_wellness += 1
 
-    if imported:
+    total = imported_wellness + imported_activities
+    if total:
         now_iso = datetime.utcnow().isoformat(timespec="seconds") + "Z"
-        _save_wearables_secret({"last_garmin_import": now_iso})
-        save_wellness_profile({"wearable_source": "garmin"}, db_path=db_path)
+        sec_upd: dict[str, Any] = {}
+        if imported_wellness:
+            sec_upd["last_garmin_import"] = now_iso
+        if imported_activities:
+            sec_upd["last_garmin_activities_import"] = now_iso
+        _save_wearables_secret(sec_upd)
+        cur_src = (get_wellness_overview(db_path=db_path).get("profile") or {}).get("wearable_source") or "manual"
+        new_src = "garmin_trainingpeaks" if cur_src in ("trainingpeaks", "garmin_trainingpeaks") else "garmin"
+        save_wellness_profile({"wearable_source": new_src}, db_path=db_path)
     return {
-        "ok": imported > 0,
+        "ok": total > 0,
         "provider": "garmin",
-        "days_imported": imported,
-        "error": "" if imported > 0 else "No se detectaron columnas de sueño/HRV en el CSV. Usa columnas como Date, Sleep Hours, Sleep Score, HRV.",
+        "days_imported": imported_wellness,
+        "activities_imported": imported_activities,
+        "total_imported": total,
+        "error": "" if total > 0 else "No se detectaron columnas de Actividades (Activity Type, Date, Time, Distance, Avg HR) ni Sueño/HRV en el CSV.",
         "wellness": get_wellness_overview(db_path=db_path),
     }

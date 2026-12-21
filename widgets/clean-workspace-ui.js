@@ -2835,7 +2835,7 @@
 
   function renderPersonalLifePane(host) {
     const expectedView = "co:personal";
-    host.innerHTML = `<div class="lj-focus-shell"><div class="muted">Cargando Vida Privada, Memoria Ejecutiva Temporal, Contactos VIP y Cola de Portales…</div></div>`;
+    host.innerHTML = `<div class="lj-focus-shell"><div class="muted">Cargando Vida Privada · Garmin &amp; TrainingPeaks (Realizado vs. Planificado), Readiness, Macros y Memoria…</div></div>`;
     fetch("/api/os/space?space=all")
       .then((r) => r.json())
       .then((sp) => {
@@ -2850,45 +2850,210 @@
         const wToday = well.today || {};
         const wRead = well.readiness || {};
         const wRems = well.reminders || [];
+        const tr = well.training || {};
+        const trSum = tr.summary_7d || {};
+        const trToday = tr.today_workouts || [];
+        const trUpcoming = tr.upcoming_7d || [];
+        const trCompleted = tr.recent_completed || [];
+        const wr = well.wearables || {};
         const mems = (sp && sp.memories) || [];
-        const gk = (sp && sp.email_gatekeeper && sp.email_gatekeeper.counts) || {};
         const brw = ((sp && sp.browser_tasks && sp.browser_tasks.items) || []);
         const fmtNum = (v, u) => (v !== null && v !== undefined && v !== "" ? `${v}${u}` : "N/D");
         const wReadVal = wRead.score !== null && wRead.score !== undefined ? `${wRead.score}/100` : "N/D";
-        const wReadSub = (wRead.basis && wRead.basis.length) ? `${wRead.label_es || ""} · ${wRead.basis.join(" · ")}` : "Registra sueño o HRV abajo";
+        const wReadSub = (wRead.basis && wRead.basis.length) ? `${wRead.label_es || ""} · ${wRead.basis.join(" · ")}` : "Conecta Oura/Garmin o registra sueño y HRV";
         const wProtTxt = `${fmtNum(wToday.protein_g, "g")} / ${fmtNum(wProf.protein_target_g, "g")}`;
         const wCarbTxt = `${fmtNum(wToday.carbs_g, "g")} / ${fmtNum(wProf.carbs_target_g, "g")}`;
         const wCalmSub = `Quiet/Med ${fmtNum(wToday.quiet_meditation_min, "m")} · Leer ${fmtNum(wToday.read_min, "m")} · Relax ${fmtNum(wToday.relax_min, "m")}`;
         const remKindLbl = { supplement: "💊 Suplemento", training: "🏋️ Entreno", quiet_time: "🤫 Quiet Time", meditation: "🧘 Meditación", read: "📖 Lectura", relax: "🛋️ Relax", sleep: "🌙 Sueño" };
+        const sportIcon = (s) => {
+          const map = { Bike: "🚴 Ciclismo", Run: "🏃 Running", Swim: "🏊 Natación", Strength: "🏋️ Fuerza", Triathlon: "🏅 Triatlón", Mobility: "🧘 Movilidad", "Walk/Hike": "🥾 Caminata", Rest: "🛋️ Descanso" };
+          return map[s] || `⚡ ${s || "Entreno"}`;
+        };
+        const fmtDur = (m) => {
+          if (m == null || m === "") return "";
+          const n = Math.round(Number(m));
+          if (!n) return "";
+          return n >= 60 ? `${Math.floor(n / 60)}h ${n % 60 ? (n % 60) + "m" : ""}`.trim() : `${n} min`;
+        };
+        const todayPlanStr = trToday.length
+          ? trToday.map((w) => `${sportIcon(w.sport).split(" ")[0]} ${w.title}${w.planned_duration_min ? " (" + fmtDur(w.planned_duration_min) + ")" : ""}`).join(" · ")
+          : "Sin sesión hoy";
+        const todayPlanSub = trToday.length
+          ? trToday.map((w) => `${w.status === "completed" ? "✅ Cumplido" : "📅 Planificado"}${w.planned_tss ? " · " + Math.round(w.planned_tss) + " TSS" : ""}`).join(" · ")
+          : "Sincroniza TrainingPeaks iCal/CSV o agrega abajo";
+        const compPctStr = trSum.compliance_pct != null ? `${trSum.compliance_pct}%` : "N/D";
+        const sportsBkKeys = Object.keys(trSum.sports_breakdown || {});
+        const sportsBkStr = sportsBkKeys.length
+          ? sportsBkKeys.map((k) => `${sportIcon(k).split(" ")[0]} ${k}: ${trSum.sports_breakdown[k]}`).join(" · ")
+          : "Sin sesiones 7d";
+        const coachBorder = tr.decision_band === "green" ? "var(--ok)" : (tr.decision_band === "caution" ? "#dc2626" : "var(--acc)");
 
         host.innerHTML = `
           <div class="lj-focus-shell">
-            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:14px">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:10px">
               <div>
-                <h2 style="margin:0;font-size:20px;font-weight:900;color:var(--txt)">🏡 Vida Privada · Memoria Ejecutiva &amp; Portales (OS v2)</h2>
-                <div class="muted" style="font-size:12.5px;margin-top:3px">Espacio aislado del portafolio empresarial: tareas privadas, CRM personal/familiar, memoria temporal (Personal + Empresas) y cola Mode C de automatización web.</div>
+                <h2 style="margin:0;font-size:20px;font-weight:900;color:var(--txt)">🏡 Vida Privada del CEO · Entrenamiento (Garmin + TrainingPeaks), Salud &amp; Asuntos Personales</h2>
+                <div class="muted" style="font-size:12.5px;margin-top:3px">Tu centro personal 100% separado de las 5 empresas: entiende <b>qué entrenaste</b>, <b>qué tienes planificado</b>, tu <b>recuperación real (Sueño/HRV)</b>, nutrición y agenda privada.</div>
               </div>
               <div style="display:flex;gap:7px;flex-wrap:wrap">
-                <a class="lj-mini-btn pri" href="/api/calendar.ics?space=all" target="_blank" style="text-decoration:none">📲 Calendario .ics (Todo)</a>
-                <a class="lj-mini-btn" href="/api/calendar.ics?space=personal" target="_blank" style="text-decoration:none">🏡 .ics Personal</a>
-                <a class="lj-mini-btn" href="/api/calendar.ics?space=business" target="_blank" style="text-decoration:none">🏢 .ics Empresas</a>
+                <a class="lj-mini-btn pri" href="/conectar#wellnessBaselines" target="_blank" style="text-decoration:none">🔌 Conectar Garmin / TrainingPeaks / Oura</a>
+                <a class="lj-mini-btn" href="/api/calendar.ics?space=personal" target="_blank" style="text-decoration:none">🏡 Calendario .ics Personal</a>
+                <button type="button" class="lj-mini-btn" onclick="ljSetWorkspaceView('home')">← Home</button>
               </div>
             </div>
 
-            <div class="lj-kpi-row">
-              <div class="lj-kpi-box"><div class="k-lbl">Readiness (Sueño + HRV)</div><div class="k-val">${esc(wReadVal)}</div><div class="k-sub">${esc(wReadSub)}</div></div>
-              <div class="lj-kpi-box"><div class="k-lbl">HRV &amp; Sueño Hoy</div><div class="k-val">${esc(fmtNum(wToday.hrv_ms, " ms"))}</div><div class="k-sub">Sueño ${esc(fmtNum(wToday.sleep_hours, "h"))} · Base ${esc(fmtNum(wProf.hrv_baseline_ms, " ms"))}</div></div>
-              <div class="lj-kpi-box"><div class="k-lbl">Proteína · Carbs</div><div class="k-val">${esc(fmtNum(wToday.protein_g, "g"))} · ${esc(fmtNum(wToday.carbs_g, "g"))}</div><div class="k-sub">P ${esc(wProtTxt)} · C ${esc(wCarbTxt)}</div></div>
-              <div class="lj-kpi-box"><div class="k-lbl">Calma · Tareas Privadas</div><div class="k-val">${pCnt.pending_tasks || 0} pend.</div><div class="k-sub">${esc(wCalmSub)}</div></div>
+            <!-- GUÍA CLARA DE 4 PILARES: QUÉ HACE VIDA PRIVADA POR JUAN -->
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(225px,1fr));gap:10px;margin-bottom:4px">
+              <div class="lj-subcard" style="padding:11px 13px;gap:4px;border-left:3px solid var(--acc)">
+                <div style="font-size:12.5px;font-weight:900;color:var(--txt)">1️⃣ ⌚ Garmin + 📈 TrainingPeaks</div>
+                <div class="muted" style="font-size:11.5px;line-height:1.42">Lee <b>lo que ya entrenaste</b> (horas, km, pulso, vatios, TSS) y <b>tu plan de hoy y los próximos 7 días</b> (series y notas del coach), midiendo tu <b>% de cumplimiento</b>.</div>
+              </div>
+              <div class="lj-subcard" style="padding:11px 13px;gap:4px;border-left:3px solid var(--ok)">
+                <div style="font-size:12.5px;font-weight:900;color:var(--txt)">2️⃣ 🔋 Semáforo Readiness × Carga</div>
+                <div class="muted" style="font-size:11.5px;line-height:1.42">Cruza tu <b>Sueño + HRV</b> contra el entrenamiento prescrito hoy para decirte si tienes <b>luz verde</b> para series fuertes o conviene bajar a Zona 2.</div>
+              </div>
+              <div class="lj-subcard" style="padding:11px 13px;gap:4px;border-left:3px solid #0284c7">
+                <div style="font-size:12.5px;font-weight:900;color:var(--txt)">3️⃣ 🥩 Combustible, Suplementos &amp; Calma</div>
+                <div class="muted" style="font-size:11.5px;line-height:1.42">Ajusta <b>carbohidratos y proteína</b> según la carga TSS del día, más checklist con hora para suplementos, meditación/quiet time y lectura.</div>
+              </div>
+              <div class="lj-subcard" style="padding:11px 13px;gap:4px;border-left:3px solid #7c3aed">
+                <div style="font-size:12.5px;font-weight:900;color:var(--txt)">4️⃣ 🛡️ Protección de Agenda &amp; Familia</div>
+                <div class="muted" style="font-size:11.5px;line-height:1.42">Guarda reglas privadas en memoria (ej. <i>«No agendar llamadas en mis bloques de ciclismo»</i>), tareas de casa/salud y contactos familiares/médicos VIP.</div>
+              </div>
             </div>
 
-            <div class="lj-subcard" style="margin-top:12px;display:flex;flex-direction:column;gap:10px">
+            <!-- KPI TOP ROW -->
+            <div class="lj-kpi-row">
+              <div class="lj-kpi-box"><div class="k-lbl">🔋 Readiness (Sueño + HRV)</div><div class="k-val">${esc(wReadVal)}</div><div class="k-sub">${esc(wReadSub)}</div></div>
+              <div class="lj-kpi-box"><div class="k-lbl">📅 Entrenamiento Hoy</div><div class="k-val" style="font-size:18px">${esc(todayPlanStr)}</div><div class="k-sub">${esc(todayPlanSub)}</div></div>
+              <div class="lj-kpi-box"><div class="k-lbl">✅ Entrenado (7 Días)</div><div class="k-val">${trSum.completed_sessions || 0} ses · ${trSum.completed_hours || 0}h</div><div class="k-sub">${trSum.distance_km || 0} km · ${Math.round(trSum.tss_completed || 0)} TSS${trSum.avg_hr_bpm ? " · " + trSum.avg_hr_bpm + " bpm" : ""}</div></div>
+              <div class="lj-kpi-box"><div class="k-lbl">🎯 Cumplimiento Plan vs. Hecho</div><div class="k-val">${esc(compPctStr)}</div><div class="k-sub">${esc(sportsBkStr)}</div></div>
+            </div>
+
+            <!-- CENTRO GARMIN + TRAININGPEAKS (HECHO VS PLANIFICADO) -->
+            <div class="lj-subcard" style="display:flex;flex-direction:column;gap:11px;border-left:4px solid ${coachBorder}">
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap">
+                <div>
+                  <h4 style="margin:0;font-size:15px">🏃‍♂️ Centro de Entrenamiento CEO · Garmin Connect &amp; TrainingPeaks (Realizado vs. Planificado)</h4>
+                  <div style="font-size:12.5px;color:var(--txt);margin-top:4px;font-weight:700">${esc(tr.coach_brief_es || "")}</div>
+                </div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+                  <span class="lj-sem ${wr.trainingpeaks_connected ? "ok" : "warn"}">📈 TrainingPeaks: ${wr.trainingpeaks_connected ? "CONECTADO" : "PENDIENTE"}</span>
+                  <span class="lj-sem ${wr.garmin_connected ? "ok" : "warn"}">⌚ Garmin: ${wr.garmin_connected ? "CONECTADO" : "PENDIENTE"}</span>
+                  <span class="lj-sem ${wr.oura_connected ? "ok" : "warn"}">💍 Oura: ${wr.oura_connected ? "CONECTADO" : "OPCIONAL"}</span>
+                </div>
+              </div>
+
+              <details class="lj-details-clean" ${(!wr.trainingpeaks_connected && !wr.garmin_connected) ? "open" : ""}>
+                <summary>🔌 Conectar o Actualizar Garmin Connect + TrainingPeaks + Oura Aquí Mismo (Sin salir de esta pestaña)</summary>
+                <div style="display:flex;flex-direction:column;gap:9px;margin-top:10px;font-size:12px">
+                  <div style="color:var(--txt2);line-height:1.45">
+                    • <b>Tip Puente Garmin ↔ TrainingPeaks:</b> Si tu reloj Garmin ya sube tus entrenos a TrainingPeaks, al conectar TrainingPeaks (enlace Calendar Sync + Workout Summary CSV) El Jefesito ve automáticamente <b>tus entrenos planificados por el coach y tus sesiones reales registradas por Garmin</b>.
+                  </div>
+                  <div style="display:flex;gap:7px;flex-wrap:wrap;align-items:center">
+                    <b style="min-width:195px">📈 1. TrainingPeaks Plan en Vivo (iCal):</b>
+                    <input id="ljVpTpIcalIn" class="lj-search-in" style="flex:1;min-width:230px" placeholder="Pega tu URL Calendar Sync (webcal://app.trainingpeaks.com/ical/…)">
+                    <button type="button" class="lj-mini-btn pri" id="ljVpTpIcalBtn">🔄 Sincronizar Plan TP</button>
+                    <a href="https://app.trainingpeaks.com" target="_blank" rel="noopener" class="lj-mini-btn" style="text-decoration:none">Abrir TrainingPeaks ↗</a>
+                  </div>
+                  <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+                    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+                      <b>📈 2. TrainingPeaks CSV (Hechos + Plan):</b>
+                      <input id="ljVpTpCsvIn" type="file" accept=".csv,text/csv" class="lj-search-in" style="max-width:220px;padding:4px">
+                      <button type="button" class="lj-mini-btn pri" id="ljVpTpCsvBtn">Importar TP CSV</button>
+                    </div>
+                    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+                      <b>⌚ 3. Garmin CSV (Activities.csv / Sueño):</b>
+                      <input id="ljVpGarminCsvIn" type="file" accept=".csv,text/csv" class="lj-search-in" style="max-width:220px;padding:4px">
+                      <button type="button" class="lj-mini-btn" id="ljVpGarminCsvBtn">Importar Garmin CSV</button>
+                    </div>
+                  </div>
+                  <div id="ljVpSyncMsg" style="display:none;padding:7px 10px;border-radius:8px;background:var(--panel);border:1px solid var(--acc);font-weight:700"></div>
+                </div>
+              </details>
+
+              <div class="lj-two-col">
+                <div style="background:var(--panel);border:1px solid var(--hair);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:8px">
+                  <div style="display:flex;justify-content:space-between;align-items:center">
+                    <b style="font-size:13px;color:var(--txt)">📅 Entrenamientos Planificados (Hoy y Próximos 7 Días · ${trUpcoming.length})</b>
+                    <span class="muted" style="font-size:11px">TrainingPeaks / Plan</span>
+                  </div>
+                  ${trUpcoming.length ? trUpcoming.map((w) => `
+                    <div class="lj-task-row" style="flex-direction:column;align-items:stretch;gap:4px">
+                      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                        <div>
+                          <span class="lj-time-chip">${esc(w.workout_date)}${w.start_time ? " · " + esc(w.start_time) : ""}</span>
+                          <b style="font-size:12.5px;margin-left:6px">${esc(sportIcon(w.sport))} · ${esc(w.title)}</b>
+                        </div>
+                        <div style="display:flex;gap:5px;align-items:center">
+                          ${w.planned_duration_min ? `<span class="lj-sem warn" style="font-size:9px">${esc(fmtDur(w.planned_duration_min))}</span>` : ""}
+                          ${w.planned_tss ? `<span class="lj-sem ok" style="font-size:9px">${Math.round(w.planned_tss)} TSS</span>` : ""}
+                          <button type="button" class="lj-mini-btn pri" style="padding:3px 8px;font-size:11px" data-trw-done="${esc(w.id)}" title="Marcar sesión como realizada">✓ Hecho</button>
+                          <button type="button" class="lj-del-x" data-trw-del="${esc(w.id)}" title="Quitar">✕</button>
+                        </div>
+                      </div>
+                      ${w.coach_notes ? `<div class="muted" style="font-size:11.5px;line-height:1.4;white-space:pre-line">${esc(String(w.coach_notes).slice(0, 220))}</div>` : ""}
+                    </div>`).join("") : `<div class="muted" style="font-size:12px;line-height:1.45">Sin sesiones planificadas cargadas todavía (cero datos falsos). Pega arriba tu enlace <b>TrainingPeaks Calendar Sync</b>, sube tu CSV o planifica una sesión abajo.</div>`}
+                </div>
+
+                <div style="background:var(--panel);border:1px solid var(--hair);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:8px">
+                  <div style="display:flex;justify-content:space-between;align-items:center">
+                    <b style="font-size:13px;color:var(--txt)">✅ Entrenamientos Realizados (${trCompleted.length})</b>
+                    <span class="muted" style="font-size:11px">Garmin / TrainingPeaks</span>
+                  </div>
+                  ${trCompleted.length ? trCompleted.slice(0, 8).map((w) => {
+                    const durDone = w.actual_duration_min || w.planned_duration_min;
+                    const vsPlan = (w.actual_duration_min && w.planned_duration_min)
+                      ? ` (${Math.round((w.actual_duration_min / w.planned_duration_min) * 100)}% del plan ${fmtDur(w.planned_duration_min)})`
+                      : "";
+                    const metrics = [
+                      durDone ? fmtDur(durDone) + vsPlan : "",
+                      w.distance_km ? `${w.distance_km} km` : "",
+                      w.avg_hr_bpm ? `FC ${Math.round(w.avg_hr_bpm)} bpm` : "",
+                      w.avg_power_w ? `${Math.round(w.avg_power_w)} W` : "",
+                      (w.actual_tss || w.planned_tss) ? `${Math.round(w.actual_tss || w.planned_tss)} TSS` : "",
+                    ].filter(Boolean).join(" · ");
+                    return `
+                    <div class="lj-task-row" style="justify-content:space-between;align-items:center;flex-wrap:wrap">
+                      <div style="flex:1;min-width:190px">
+                        <div style="font-size:12.5px;font-weight:800;color:var(--txt)">${esc(sportIcon(w.sport))} · ${esc(w.title)}</div>
+                        <div class="muted" style="font-size:11px;margin-top:2px">${esc(w.workout_date)} · ${esc(metrics || "Completado")} · <span style="text-transform:uppercase">${esc(String(w.source || "manual").replace(/_/g, " "))}</span></div>
+                      </div>
+                      <button type="button" class="lj-del-x" data-trw-del="${esc(w.id)}" title="Eliminar registro">✕</button>
+                    </div>`;
+                  }).join("") : `<div class="muted" style="font-size:12px;line-height:1.45">Sin entrenamientos realizados importados aún. Sube <b>Activities.csv</b> de Garmin Connect, <b>Workout Summary.csv</b> de TrainingPeaks o registra uno abajo.</div>`}
+                </div>
+              </div>
+
+              <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding-top:6px;border-top:1px solid var(--hair)">
+                <select id="ljTrwStatus" class="lj-search-in" style="width:132px">
+                  <option value="planned">📅 Planificar</option>
+                  <option value="completed">✅ Ya Realizado</option>
+                </select>
+                <select id="ljTrwSport" class="lj-search-in" style="width:132px">
+                  <option value="Bike">🚴 Ciclismo</option>
+                  <option value="Run">🏃 Running</option>
+                  <option value="Swim">🏊 Natación</option>
+                  <option value="Strength">🏋️ Fuerza / Gym</option>
+                  <option value="Triathlon">🏅 Triatlón / Brick</option>
+                  <option value="Mobility">🧘 Movilidad</option>
+                </select>
+                <input id="ljTrwDate" type="date" class="lj-search-in" style="width:136px" value="${esc(well.date || new Date().toISOString().slice(0, 10))}">
+                <input id="ljTrwTitle" class="lj-search-in" style="flex:1;min-width:170px" placeholder="Sesión (ej. Fondo Zona 2 / Series 4x8m umbral)…">
+                <input id="ljTrwMin" type="number" min="1" step="1" class="lj-search-in" style="width:92px" placeholder="Minutos">
+                <input id="ljTrwKm" type="number" min="0" step="0.1" class="lj-search-in" style="width:85px" placeholder="Km">
+                <input id="ljTrwTss" type="number" min="0" step="1" class="lj-search-in" style="width:82px" placeholder="TSS">
+                <button type="button" class="lj-mini-btn pri" id="ljTrwAddBtn">+ Guardar Entreno</button>
+              </div>
+            </div>
+
+            <div class="lj-subcard" style="margin-top:4px;display:flex;flex-direction:column;gap:10px">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
                 <div>
-                  <h4 style="margin:0">⚡ Bienestar Personal Minimalista · Macros, HRV, Readiness &amp; Descanso</h4>
-                  <div class="muted" style="font-size:11.5px;margin-top:2px">${well.has_baseline ? `Baselines activos (${esc((wProf.wearable_source || "manual").toUpperCase())}) · Meta Sueño ${esc(fmtNum(wProf.sleep_target_h, "h"))} · Quiet ${esc(fmtNum(wProf.quiet_time_target_min, "m"))} · Leer ${esc(fmtNum(wProf.read_target_min, "m"))} · Relax ${esc(fmtNum(wProf.relax_target_min, "m"))}` : "Aún sin baselines guardados — configúralos en Conexiones para personalizar tu Readiness."}</div>
+                  <h4 style="margin:0">🥩 Macros del Día, HRV, Sueño, Hábitos de Calma &amp; Suplementos (${esc(wProtTxt)} Prot · ${esc(wCarbTxt)} Carbs)</h4>
+                  <div class="muted" style="font-size:11.5px;margin-top:2px">${well.has_baseline ? `Baselines activos (${esc((wProf.wearable_source || "manual").toUpperCase())}) · Meta Sueño ${esc(fmtNum(wProf.sleep_target_h, "h"))} · Quiet ${esc(fmtNum(wProf.quiet_time_target_min, "m"))} · Leer ${esc(fmtNum(wProf.read_target_min, "m"))} · Relax ${esc(fmtNum(wProf.relax_target_min, "m"))}` : "Configura tus metas base de Proteína, Carbs, HRV y Sueño en Conexiones para personalizar tu semáforo."}</div>
                 </div>
-                <a class="lj-mini-btn" href="/conectar#wellnessBaselines" target="_blank" style="text-decoration:none">⚙️ Baselines en Conexiones ↗</a>
+                <a class="lj-mini-btn" href="/conectar#wellnessBaselines" target="_blank" style="text-decoration:none">⚙️ Editar Metas Base ↗</a>
               </div>
               <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:6px">
                 <input id="ljWlProt" type="number" step="1" min="0" class="lj-search-in" value="${wToday.protein_g ?? ""}" placeholder="Proteína (g)">
@@ -2910,7 +3075,7 @@
                   <option value="relax">🛋️ Relax</option>
                   <option value="sleep">🌙 Sueño</option>
                 </select>
-                <input id="ljWlRemTitle" class="lj-search-in" style="flex:1;min-width:160px" placeholder="Ej. Magnesio + Creatina / Fuerza 45 min / Meditar 15 min…">
+                <input id="ljWlRemTitle" class="lj-search-in" style="flex:1;min-width:160px" placeholder="Ej. Magnesio + Creatina / Electrolitos pre-bici / Meditar 15 min…">
                 <input id="ljWlRemTime" type="time" class="lj-search-in" style="width:105px" value="07:30">
                 <button type="button" class="lj-mini-btn pri" id="ljWlRemAddBtn">+ Recordatorio</button>
               </div>
@@ -2923,7 +3088,7 @@
                       <div class="muted" style="font-size:11px">${r.time_hhmm ? esc(r.time_hhmm) + " · " : ""}${esc(r.days || "daily")}${r.dosage_or_notes ? " · " + esc(r.dosage_or_notes) : ""}</div>
                     </div>
                     <button type="button" class="lj-del-x" data-wl-rem-del="${esc(r.id)}" title="Eliminar">✕</button>
-                  </div>`).join("") : `<div class="muted" style="font-size:12px">Sin recordatorios de suplementos, entreno o descanso aún. Agrégalos arriba o desde Conexiones.</div>`}
+                  </div>`).join("") : `<div class="muted" style="font-size:12px">Sin recordatorios de suplementos, entreno o descanso aún. Agrégalos arriba.</div>`}
               </div>
             </div>
 
@@ -3015,6 +3180,115 @@
         `;
 
         const wlSaveBtn = document.getElementById("ljWlSaveBtn");
+        const showVpMsg = (txt, ok = true) => {
+          const mEl = document.getElementById("ljVpSyncMsg");
+          if (!mEl) return;
+          mEl.style.display = "block";
+          mEl.style.borderColor = ok ? "var(--ok)" : "#dc2626";
+          mEl.textContent = txt;
+        };
+        const tpIcalBtn = document.getElementById("ljVpTpIcalBtn");
+        if (tpIcalBtn) {
+          tpIcalBtn.onclick = () => {
+            const url = (document.getElementById("ljVpTpIcalIn")?.value || "").trim();
+            tpIcalBtn.disabled = true;
+            showVpMsg("⏳ Sincronizando plan de entrenamiento desde TrainingPeaks…");
+            fetch("/api/os/wellness/trainingpeaks_ical", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ ical_url: url, provider: "trainingpeaks" }),
+            }).then((r) => r.json()).then((res) => {
+              if (res && res.ok) renderPersonalLifePane(host);
+              else showVpMsg("⚠️ " + ((res && res.error) || "Verifica el enlace webcal:// o .ics"), false);
+            }).finally(() => { tpIcalBtn.disabled = false; });
+          };
+        }
+        const tpCsvBtn = document.getElementById("ljVpTpCsvBtn");
+        if (tpCsvBtn) {
+          tpCsvBtn.onclick = async () => {
+            const fi = document.getElementById("ljVpTpCsvIn");
+            if (!fi || !fi.files || !fi.files[0]) { showVpMsg("⚠️ Selecciona tu CSV Workout Summary de TrainingPeaks.", false); return; }
+            tpCsvBtn.disabled = true;
+            const csv_text = await fi.files[0].text();
+            fetch("/api/os/wellness/trainingpeaks_import", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ csv_text }),
+            }).then((r) => r.json()).then((res) => {
+              if (res && res.ok) renderPersonalLifePane(host);
+              else showVpMsg("⚠️ " + ((res && res.error) || "CSV inválido"), false);
+            }).finally(() => { tpCsvBtn.disabled = false; });
+          };
+        }
+        const gmCsvBtn = document.getElementById("ljVpGarminCsvBtn");
+        if (gmCsvBtn) {
+          gmCsvBtn.onclick = async () => {
+            const fi = document.getElementById("ljVpGarminCsvIn");
+            if (!fi || !fi.files || !fi.files[0]) { showVpMsg("⚠️ Selecciona tu CSV de Garmin Connect (Activities.csv o Sueño/HRV).", false); return; }
+            gmCsvBtn.disabled = true;
+            const csv_text = await fi.files[0].text();
+            fetch("/api/os/wellness/garmin_import", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ csv_text }),
+            }).then((r) => r.json()).then((res) => {
+              if (res && res.ok) renderPersonalLifePane(host);
+              else showVpMsg("⚠️ " + ((res && res.error) || "CSV inválido"), false);
+            }).finally(() => { gmCsvBtn.disabled = false; });
+          };
+        }
+        const trwAddBtn = document.getElementById("ljTrwAddBtn");
+        if (trwAddBtn) {
+          trwAddBtn.onclick = () => {
+            const status = document.getElementById("ljTrwStatus")?.value || "planned";
+            const sport = document.getElementById("ljTrwSport")?.value || "Bike";
+            const workout_date = document.getElementById("ljTrwDate")?.value || "";
+            const title = (document.getElementById("ljTrwTitle")?.value || "").trim();
+            const mins = (document.getElementById("ljTrwMin")?.value || "").trim();
+            const km = (document.getElementById("ljTrwKm")?.value || "").trim();
+            const tss = (document.getElementById("ljTrwTss")?.value || "").trim();
+            if (!title) return;
+            const payload = {
+              action: "upsert",
+              status,
+              sport,
+              workout_date,
+              title,
+              source: "manual",
+              distance_km: km === "" ? null : Number(km),
+            };
+            if (status === "completed") {
+              payload.actual_duration_min = mins === "" ? null : Number(mins);
+              payload.actual_tss = tss === "" ? null : Number(tss);
+            } else {
+              payload.planned_duration_min = mins === "" ? null : Number(mins);
+              payload.planned_tss = tss === "" ? null : Number(tss);
+            }
+            fetch("/api/os/wellness/training_workout", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(payload),
+            }).then(() => renderPersonalLifePane(host));
+          };
+        }
+        host.querySelectorAll("[data-trw-done]").forEach((b) => {
+          b.onclick = () => {
+            fetch("/api/os/wellness/training_workout", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "complete", id: b.dataset.trwDone }),
+            }).then(() => renderPersonalLifePane(host));
+          };
+        });
+        host.querySelectorAll("[data-trw-del]").forEach((b) => {
+          b.onclick = () => {
+            fetch("/api/os/wellness/training_workout", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "delete", id: b.dataset.trwDel }),
+            }).then(() => renderPersonalLifePane(host));
+          };
+        });
         if (wlSaveBtn) wlSaveBtn.onclick = () => {
           const numOrNull = (id) => { const v = (document.getElementById(id)?.value || "").trim(); return v === "" ? null : Number(v); };
           fetch("/api/os/wellness/log", {
@@ -3145,11 +3419,19 @@
           } else if (c.action_type === "whatsapp_pair") {
             inlineTools = `
               <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
-                <input id="ljConnWaPhoneIn" class="lj-search-in" style="width:170px" value="${esc(c.phone_default || "17866575441")}" placeholder="+17866575441">
-                <button type="button" class="lj-mini-btn pri" id="ljConnWaPairBtn">🔑 Generar Código 8 Dígitos</button>
-                <a href="${esc(c.link || "/conectar")}" target="_blank" rel="noopener" class="lj-mini-btn" style="text-decoration:none">📱 Abrir Escáner QR (/conectar)</a>
+                <input id="ljConnWaPhoneIn" class="lj-search-in" style="width:165px" value="${esc(c.phone_default || "17866575441")}" placeholder="17866575441">
+                <button type="button" class="lj-mini-btn pri" id="ljConnWaPairBtn">📲 Generar QR + Código 8 Letras</button>
+                <button type="button" class="lj-mini-btn" id="ljConnWaGroupsBtn">👥 Ver &amp; Elegir Grupos</button>
+                <a href="/conectar#whatsappGroupsSetup" target="_blank" rel="noopener" class="lj-mini-btn" style="text-decoration:none">🔗 Guía Completa (/conectar)</a>
               </div>
-              <div id="ljConnWaPairOut" style="display:none;margin-top:6px;padding:8px 10px;border-radius:8px;background:var(--panel);border:1px solid var(--acc);font-size:12px;font-weight:800"></div>`;
+              <div id="ljConnWaPairOut" style="display:none;margin-top:6px;padding:10px 12px;border-radius:10px;background:var(--panel);border:1px solid var(--acc);font-size:12px"></div>
+              <div id="ljConnWaGroupsBox" style="display:none;margin-top:6px;padding:10px 12px;border-radius:10px;background:var(--panel);border:1px solid var(--hair);font-size:12px"></div>`;
+          } else if (c.action_type === "open_personal") {
+            inlineTools = `
+              <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+                <button type="button" class="lj-mini-btn pri" onclick="ljSetWorkspaceView('co:personal')">🏡 Abrir Vida Privada (Garmin + TrainingPeaks)</button>
+                <a href="/conectar#wellnessBaselines" target="_blank" rel="noopener" class="lj-mini-btn" style="text-decoration:none">⚙️ Configurar en /conectar</a>
+              </div>`;
           } else if (c.action_type === "hotmail_forward") {
             inlineTools = `
               <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
@@ -3241,6 +3523,89 @@
           };
         }
 
+        const loadInlineWaGroups = () => {
+          const gBox = document.getElementById("ljConnWaGroupsBox");
+          if (!gBox) return;
+          gBox.style.display = "block";
+          fetch("/api/whatsapp/bridge_status")
+            .then((r) => r.json())
+            .then((d) => {
+              const md = (d && d.multidevice_bridge) || {};
+              const groups = md.groups_discovered || [];
+              const wl = (d && d.watchlist) || [];
+              const qVal = (document.getElementById("ljInlineWaFilter")?.value || "").toLowerCase();
+              const compVal = document.getElementById("ljInlineWaComp")?.value || "all";
+              const shown = groups.filter((g) => !qVal || String(g.name || g.chat_id || "").toLowerCase().includes(qVal));
+              gBox.innerHTML = `
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px">
+                  <b>👥 Seleccionar Grupos de WhatsApp (${wl.length} activos · ${groups.length} detectados)</b>
+                  <div style="display:flex;gap:5px;flex-wrap:wrap">
+                    <input id="ljInlineWaFilter" class="lj-search-in" style="width:165px;padding:4px 8px;font-size:11.5px" value="${esc(qVal)}" placeholder="🔍 Filtrar grupo…">
+                    <select id="ljInlineWaComp" class="lj-search-in" style="width:145px;padding:4px 8px;font-size:11.5px">
+                      <option value="all" ${compVal === "all" ? "selected" : ""}>Todas / CEO</option>
+                      <option value="unitec" ${compVal === "unitec" ? "selected" : ""}>UNITEC USA</option>
+                      <option value="espacios" ${compVal === "espacios" ? "selected" : ""}>Espacios Imp.</option>
+                      <option value="building" ${compVal === "building" ? "selected" : ""}>Building App</option>
+                      <option value="saleinn" ${compVal === "saleinn" ? "selected" : ""}>Saleinn / Nexus</option>
+                    </select>
+                  </div>
+                </div>
+                ${shown.length ? `<div style="max-height:210px;overflow:auto;display:flex;flex-direction:column;gap:5px">` + shown.map((g) => `
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:5px 8px;border-radius:8px;background:var(--inset);border:1px solid var(--hair)">
+                    <div><b>👥 ${esc(g.name || g.chat_id)}</b> <span class="muted">(${g.participants_count || 0})</span></div>
+                    <button type="button" class="lj-mini-btn ${g.already_monitored ? "" : "pri"}" data-wa-tog-id="${esc(g.chat_id)}" data-wa-tog-nm="${esc(g.name || "Grupo")}" data-wa-tog-on="${g.already_monitored ? "0" : "1"}">${g.already_monitored ? "✓ Monitoreando (Pausar)" : "+ Monitorear Grupo"}</button>
+                  </div>`).join("") + `</div>`
+                  : `<div class="muted" style="margin-bottom:6px">${md.connection === "connected" ? "Sin grupos con ese filtro." : "Vincula primero tu WhatsApp con el QR o código arriba para ver todos tus grupos aquí."}</div>`}
+                <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:8px;padding-top:8px;border-top:1px solid var(--hair)">
+                  <input id="ljInlineWaManId" class="lj-search-in" style="width:150px;padding:4px 8px;font-size:11.5px" placeholder="+1305… o ID grupo">
+                  <input id="ljInlineWaManNm" class="lj-search-in" style="flex:1;min-width:130px;padding:4px 8px;font-size:11.5px" placeholder="Nombre del grupo o contacto">
+                  <select id="ljInlineWaManKind" class="lj-search-in" style="width:105px;padding:4px 8px;font-size:11.5px">
+                    <option value="group">👥 Grupo</option>
+                    <option value="direct">👤 1:1</option>
+                  </select>
+                  <button type="button" class="lj-mini-btn pri" id="ljInlineWaManBtn">+ Agregar</button>
+                </div>`;
+              const fIn = document.getElementById("ljInlineWaFilter");
+              if (fIn) fIn.oninput = () => loadInlineWaGroups();
+              gBox.querySelectorAll("[data-wa-tog-id]").forEach((btn) => {
+                btn.onclick = () => {
+                  const chosenComp = document.getElementById("ljInlineWaComp")?.value || "all";
+                  fetch("/api/whatsapp/watchlist", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      chat_id: btn.dataset.waTogId,
+                      name: btn.dataset.waTogNm,
+                      kind: "group",
+                      company: chosenComp,
+                      enabled: btn.dataset.waTogOn === "1",
+                      auto_draft: true,
+                      auto_task: true,
+                    }),
+                  }).then(() => loadInlineWaGroups());
+                };
+              });
+              const mBtn = document.getElementById("ljInlineWaManBtn");
+              if (mBtn) {
+                mBtn.onclick = () => {
+                  const raw = (document.getElementById("ljInlineWaManId")?.value || "").trim();
+                  const nm = (document.getElementById("ljInlineWaManNm")?.value || "").trim() || raw;
+                  const knd = document.getElementById("ljInlineWaManKind")?.value || "group";
+                  const chosenComp = document.getElementById("ljInlineWaComp")?.value || "all";
+                  if (!raw) return;
+                  const cid = raw.includes("@") ? raw : (knd === "group" ? raw : raw.replace(/\D/g, "") + "@s.whatsapp.net");
+                  fetch("/api/whatsapp/watchlist", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ chat_id: cid, name: nm, kind: knd, company: chosenComp, enabled: true, auto_draft: true, auto_task: true }),
+                  }).then(() => loadInlineWaGroups());
+                };
+              }
+            });
+        };
+        const waGrpBtn = document.getElementById("ljConnWaGroupsBtn");
+        if (waGrpBtn) waGrpBtn.onclick = loadInlineWaGroups;
+
         const waBtn = document.getElementById("ljConnWaPairBtn");
         if (waBtn) {
           waBtn.onclick = () => {
@@ -3249,22 +3614,28 @@
             waBtn.disabled = true;
             if (outBox) {
               outBox.style.display = "block";
-              outBox.textContent = "⏳ Generando código de 8 caracteres y QR seguro en vivo…";
+              outBox.textContent = "⏳ Generando QR y código de 8 letras nuevo en vivo (5–8 seg)…";
             }
             const renderWaOut = (d) => {
               if (!outBox || !d) return false;
               const md = d.multidevice_bridge || {};
+              if (d.connection === "connected" || md.connection === "connected") {
+                outBox.innerHTML = `<div style="color:#15803d;font-weight:800">✅ ¡WhatsApp Conectado! Abriendo selector de Grupos abajo…</div>`;
+                loadInlineWaGroups();
+                refreshLivePaneBadges();
+                return true;
+              }
               const pCode = d.pairing_code || md.pairing_code;
               const qrUrl = d.qr_data_url || md.qr_data_url;
               if (pCode || qrUrl) {
                 outBox.innerHTML = `
-                  <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
-                    <div>
-                      <div>🔑 Código de Vinculación WhatsApp:</div>
-                      <div style="font-size:22px;letter-spacing:2px;color:#15803d;margin:3px 0">${esc(pCode || "Escanea el QR →")}</div>
-                      <div class="muted" style="font-weight:600;font-size:11px">WhatsApp → Ajustes → Dispositivos vinculados → Vincular con número.</div>
+                  <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
+                    ${qrUrl ? `<img src="${esc(qrUrl)}" alt="QR WhatsApp" style="width:142px;height:142px;border-radius:8px;background:#fff;padding:4px;border:1px solid var(--hair)">` : ""}
+                    <div style="flex:1;min-width:200px">
+                      <div style="font-weight:800">📲 Escanea el QR o usa el código de 8 letras:</div>
+                      <div style="font-size:23px;font-weight:900;letter-spacing:2px;color:#15803d;margin:3px 0">${esc(pCode || "Generando código…")}</div>
+                      <div class="muted" style="font-weight:600;font-size:11px">iPhone: WhatsApp → Configuración → Dispositivos vinculados → Vincular un dispositivo. Al conectar se abrirá la lista de Grupos automáticamente.</div>
                     </div>
-                    ${qrUrl ? `<img src="${esc(qrUrl)}" alt="QR WhatsApp" style="width:128px;height:128px;border-radius:8px;background:#fff;padding:4px;border:1px solid var(--hair)">` : ""}
                   </div>`;
                 return true;
               }
@@ -3276,15 +3647,20 @@
             })
               .then((r) => r.json())
               .then((d) => {
-                if (!renderWaOut(d)) {
-                  setTimeout(() => {
-                    fetch("/api/whatsapp/bridge_status").then((r) => r.json()).then((d2) => {
-                      if (!renderWaOut(d2) && outBox) {
-                        outBox.textContent = "📲 Puente iniciado. Pulsa de nuevo en 3 segundos o abre /conectar para ver el QR en tiempo real.";
-                      }
-                    }).catch(() => {});
-                  }, 3500);
-                }
+                renderWaOut(d);
+                if (window._ljInlineWaPoll) clearInterval(window._ljInlineWaPoll);
+                let ticks = 0;
+                window._ljInlineWaPoll = setInterval(() => {
+                  ticks += 1;
+                  fetch("/api/whatsapp/bridge_status").then((r) => r.json()).then((d2) => {
+                    renderWaOut(d2);
+                    const md2 = (d2 && d2.multidevice_bridge) || {};
+                    if (md2.connection === "connected" || ticks >= 30) {
+                      clearInterval(window._ljInlineWaPoll);
+                      window._ljInlineWaPoll = null;
+                    }
+                  }).catch(() => {});
+                }, 3000);
               })
               .finally(() => { waBtn.disabled = false; });
           };

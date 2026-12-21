@@ -2430,6 +2430,47 @@ def handle_live_turn(command: str, channel: str = "chat", lang: str = "es", samp
             "channel": channel,
             "dev_escalation": None,
         }
+    # 0b-1c. Garmin + TrainingPeaks + Readiness + Vida Privada Executive Coach Q&A
+    if re.search(r"\b(training\s*peaks?|trainingpeaks|garmin|oura|readiness|hrv|entreno|entrenamiento|entrenar|tss|vida\s+privada|suplementos?|macros)\b", low):
+        import unified_life_os
+        w_ov = unified_life_os.get_wellness_overview()
+        tr = w_ov.get("training") or {}
+        s7 = tr.get("summary_7d") or {}
+        rd = w_ov.get("readiness") or {}
+        td = w_ov.get("today") or {}
+        today_w = tr.get("today_workouts") or []
+        up_w = tr.get("upcoming_7d") or []
+        rd_txt = f"{rd['score']}/100 ({rd.get('label_es','')})" if rd.get("score") is not None else "Sin datos hoy (conecta Oura/Garmin o registra sueño/HRV)"
+        today_plan_txt = (
+            ", ".join(f"{w['sport']}: {w['title']} ({int(w.get('planned_duration_min') or w.get('actual_duration_min') or 0)} min, {w['status']})" for w in today_w)
+            if today_w
+            else "Sin sesión cargada para hoy"
+        )
+        comp_txt = f" · Cumplimiento plan: {s7['compliance_pct']}%" if s7.get("compliance_pct") is not None else ""
+        reply = (
+            f"🏃‍♂️ Resumen Vida Privada · Garmin & TrainingPeaks:\n"
+            f"• Readiness Hoy: {rd_txt} (Sueño: {td.get('sleep_hours') or 'N/D'}h · HRV: {td.get('hrv_ms') or 'N/D'} ms).\n"
+            f"• Entrenamiento Hoy: {today_plan_txt}.\n"
+            f"• Realizado (Últimos 7 días): {s7.get('completed_sessions', 0)} sesiones · {s7.get('completed_hours', 0)}h · {s7.get('distance_km', 0)} km · {int(s7.get('tss_completed') or 0)} TSS{comp_txt}.\n"
+            f"• Próximas sesiones planificadas (7d): {len(up_w)} en cola.\n"
+            f"• Recomendación IA: {tr.get('coach_brief_es', '')}"
+        )
+        ui_hints["open_workspace_view"] = "co:personal"
+        turn = record_turn(channel, "assistant", reply, cards=[], lang=lang)
+        queue_counts = get_active_queue(include_turns=False)["counts"]
+        return {
+            "ok": True,
+            "action": "training_wellness_brief",
+            "reply": reply,
+            "spoken_summary": _make_spoken_summary(reply, lang=lang, max_chars=360),
+            "cards": [],
+            "turn": turn,
+            "ui": ui_hints,
+            "counts": queue_counts,
+            "grounded": True,
+            "channel": channel,
+            "dev_escalation": None,
+        }
     if re.search(r"\b(muestrame|revisa|ver|ensename|traeme|show|review|open|check)\b.*\b(logs?|auditoria|audit|historial|registro)\b|\b(que\s+hiciste\s+hoy|what\s+did\s+you\s+do|activity\s+log)\b", low):
         import unified_life_os
         audit = build_unified_audit_log(limit=25)

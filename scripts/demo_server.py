@@ -674,6 +674,8 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             ga4_props = [str(p.get("property_id")) for p in (ga4_res.get("properties") or []) if p.get("property_id")]
             ga4_unitec_ok = "533522460" in ga4_props
 
+            wr_st = unified_life_os.get_wearables_status() or {}
+            wear_ok = bool(wr_st.get("trainingpeaks_connected") or wr_st.get("garmin_connected") or wr_st.get("oura_connected"))
             conns = [
                 {
                     "id": "whatsapp",
@@ -681,11 +683,11 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                     "category": "Mensajería",
                     "status": "connected" if wa_conn else "pending",
                     "status_label": "🟢 CONECTADO" if wa_conn else "🟡 PENDIENTE VINCULAR QR / 8 DÍGITOS",
-                    "summary": f"Conectado como {wa_br.get('target_phone', '+17866575441')}" if wa_conn else "Genera el código de 8 caracteres o QR abajo y vincúlalo desde el WhatsApp de Juan (+1 786 657 5441).",
+                    "summary": f"Conectado como {wa_br.get('target_phone', '+17866575441')} · {wa_br.get('monitored_groups', 0)} grupos y {wa_br.get('monitored_direct', 0)} chats activos." if wa_conn else "Vincula WhatsApp (sin Meta API) con QR o código de 8 letras y elige en 1 clic los Grupos que El Jefesito debe monitorear.",
                     "steps": [
-                        "1. Pulsa «Generar Código 8 Dígitos» aquí mismo o abre /conectar.",
-                        "2. En el teléfono de Juan: WhatsApp → Ajustes → Dispositivos vinculados → Vincular con número.",
-                        "3. Ingresa el código de 8 letras o escanea el QR (sin Meta Cloud API, con límite anti-baneo).",
+                        "1. VINCULAR LÍNEA: Pulsa «Generar Código 8 Dígitos / QR» abajo → en el iPhone de Juan abre WhatsApp → Configuración → Dispositivos vinculados → Vincular un dispositivo.",
+                        "2. ELEGIR GRUPOS EN 1 CLIC: Apenas conecte, abajo aparecen todos tus Grupos reales de WhatsApp con buscador. Elige la empresa del grupo y pulsa «+ Monitorear Grupo».",
+                        "3. MODO SEGURO ANTI-BANEO: El Jefesito solo lee/transcribe los grupos marcados, crea la tarea y prepara el borrador en 💬 Mensajes (nunca envía al grupo sin tu aprobación).",
                     ],
                     "action_type": "whatsapp_pair",
                     "link": "/conectar",
@@ -759,6 +761,25 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                     ],
                     "action_type": "open_cameras",
                     "link": "#co:cameras",
+                },
+                {
+                    "id": "garmin_trainingpeaks",
+                    "name": "Vida Privada · Garmin Connect + TrainingPeaks + Oura",
+                    "category": "Salud, Entrenamiento & Readiness",
+                    "status": "connected" if wear_ok else "pending",
+                    "status_label": "🟢 ENTRENAMIENTO CONECTADO" if wear_ok else "🟡 CONECTAR GARMIN / TRAININGPEAKS",
+                    "summary": (
+                        "Sincronizando entrenamientos realizados y plan semanal con cálculo de cumplimiento y Readiness."
+                        if wear_ok
+                        else "Conecta tu enlace iCal o CSV de TrainingPeaks y Garmin para cruzar entrenos realizados vs. planificados con tu Readiness diario."
+                    ),
+                    "steps": [
+                        "1. En TrainingPeaks → Settings → Account → Calendar → copia tu enlace Calendar Sync (webcal://...).",
+                        "2. Pégalo en 🏡 Vida Privada (o en /conectar Paso 6) para ver tu plan semanal, series y notas del coach.",
+                        "3. Sube tu CSV de Garmin Connect (Activities.csv) o TrainingPeaks (Workout Summary) para comparar Plan vs. Hecho y cruzar con Sueño/HRV.",
+                    ],
+                    "action_type": "open_personal",
+                    "link": "#co:personal",
                 },
                 {
                     "id": "ceo_computer",
@@ -1212,7 +1233,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, {
                 "ok": True,
                 "service": "la-jefatura-suite",
-                "version": "20261220l",
+                "version": "20261221c",
                 "commit_sha": commit_sha,
                 "deployment_id": os.environ.get("RAILWAY_DEPLOYMENT_ID", ""),
                 "port": PORT,
@@ -1226,7 +1247,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200, {
                 "ok": True,
                 "service": "la-jefatura-suite",
-                "version": "20261220l",
+                "version": "20261221c",
                 "commit_sha": commit_sha,
                 "deployment_id": os.environ.get("RAILWAY_DEPLOYMENT_ID", ""),
                 "ts": time.time(),
@@ -2204,6 +2225,33 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(200 if w_res.get("ok") else 400, w_res)
         elif path == "/api/os/wellness/garmin_import":
             w_res = unified_life_os.import_garmin_csv(str(body.get("csv_text") or body.get("csv") or ""))
+            self._send(200 if w_res.get("ok") else 400, w_res)
+        elif path == "/api/os/wellness/trainingpeaks_ical":
+            w_res = unified_life_os.sync_training_ical(
+                ical_url=str(body.get("ical_url") or body.get("url") or ""),
+                provider=str(body.get("provider") or "trainingpeaks"),
+            )
+            self._send(200 if w_res.get("ok") else 400, w_res)
+        elif path == "/api/os/wellness/trainingpeaks_import":
+            w_res = unified_life_os.import_trainingpeaks_csv(str(body.get("csv_text") or body.get("csv") or ""))
+            self._send(200 if w_res.get("ok") else 400, w_res)
+        elif path == "/api/os/wellness/training_workout":
+            act_tw = str(body.get("action") or "upsert").strip().lower()
+            if act_tw in ("complete", "toggle_complete", "done"):
+                w_res = unified_life_os.complete_training_workout(
+                    workout_id=str(body.get("id") or ""),
+                    actual_duration_min=body.get("actual_duration_min"),
+                    actual_tss=body.get("actual_tss"),
+                    distance_km=body.get("distance_km"),
+                )
+                w_res["wellness"] = unified_life_os.get_wellness_overview()
+            elif act_tw in ("delete", "remove"):
+                w_res = unified_life_os.delete_training_workout(str(body.get("id") or ""))
+                w_res["wellness"] = unified_life_os.get_wellness_overview()
+            else:
+                w_res = unified_life_os.upsert_training_workout(body)
+                if w_res.get("ok"):
+                    w_res["wellness"] = unified_life_os.get_wellness_overview()
             self._send(200 if w_res.get("ok") else 400, w_res)
         elif path == "/api/calls/contacts/import":
             c_res = voice_calls_engine.import_contacts_bulk(

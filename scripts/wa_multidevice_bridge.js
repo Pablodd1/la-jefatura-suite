@@ -99,6 +99,7 @@ function forwardToMissionControl(payload) {
 
 let pairingRequested = false;
 let outboxTimer = null;
+let groupSyncTimer = null;
 
 async function startBridge() {
   const {
@@ -128,9 +129,59 @@ async function startBridge() {
   sock.ev.on('creds.update', saveCreds);
 
   const discoveredChatsMap = new Map();
+  const discoveredGroupsMap = new Map();
+  try {
+    if (fs.existsSync(STATE_FILE)) {
+      const prev = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+      (prev.groups_discovered || []).forEach(g => {
+        if (g && g.chat_id) discoveredGroupsMap.set(g.chat_id, g);
+      });
+      (prev.chats_discovered || []).forEach(c => {
+        if (c && c.chat_id) discoveredChatsMap.set(c.chat_id, c);
+      });
+    }
+  } catch (_) {}
+
+  function flushDiscoveredGroups() {
+    const arr = Array.from(discoveredGroupsMap.values())
+      .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'es'))
+      .slice(0, 250);
+    saveState({ groups_discovered: arr });
+  }
+
+  function recordDiscoveredGroup(jid, subject, participantsCount) {
+    if (!jid || !jid.endsWith('@g.us')) return;
+    const prev = discoveredGroupsMap.get(jid) || {};
+    discoveredGroupsMap.set(jid, {
+      chat_id: jid,
+      name: (subject && String(subject).trim()) || prev.name || jid,
+      participants_count: typeof participantsCount === 'number' ? participantsCount : (prev.participants_count || 0),
+    });
+    flushDiscoveredGroups();
+  }
+
+  async function refreshParticipatingGroups() {
+    try {
+      const groups = await sock.groupFetchAllParticipating();
+      Object.values(groups || {}).forEach(g => {
+        if (g && g.id) {
+          discoveredGroupsMap.set(g.id, {
+            chat_id: g.id,
+            name: g.subject || g.id,
+            participants_count: (g.participants || []).length
+          });
+        }
+      });
+      flushDiscoveredGroups();
+    } catch (_) {}
+  }
+
   function recordDiscoveredChat(jid, name) {
     if (!jid || jid === 'status@broadcast' || jid.endsWith('@newsletter')) return;
-    if (jid.endsWith('@g.us')) return;
+    if (jid.endsWith('@g.us')) {
+      if (name) recordDiscoveredGroup(jid, name);
+      return;
+    }
     const digits = jid.replace(/@.*/, '');
     if (!digits || digits.length < 7) return;
     discoveredChatsMap.set(jid, {
@@ -139,19 +190,29 @@ async function startBridge() {
       phone: `+${digits}`,
       kind: 'direct'
     });
-    saveState({ chats_discovered: Array.from(discoveredChatsMap.values()).slice(0, 60) });
+    saveState({ chats_discovered: Array.from(discoveredChatsMap.values()).slice(0, 100) });
   }
   sock.ev.on('messaging-history.set', ({ chats, contacts }) => {
     (contacts || []).forEach(c => {
       if (c && c.id) recordDiscoveredChat(c.id, c.name || c.notify || c.verifiedName);
     });
     (chats || []).forEach(c => {
-      if (c && c.id) recordDiscoveredChat(c.id, c.name);
+      if (c && c.id) recordDiscoveredChat(c.id, c.name || c.subject);
     });
   });
   sock.ev.on('chats.upsert', (chats) => {
     (chats || []).forEach(c => {
-      if (c && c.id) recordDiscoveredChat(c.id, c.name);
+      if (c && c.id) recordDiscoveredChat(c.id, c.name || c.subject);
+    });
+  });
+  sock.ev.on('groups.upsert', (groups) => {
+    (groups || []).forEach(g => {
+      if (g && g.id) recordDiscoveredGroup(g.id, g.subject, (g.participants || []).length);
+    });
+  });
+  sock.ev.on('groups.update', (updates) => {
+    (updates || []).forEach(g => {
+      if (g && g.id) recordDiscoveredGroup(g.id, g.subject, Array.isArray(g.participants) ? g.participants.length : undefined);
     });
   });
 
@@ -198,15 +259,9 @@ async function startBridge() {
         }
       });
       console.log('CONNECTED_TO_WHATSAPP:', JSON.stringify(sock.user));
-      try {
-        const groups = await sock.groupFetchAllParticipating();
-        const groupList = Object.values(groups).map(g => ({
-          chat_id: g.id,
-          name: g.subject,
-          participants_count: (g.participants || []).length
-        }));
-        saveState({ groups_discovered: groupList.slice(0, 60) });
-      } catch (_) {}
+      await refreshParticipatingGroups();
+      if (groupSyncTimer) clearInterval(groupSyncTimer);
+      groupSyncTimer = setInterval(refreshParticipatingGroups, 90000);
 
       if (outboxTimer) clearInterval(outboxTimer);
       const OUTBOX_FILE = path.join(ROOT, 'data', 'wa_outbound_queue.jsonl');
@@ -257,6 +312,7 @@ async function startBridge() {
 
     if (connection === 'close') {
       if (outboxTimer) { clearInterval(outboxTimer); outboxTimer = null; }
+      if (groupSyncTimer) { clearInterval(groupSyncTimer); groupSyncTimer = null; }
       const code = lastDisconnect?.error?.output?.statusCode;
       const isLoggedOut = code === DisconnectReason.loggedOut;
       if (isLoggedOut) {
@@ -304,6 +360,11 @@ async function startBridge() {
         m.message.imageMessage?.caption ||
         m.message.documentMessage?.caption ||
         '';
+      if (isGroup && chatId && !discoveredGroupsMap.has(chatId)) {
+        sock.groupMetadata(chatId).then(meta => {
+          if (meta && meta.id) recordDiscoveredGroup(meta.id, meta.subject, (meta.participants || []).length);
+        }).catch(() => {});
+      }
       if (!isGroup && chatId) recordDiscoveredChat(chatId, m.pushName);
       if (!text.trim()) continue;
       forwardToMissionControl({

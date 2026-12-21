@@ -745,8 +745,27 @@ def get_status() -> dict:
     c.close()
     md_state = _read_md_state()
     connected = md_state.get("connection") == "connected"
+    wl_by_id = {x["chat_id"]: x for x in wl}
+    raw_groups = list(md_state.get("groups_discovered") or [])
+    enriched_groups = []
+    for g in raw_groups:
+        gid = str(g.get("chat_id") or "").strip()
+        if not gid:
+            continue
+        w_match = wl_by_id.get(gid)
+        enriched_groups.append({
+            "chat_id": gid,
+            "name": g.get("name") or gid,
+            "participants_count": int(g.get("participants_count") or 0),
+            "already_monitored": bool(w_match and w_match.get("enabled")),
+            "in_watchlist": bool(w_match),
+            "company": (w_match or {}).get("company") or "all",
+        })
+    enriched_groups.sort(key=lambda x: (not x["already_monitored"], str(x["name"]).lower()))
+    md_state_out = dict(md_state)
+    md_state_out["groups_discovered"] = enriched_groups
     return {
-        "multidevice_bridge": md_state,
+        "multidevice_bridge": md_state_out,
         "ok": True,
         "provider": "WhatsApp Multi-Device Companion (@whiskeysockets/baileys)",
         "meta_removed": True,
@@ -779,14 +798,28 @@ def get_status() -> dict:
 
 def request_multidevice_pairing(phone: str = "17866575441") -> dict:
     """
-    Clears any stale `logged_out` auth session and triggers `scripts/wa_multidevice_bridge.js`
+    Clears any stale unauthenticated session and triggers `scripts/wa_multidevice_bridge.js`
     to generate a fresh 8-character Pairing Code & QR Code for the target WhatsApp number.
+    If already `connected` on the same number, preserves the live connection and returns status.
     """
     digits = re.sub(r"[^\d]", "", phone or "17866575441") or "17866575441"
     save_config({"target_phone": digits})
 
     cur_st = _read_md_state()
-    if cur_st.get("connection") in ("logged_out", "error", None):
+    cur_digits = re.sub(r"[^\d]", "", str(cur_st.get("target_phone_digits") or cur_st.get("target_phone") or ""))
+    already_live_same_phone = (cur_st.get("connection") == "connected") and (not cur_digits or cur_digits == digits)
+
+    if not already_live_same_phone:
+        # Kill any existing bridge pid before wiping stale partial auth so it cannot overwrite fresh state
+        lock_file = os.path.join(ROOT, "data", "wa_bridge.pid")
+        if os.path.isfile(lock_file):
+            try:
+                old_pid = int(open(lock_file, encoding="utf-8").read().strip() or "0")
+                if old_pid > 0:
+                    os.kill(old_pid, 15)
+                    time.sleep(0.35)
+            except Exception:
+                pass
         if os.path.isdir(MD_AUTH_DIR):
             try:
                 shutil.rmtree(MD_AUTH_DIR, ignore_errors=True)
@@ -804,6 +837,9 @@ def request_multidevice_pairing(phone: str = "17866575441") -> dict:
                         "connection": "requesting_pairing",
                         "pairing_code": None,
                         "qr_data_url": None,
+                        "groups_discovered": cur_st.get("groups_discovered") or [],
+                        "chats_discovered": cur_st.get("chats_discovered") or [],
+                        "last_error": None,
                         "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                     },
                     sf,
@@ -829,15 +865,18 @@ def request_multidevice_pairing(phone: str = "17866575441") -> dict:
     except Exception as e:
         return {"ok": False, "error": str(e)}
 
-    for _ in range(12):
+    for step_idx in range(18):
         time.sleep(0.5)
         st = _read_md_state()
-        if st.get("pairing_code") or st.get("qr_data_url") or st.get("connection") in ("connected", "error"):
+        conn_now = st.get("connection")
+        has_both = bool(st.get("pairing_code") and st.get("qr_data_url"))
+        has_any_ready = bool(st.get("pairing_code") or st.get("qr_data_url")) and step_idx >= 9
+        if conn_now in ("connected", "error") or has_both or has_any_ready:
             return {
-                "ok": st.get("connection") != "error",
+                "ok": conn_now != "error",
                 "pairing_code": st.get("pairing_code"),
                 "qr_data_url": st.get("qr_data_url"),
-                "connection": st.get("connection"),
+                "connection": conn_now,
                 "error": st.get("last_error") or st.get("error"),
                 "target_phone": st.get("target_phone") or f"+{digits}",
                 "multidevice_bridge": st,
