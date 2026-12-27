@@ -778,8 +778,12 @@ def update_browser_task(
     st_map = {
         "approve": "approved",
         "approved": "approved",
+        "running": "running",
         "complete": "completed",
+        "completed": "completed",
         "done": "completed",
+        "fail": "failed",
+        "failed": "failed",
         "cancel": "cancelled",
         "remove": "cancelled",
         "reject": "cancelled",
@@ -792,8 +796,12 @@ def update_browser_task(
     )
     c.commit()
     changed = cur.rowcount
+    row = c.execute("SELECT * FROM browser_tasks WHERE id=?", (tid,)).fetchone()
     c.close()
-    return {"ok": changed > 0, "id": tid, "status": new_st}
+    out = {"ok": changed > 0, "id": tid, "status": new_st}
+    if row:
+        out["task"] = dict(row)
+    return out
 
 
 def list_browser_tasks(db_path: str | None = None) -> dict[str, Any]:

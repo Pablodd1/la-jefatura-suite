@@ -2060,6 +2060,44 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             ev_id = str(ev_data.get("id") or body.get("event_id") or "")
             ev_type = str(ev_data.get("event_type") or body.get("event_type") or "")
             msg_id = str(ev_payload.get("id") or body.get("message_id") or "")
+            # Handle inbound staff/client SMS replies (`message.received`)
+            if ev_type.lower() == "message.received" or str(ev_payload.get("direction") or "").lower() == "inbound":
+                from_obj = ev_payload.get("from") or {}
+                from_phone = str(from_obj.get("phone_number") if isinstance(from_obj, dict) else from_obj or "").strip()
+                in_text = str(ev_payload.get("text") or body.get("text") or "").strip()
+                rep_match = {}
+                try:
+                    import spark_followup_engine
+                    rep_match = spark_followup_engine.record_staff_reply(
+                        sender=from_phone or "SMS",
+                        contact_id=from_phone,
+                        message_text=in_text,
+                        channel="sms",
+                    )
+                except Exception:
+                    rep_match = {}
+                try:
+                    c_in = text_messaging._db()
+                    c_in.execute(
+                        """INSERT INTO text_messages
+                           (company, channel, direction, contact_name, contact_phone, chat_type,
+                            message_text, ai_draft_reply, linked_task_id, linked_task_title, status, ts)
+                           VALUES ('all', 'sms', 'in', ?, ?, 'contact', ?, '', ?, '', ?, ?)""",
+                        (
+                            from_phone or "SMS",
+                            from_phone,
+                            in_text[:1200],
+                            ",".join(rep_match.get("matched_followups") or []),
+                            "replied" if rep_match.get("matched") else "received",
+                            time.time(),
+                        ),
+                    )
+                    c_in.commit()
+                    c_in.close()
+                except Exception:
+                    pass
+                self._send(200, {"ok": True, "event_type": ev_type, "from": from_phone, "staff_reply_match": rep_match})
+                return
             rcpts = ev_payload.get("to") or []
             st = str((rcpts[0].get("status") if isinstance(rcpts, list) and rcpts and isinstance(rcpts[0], dict) else "") or ev_payload.get("status") or ev_type)
             self._send(200, text_messaging.reconcile_telnyx_sms_status(msg_id, st, event_id=ev_id))
@@ -2185,11 +2223,37 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
         elif path == "/api/os/browser_task":
             act_bt = str(body.get("action") or "").lower()
             if act_bt in ("approve", "complete", "done", "cancel", "remove", "reject"):
-                self._send(200, unified_life_os.update_browser_task(
+                bt_res = unified_life_os.update_browser_task(
                     task_id=str(body.get("id") or body.get("task_id") or ""),
                     action=act_bt,
                     result_summary=str(body.get("result_summary") or ""),
-                ))
+                )
+                # Mode C 1-click approve -> dispatch browser_task_run straight to paired Mac/PC!
+                if act_bt in ("approve", "approved") and bt_res.get("ok"):
+                    try:
+                        import computer_control_bridge
+                        t_obj = bt_res.get("task") or {}
+                        q_cmd = computer_control_bridge.queue_command(
+                            action_type="browser_task_run",
+                            params={
+                                "browser_task_id": bt_res["id"],
+                                "url": str(t_obj.get("portal_url") or ""),
+                                "goal": str(t_obj.get("goal") or ""),
+                                "dry_run": bool(body.get("dry_run", False)),
+                            },
+                            instruction=str(t_obj.get("goal") or ""),
+                            title=f"🌐 Portal: {str(t_obj.get('portal_url') or '')[:55]}",
+                            requested_via="browser_task_approve",
+                            force_approval=False,
+                        )
+                        if q_cmd.get("ok") and q_cmd.get("command"):
+                            dec = computer_control_bridge.decide_command(q_cmd["command"]["cmd_id"], "approve")
+                            bt_res["dispatched_command"] = dec.get("command") or q_cmd["command"]
+                            bt_res["machine_paired"] = bool(q_cmd.get("machine_paired"))
+                            bt_res["machine_online"] = bool(q_cmd.get("machine_online"))
+                    except Exception:
+                        pass
+                self._send(200, bt_res)
             else:
                 self._send(200, unified_life_os.queue_browser_task(
                     portal_url=body.get("portal_url") or body.get("url") or "",
@@ -2768,7 +2832,30 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                 dispatch_err = "" if dispatch_ok else str((t_res.get("gateway") or {}).get("error") or t_res.get("error") or "telegram_failed")
                 dispatch_detail = f"Telegram enviado a {contact}" if dispatch_ok else f"Telegram no entregado ({dispatch_err}); seguimiento {fid} detenido"
             final_auto_chase = bool(dispatch_ok and link_ok and auto_chase)
-            final_note = f"[AUTO-CHASE={'ON' if final_auto_chase else 'OFF'} · Canal={ch.upper()} · Contacto={contact}] {msg_txt[:220]}"
+            yn_item_id = ""
+            try:
+                import yellow_note_checklist
+                yn_b = yellow_note_checklist.add_checklist_item(
+                    task_id="PINNED-MASTER",
+                    text=f"[{fid} · {who}] {msg_txt[:150]}",
+                    channel_tag=ch if ch in ("whatsapp", "call", "text") else "todo",
+                    contact=contact,
+                    pin_on_screen=True,
+                )
+                yn_item_id = str(yn_b.get("added_item_id") or "")
+                if yn_item_id:
+                    yellow_note_checklist.update_item_assignment_meta(
+                        item_id=yn_item_id,
+                        assigned_to=who,
+                        contact=contact,
+                        dispatch_status="sent" if dispatch_ok else "not_sent",
+                        channel=ch,
+                        log_message=f"[{fid} · {ch.upper()}] {dispatch_detail} — «{msg_txt[:180]}»",
+                    )
+            except Exception:
+                yn_item_id = ""
+            yn_tag = f" · yn_item_id={yn_item_id}" if yn_item_id else ""
+            final_note = f"[AUTO-CHASE={'ON' if final_auto_chase else 'OFF'} · Canal={ch.upper()} · Contacto={contact}{yn_tag}] {msg_txt[:200]}"
             try:
                 import sqlite3
                 with sqlite3.connect(db_p, timeout=20.0) as conn:
@@ -2792,7 +2879,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                             dispatch_status = "failed"
                             final_fu_status = "failed_delivery"
                             dispatch_err = "carrier_failed_before_activation"
-                    final_note = f"[AUTO-CHASE={'ON' if final_auto_chase else 'OFF'} · Canal={ch.upper()} · Contacto={contact}] {msg_txt[:220]}"
+                    final_note = f"[AUTO-CHASE={'ON' if final_auto_chase else 'OFF'} · Canal={ch.upper()} · Contacto={contact}{yn_tag}] {msg_txt[:200]}"
                     if dispatch_ok and link_ok:
                         cur = conn.execute(
                             "UPDATE followups SET status='open', notes=? WHERE id=? AND status='awaiting_dispatch'",
@@ -2806,7 +2893,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                             final_auto_chase = False
                             dispatch_status = actual_st if actual_st != "open" else "state_conflict"
                             dispatch_err = f"followup_state_changed:{actual_st}"
-                            final_note_off = f"[AUTO-CHASE=OFF · Canal={ch.upper()} · Contacto={contact}] {msg_txt[:220]}"
+                            final_note_off = f"[AUTO-CHASE=OFF · Canal={ch.upper()} · Contacto={contact}{yn_tag}] {msg_txt[:200]}"
                             conn.execute("UPDATE followups SET notes=? WHERE id=?", (final_note_off, fid))
                     else:
                         conn.execute(
@@ -2845,6 +2932,7 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                 "to": contact,
                 "outbound_id": outbound_id,
                 "followup_id": fid,
+                "yellow_note_item_id": yn_item_id,
                 "auto_chase": final_auto_chase,
                 "error": dispatch_err,
                 "summary": (

@@ -467,6 +467,23 @@ def ingest_message(chat_id: str, sender: str, text: str, kind: str = "direct",
     c.commit()
     c.close()
 
+    staff_reply_match = None
+    if (text or "").strip():
+        try:
+            try:
+                import spark_followup_engine
+            except ImportError:
+                from server import spark_followup_engine
+            staff_reply_match = spark_followup_engine.record_staff_reply(
+                sender=sender,
+                contact_id=chat_id,
+                message_text=text,
+                channel="whatsapp",
+                company=company,
+            )
+        except Exception:
+            staff_reply_match = None
+
     out = {
         "ok": True,
         "monitored": matched,
@@ -476,6 +493,7 @@ def ingest_message(chat_id: str, sender: str, text: str, kind: str = "direct",
         "draft_id": draft_id,
         "task_id": task_id,
         "followup_id": followup_id,
+        "staff_reply_match": staff_reply_match,
     }
     if errors:
         out["errors"] = errors

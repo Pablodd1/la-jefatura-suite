@@ -2082,7 +2082,15 @@ def list_voice_calls(
             d["decision_options"] = []
         items.append(d)
 
-    pending_decisions = sum(1 for x in items if not (x.get("ceo_decision") or "").strip())
+    pending_decisions = sum(
+        1
+        for x in items
+        if not (x.get("ceo_decision") or "").strip()
+        and (
+            bool(x.get("decision_options"))
+            or str(x.get("status") or "").lower() in ("pending", "pending_approval", "needs_review", "failed", "voicemail", "no_answer")
+        )
+    )
     inbound_count = sum(1 for x in items if (x.get("direction") or "outbound") == "inbound")
     outbound_count = sum(1 for x in items if (x.get("direction") or "outbound") == "outbound")
     tel_cfg = get_telephony_status()

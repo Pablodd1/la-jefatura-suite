@@ -123,6 +123,7 @@ APPROVAL_REQUIRED_ACTIONS = {
     "run_shell",
     "save_file",
     "desktop_ui_task",
+    "browser_task_run",
 }
 
 SCHEMA = """
@@ -568,7 +569,7 @@ def agent_report_result(
     st = "completed" if ok else "failed"
     now = time.time()
     prev = conn.execute(
-        "SELECT action_type, title FROM machine_commands WHERE cmd_id=? AND machine_id=?",
+        "SELECT action_type, title, params_json FROM machine_commands WHERE cmd_id=? AND machine_id=?",
         (cid, machine_id),
     ).fetchone()
     cur = conn.execute(
@@ -580,6 +581,21 @@ def agent_report_result(
     conn.commit()
     updated = cur.rowcount > 0
     conn.close()
+    # Sync completion/failure back to browser_tasks queue when action_type == browser_task_run
+    if updated and prev and str(prev["action_type"] or "") == "browser_task_run":
+        try:
+            p_obj = json.loads(prev["params_json"] or "{}")
+            bt_id = str(p_obj.get("browser_task_id") or "").strip()
+            if bt_id:
+                import unified_life_os
+                unified_life_os.update_browser_task(
+                    task_id=bt_id,
+                    action="complete" if ok else "failed",
+                    result_summary=(output_text or st)[:500],
+                    db_path=db_path,
+                )
+        except Exception:
+            pass
     if updated and (not db_path or os.path.abspath(db_path) == os.path.abspath(DEFAULT_DB)):
         try:
             import audit_ledger

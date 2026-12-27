@@ -694,11 +694,215 @@ def _parse_deadline_ts(deadline_str: str) -> float | None:
     return None
 
 
+def record_staff_reply(
+    sender: str,
+    contact_id: str,
+    message_text: str,
+    channel: str,
+    company: str = "all",
+    db_path: str | None = None,
+) -> dict:
+    """Match an inbound staff reply (Telegram / SMS / WhatsApp) to open delegated follow-ups & Yellow Note items.
+    Closes follow-up (disabling AUTO-CHASE), logs reply under the Yellow Note checklist item,
+    updates spark_items, and writes a 'reply' row into the Master Audit Ledger.
+    """
+    msg = (message_text or "").strip()
+    if not msg:
+        return {"ok": False, "matched": False, "reason": "empty_message"}
+    ch = (channel or "telegram").strip().lower()
+    snd_clean = (sender or contact_id or "Equipo").strip()
+    cid_clean = (contact_id or "").strip()
+    cid_bare = re.sub(r"^(?:tg:|wa:|sms:)", "", cid_clean, flags=re.I).split("@", 1)[0].strip()
+    phone_digits = re.sub(r"\D+", "", cid_bare)
+    if len(phone_digits) < 10:
+        snd_digits = re.sub(r"\D+", "", snd_clean)
+        if len(snd_digits) >= 10:
+            phone_digits = snd_digits
+    phone_tail = phone_digits[-10:] if len(phone_digits) >= 10 else ""
+    msg_low = _norm(msg)
+    snd_low = _norm(snd_clean)
+    generic_names = {"equipo", "contacto", "telegram", "whatsapp", "sms", "user", "usuario", "group", "grupo", "ceo", "juan"}
+    snd_tokens = [
+        tok for tok in re.findall(r"[a-z0-9]+", snd_low)
+        if len(tok) >= 3 and tok not in generic_names and not tok.isdigit()
+    ]
+    explicit_fid_m = re.search(r"\b(F-[a-f0-9]{6,10})\b", msg, flags=re.I)
+    explicit_fid = explicit_fid_m.group(1).upper() if explicit_fid_m else ""
+
+    target_db = db_path or _db_path()
+    c = sqlite3.connect(target_db, timeout=30.0)
+    c.row_factory = sqlite3.Row
+    matched_fus: list[dict] = []
+    yn_logged: list[dict] = []
+    now = time.time()
+    try:
+        has_fu = bool(c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='followups'").fetchone())
+        if has_fu:
+            open_rows = c.execute(
+                "SELECT id, who, what, deadline, company, status, notes FROM followups "
+                "WHERE status IN ('open', 'pending', 'escalated_to_ceo') ORDER BY created_at DESC LIMIT 80"
+            ).fetchall()
+            for r in open_rows:
+                fid = str(r["id"] or "")
+                who = str(r["who"] or "")
+                notes = str(r["notes"] or "")
+                hay = _norm(who + " " + notes)
+                hay_digits = re.sub(r"\D+", "", who + " " + notes)
+                hit = False
+                if explicit_fid and fid.upper() == explicit_fid:
+                    hit = True
+                elif phone_tail and phone_tail in hay_digits:
+                    hit = True
+                elif cid_bare and len(cid_bare) >= 4 and cid_bare.lower() in (who + " " + notes).lower():
+                    hit = True
+                elif snd_tokens and any(re.search(r"\b" + re.escape(tok) + r"\b", _norm(who)) for tok in snd_tokens):
+                    hit = True
+                if hit:
+                    matched_fus.append(dict(r))
+                    new_notes = re.sub(r"AUTO-CHASE=ON", "AUTO-CHASE=OFF", notes)
+                    new_notes = f"{new_notes} | REPLY[{ch.upper()} {time.strftime('%Y-%m-%d %H:%M')}]: {msg[:180]}".strip()[:950]
+                    c.execute(
+                        "UPDATE followups SET status='replied', notes=? WHERE id=? AND status IN ('open','pending','escalated_to_ceo')",
+                        (new_notes, fid),
+                    )
+                    if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='auto_chase_log'").fetchone():
+                        c.execute(
+                            "UPDATE auto_chase_log SET notes=? WHERE followup_id=?",
+                            (f"status=replied;channel={ch};at={int(now)}", fid),
+                        )
+                    if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='spark_items'").fetchone():
+                        c.execute(
+                            "UPDATE spark_items SET status='replied', updated_at=? WHERE fingerprint LIKE ? OR fingerprint=?",
+                            (now, f"autochase:{fid}:%", f"followup:{fid}"),
+                        )
+                    # Record a fresh CEO notification Spark card
+                    try:
+                        _upsert_spark_conn(
+                            c,
+                            fingerprint=f"staff_reply:{fid}:{int(now)}",
+                            kind="staff_reply",
+                            company=str(r["company"] or company or "all"),
+                            title=f"💬 Respuesta de {who.split('(')[0].strip() or snd_clean} ({fid})",
+                            summary=f"[{ch.upper()}] {msg[:200]}",
+                            channel=ch,
+                            target=cid_bare or who,
+                            draft_text=msg[:300],
+                            due_at=datetime.fromtimestamp(now).strftime("%Y-%m-%d"),
+                            update_title=True,
+                        )
+                    except Exception:
+                        pass
+            c.commit()
+    finally:
+        c.close()
+
+    # Link & log reply into Yellow Note Checklist (by explicit yn_item_id=CHK-... OR matching contact/assignee)
+    try:
+        import yellow_note_checklist
+        logged_item_ids: set[str] = set()
+        for fu in matched_fus:
+            m_yn = re.search(r"yn_item_id=(CHK-[A-Za-z0-9]+)", str(fu.get("notes") or ""))
+            if m_yn:
+                iid = m_yn.group(1)
+                yellow_note_checklist.log_task_reply(
+                    task_id="",
+                    message=f"[{fu['id']} · {ch.upper()}] {msg}",
+                    item_id=iid,
+                    sender=snd_clean,
+                    channel=ch,
+                    direction="reply",
+                    db_path=target_db,
+                )
+                logged_item_ids.add(iid)
+                yn_logged.append({"followup_id": fu["id"], "item_id": iid})
+
+        # Fallback: match open Yellow Note checklist items by contact phone / name when no explicit yn_item_id
+        if not logged_item_ids:
+            yn_conn = sqlite3.connect(target_db, timeout=20.0)
+            yn_conn.row_factory = sqlite3.Row
+            try:
+                has_chk = bool(yn_conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_checklists'").fetchone())
+                chk_rows = yn_conn.execute(
+                    "SELECT item_id, task_id, contact, assigned_to, dispatch_status FROM task_checklists "
+                    "WHERE COALESCE(archived,0)=0 AND COALESCE(checked,0)=0 ORDER BY updated_at DESC LIMIT 40"
+                ).fetchall() if has_chk else []
+            finally:
+                yn_conn.close()
+            for cr in chk_rows:
+                c_hay = f"{cr['contact'] or ''} {cr['assigned_to'] or ''}"
+                c_digits = re.sub(r"\D+", "", c_hay)
+                hit_yn = False
+                if phone_tail and phone_tail in c_digits:
+                    hit_yn = True
+                elif cid_bare and len(cid_bare) >= 4 and cid_bare.lower() in c_hay.lower():
+                    hit_yn = True
+                elif snd_tokens and cr["dispatch_status"] in ("sent", "replied") and any(
+                    re.search(r"\b" + re.escape(tok) + r"\b", _norm(c_hay)) for tok in snd_tokens
+                ):
+                    hit_yn = True
+                if hit_yn:
+                    yellow_note_checklist.log_task_reply(
+                        task_id=str(cr["task_id"]),
+                        message=msg,
+                        item_id=str(cr["item_id"]),
+                        sender=snd_clean,
+                        channel=ch,
+                        direction="reply",
+                        db_path=target_db,
+                    )
+                    logged_item_ids.add(str(cr["item_id"]))
+                    yn_logged.append({"task_id": str(cr["task_id"]), "item_id": str(cr["item_id"])})
+                    break
+        # Even if matched_fus exists without a checklist item, log under PINNED-MASTER
+        if matched_fus and not yn_logged:
+            yellow_note_checklist.log_task_reply(
+                task_id="PINNED-MASTER",
+                message=f"[{matched_fus[0]['id']} · {ch.upper()}] {msg}",
+                sender=snd_clean,
+                channel=ch,
+                direction="reply",
+                db_path=target_db,
+            )
+            yn_logged.append({"followup_id": matched_fus[0]["id"], "task_id": "PINNED-MASTER"})
+    except Exception:
+        pass
+
+    matched_any = bool(matched_fus or yn_logged)
+    if matched_any:
+        # Ensure at least one 'reply' row lands in Master Audit Ledger even if Yellow Note had an issue
+        if not yn_logged:
+            try:
+                import audit_ledger
+                audit_ledger.log_event(
+                    category="reply",
+                    action="staff_reply_matched",
+                    title=f"💬 Respuesta de {snd_clean} ({matched_fus[0]['id']})",
+                    detail=f"[{ch.upper()}] {msg[:300]}",
+                    entity_type="followup",
+                    entity_id=matched_fus[0]["id"],
+                    actor=snd_clean,
+                    channel=ch,
+                    status="replied",
+                    db_path=target_db,
+                )
+            except Exception:
+                pass
+    return {
+        "ok": True,
+        "matched": matched_any,
+        "channel": ch,
+        "sender": snd_clean,
+        "message": msg[:300],
+        "matched_followups": [f["id"] for f in matched_fus],
+        "yellow_note_logged": yn_logged,
+    }
+
+
 def run_auto_chase_ladder(now_ts: float | None = None, dry_run: bool = False) -> dict:
     """Execute 3-stage autonomous follow-up escalation for [AUTO-CHASE=ON] items:
-    - Stage 1 (T+0h past deadline / ~2h): polite nudge via delegated channel (Telegram/SMS)
-    - Stage 2 (T+22h past deadline / ~24h): firm second follow-up reminder
-    - Stage 3 (T+46h past deadline / ~48h): CEO Telegram escalation + ready AI-call card
+    - Stage 1 (T+0h past deadline / ~2h after delegation): polite reminder via delegated channel (Telegram/WhatsApp/SMS)
+    - Stage 2 (T+2h past deadline / ~4h after delegation): AI Voice Call (if +1 US phone available; else firm Telegram reminder)
+    - Stage 3 (T+4h past deadline / ~6h after delegation): CEO Telegram escalation alert + status='escalated_to_ceo'
     """
     now = float(now_ts if now_ts is not None else time.time())
     c = _con()
@@ -753,28 +957,44 @@ def run_auto_chase_ladder(now_ts: float | None = None, dry_run: bool = False) ->
             cur_stage = int(log_row["stage"]) if log_row else 0
         else:
             cur_stage = 0
-        target_stage = 3 if elapsed_h >= 46.0 else (2 if elapsed_h >= 22.0 else 1)
+        target_stage = 3 if elapsed_h >= 4.0 else (2 if elapsed_h >= 2.0 else 1)
         if target_stage <= cur_stage:
             continue
 
         m_ch = re.search(r"Canal=([A-Z]+)", notes)
         ch_raw = (m_ch.group(1).lower() if m_ch else "")
-        m_ct = re.search(r"Contacto=([^\]]+)", notes)
+        m_ct = re.search(r"Contacto=([^\]·|]+)", notes)
         contact_target = (m_ct.group(1).strip() if m_ct else "").strip()
-        if ch_raw not in ("sms", "whatsapp", "telegram"):
+        if ch_raw not in ("sms", "whatsapp", "telegram", "call"):
             actions.append({"followup_id": fid, "stage": target_stage, "channel": ch_raw, "delivered": False, "suppressed": True, "reason": "invalid_channel"})
             continue
-        dispatch_ch = ch_raw
+        dispatch_ch = "telegram" if ch_raw == "call" else ch_raw
+
+        # Extract valid +1 US phone for Stage 2 AI Voice Call escalation
+        call_phone_m = re.search(r"(\+?1[\d\s\-]{9,14}\d)", f"{contact_target} {who} {notes}")
+        call_phone = ""
+        if call_phone_m:
+            dg = re.sub(r"\D+", "", call_phone_m.group(1))
+            if len(dg) == 10:
+                call_phone = "+1" + dg
+            elif len(dg) == 11 and dg.startswith("1"):
+                call_phone = "+" + dg
 
         if target_stage == 1:
-            msg = f"⚡ Seguimiento automático ({fid}) para {who}: ¿cómo avanzamos con «{what[:120]}»?"
-            card_title_base = f"Auto-Chase #1 · {who}"
+            msg = f"⚡ Recordatorio 2h ({fid}) para {who}: ¿cómo avanzamos con «{what[:120]}»?"
+            card_title_base = f"Auto-Chase #1 (2h) · {who}"
         elif target_stage == 2:
-            msg = f"🔔 Segundo recordatorio 24h ({fid}) para {who}: seguimos atentos a tu confirmación sobre «{what[:120]}»."
-            card_title_base = f"Auto-Chase #2 (24h) · {who}"
+            if call_phone:
+                dispatch_ch = "call"
+                contact_target = call_phone
+                msg = f"Hola {who.split('(')[0].strip()}, soy El Jefesito llamando de parte de Juan David para dar seguimiento a la tarea {fid}: {what[:140]}. ¿Ya tienes confirmación o algún avance?"
+                card_title_base = f"Auto-Chase #2 (4h · Llamada IA) · {who}"
+            else:
+                msg = f"🔔 Segundo recordatorio 4h ({fid}) para {who}: seguimos atentos a tu confirmación sobre «{what[:120]}»."
+                card_title_base = f"Auto-Chase #2 (4h) · {who}"
         else:
-            msg = f"🚨 ESCALACIÓN CEO 48h ({fid}): {who} aún sin respuesta sobre «{what[:120]}». Listo para disparar llamada IA o intervenir."
-            card_title_base = f"🚨 Escalación 48h sin respuesta · {who}"
+            msg = f"🚨 ESCALACIÓN CEO 6h ({fid}): {who} aún sin respuesta sobre «{what[:120]}». Revisa o interviene directamente."
+            card_title_base = f"🚨 Escalación CEO 6h sin respuesta · {who}"
             dispatch_ch = "telegram"
             contact_target = "7838956683"
 
@@ -849,7 +1069,20 @@ def run_auto_chase_ladder(now_ts: float | None = None, dry_run: bool = False) ->
         outbound_id = None
         link_failed_review = False
         try:
-            if dispatch_ch == "whatsapp":
+            if dispatch_ch == "call":
+                import voice_calls_engine
+                c_res = voice_calls_engine.initiate_ai_phone_call(
+                    contact_name=who.split("(")[0].strip() or "Equipo",
+                    to_phone=contact_target,
+                    objective=msg,
+                    company=company,
+                    auto_execute=True,
+                )
+                accepted = bool(c_res and c_res.get("ok"))
+                delivered = bool(c_res and c_res.get("live_dispatched"))
+                outbound_id = c_res.get("call_id") if isinstance(c_res, dict) else None
+                delivery_status = "delivered" if delivered else ("initiated" if accepted else "failed")
+            elif dispatch_ch == "whatsapp":
                 import meta_whatsapp
                 wa_res = meta_whatsapp.approve_and_send_reply(target=contact_target, reply_text=msg, human_delay_sec=0)
                 accepted = bool(wa_res and wa_res.get("ok"))
@@ -933,6 +1166,11 @@ def run_auto_chase_ladder(now_ts: float | None = None, dry_run: bool = False) ->
                     "UPDATE followups SET status='review_required', notes=REPLACE(notes, 'AUTO-CHASE=ON', 'AUTO-CHASE=OFF') WHERE id=? AND status IN ('open','pending')",
                     (fid,),
                 )
+            elif target_stage == 3 and accepted:
+                c.execute(
+                    "UPDATE followups SET status='escalated_to_ceo', notes=REPLACE(notes, 'AUTO-CHASE=ON', 'AUTO-CHASE=OFF') WHERE id=? AND status IN ('open','pending')",
+                    (fid,),
+                )
             # Upsert Spark card INSIDE the SAME transaction so callbacks cannot land between commit & card creation!
             if accepted or delivery_status == "failed_delivery":
                 card_word = "entrega fallida" if delivery_status == "failed_delivery" else ("entregado" if delivered else ("aceptado (pendiente entrega)" if delivery_status == "accepted" else "enviado"))
@@ -958,6 +1196,34 @@ def run_auto_chase_ladder(now_ts: float | None = None, dry_run: bool = False) ->
         if not accepted:
             actions.append({"followup_id": fid, "stage": target_stage, "channel": dispatch_ch, "accepted": False, "delivered": False, "delivery_status": delivery_status, "reason": "dispatch_failed" if not link_failed_review else "suspended_link_error"})
             continue
+
+        # Audit + Yellow Note log for every completed escalation stage
+        try:
+            import audit_ledger
+            audit_ledger.log_event(
+                category="call" if dispatch_ch == "call" else "sent",
+                action=f"auto_chase_stage_{target_stage}",
+                title=f"{card_title_base} ({delivery_status})",
+                detail=f"[{dispatch_ch.upper()} → {contact_target}] {msg[:240]}",
+                entity_type="followup",
+                entity_id=fid,
+                actor="El Jefesito",
+                channel=dispatch_ch,
+                status=delivery_status,
+            )
+            m_yn_esc = re.search(r"yn_item_id=(CHK-[A-Za-z0-9]+)", notes)
+            if m_yn_esc:
+                import yellow_note_checklist
+                yellow_note_checklist.log_task_reply(
+                    task_id="",
+                    message=f"⚡ Escalación Etapa {target_stage} ({dispatch_ch.upper()}): {msg[:200]}",
+                    item_id=m_yn_esc.group(1),
+                    sender="El Jefesito",
+                    channel=dispatch_ch,
+                    direction="sent",
+                )
+        except Exception:
+            pass
 
         actions.append({"followup_id": fid, "stage": target_stage, "channel": dispatch_ch, "accepted": accepted, "delivered": delivered, "delivery_status": delivery_status, "outbound_id": outbound_id})
     c.close()
@@ -1077,6 +1343,8 @@ def start_sweeper(interval_sec: int = 60):
         while True:
             try:
                 run_sweep()
+                # Safe: run_auto_chase_ladder is fail-closed when auto_pushes_paused is ON
+                run_auto_chase_ladder()
             except Exception as e:
                 print(f"[spark-sweeper] warning: {e}", flush=True)
             time.sleep(interval_sec)
@@ -1144,7 +1412,7 @@ def get_active_queue(include_turns: bool = True) -> dict:
     pending_calls = 0
     try:
         import voice_calls_engine
-        vc_info = voice_calls_engine.list_voice_calls(company="all") or {}
+        vc_info = voice_calls_engine.list_voice_calls(company="all", db_path=Path(_db_path())) or {}
         pending_calls = int(vc_info.get("pending_decisions") or 0)
     except Exception:
         pass
@@ -1170,6 +1438,14 @@ def get_active_queue(include_turns: bool = True) -> dict:
     except Exception:
         pass
 
+    recent_staff_replies = []
+    try:
+        import audit_ledger
+        al_rep = audit_ledger.list_events(category="reply", limit=10, db_path=_db_path()) or {}
+        recent_staff_replies = al_rep.get("events") or []
+    except Exception:
+        pass
+
     audit_entries = build_unified_audit_log(limit=40)
     cmd_log = [e for e in audit_entries if e.get("source") == "copilot"][:30] if include_turns else []
     counts = {
@@ -1184,6 +1460,7 @@ def get_active_queue(include_turns: bool = True) -> dict:
         "pending_vip_emails": len(pending_vip_emails),
         "pending_calls": pending_calls,
         "computer_pending": computer_pending_cnt,
+        "staff_replies": len(recent_staff_replies),
         "sparks": len(sparks),
         "due_reminders": len(due_reminders),
         "command_log_count": len(audit_entries),
@@ -1201,6 +1478,7 @@ def get_active_queue(include_turns: bool = True) -> dict:
         "memories": memories[:25],
         "reminders": reminders[:20],
         "followups": followups[:20],
+        "recent_staff_replies": recent_staff_replies,
         "emails": emails[:10],
         "pending_vip_emails": pending_vip_emails[:6],
         "computer_commands": computer_commands[:8],
@@ -1236,8 +1514,18 @@ def build_splash_proactive_brief(lang: str = "es") -> dict:
 
     if lang == "en":
         parts = [
-            f"You have {cnt['calendar']} calendar items, {cnt['tasks']} open tasks, {cnt['emails']} tracked emails, and {cnt['sparks']} proactive follow-ups ready."
+            f"You have {cnt['calendar']} calendar items, {cnt['tasks']} open tasks, {cnt['emails']} tracked emails, {cnt['pending_calls']} calls needing decision, and {cnt['sparks']} proactive follow-ups ready."
         ]
+        if q.get("recent_staff_replies"):
+            rep0 = q["recent_staff_replies"][0]
+            rep_actor = str(rep0.get("actor") or "Team").strip()
+            rep_txt = str(rep0.get("title") or rep0.get("detail") or "")
+            rep_txt = re.sub(r"Tarea=[^·]+·\s*", "", rep_txt)
+            rep_txt = re.sub(r"Item=[^·]+·\s*", "", rep_txt).strip()
+            if rep_txt.lower().startswith(rep_actor.lower() + ":"):
+                parts.append(f"Latest staff reply: {rep_txt[:110]}.")
+            else:
+                parts.append(f"Latest staff reply: {rep_actor} — {rep_txt[:100]}.")
         if due:
             parts.append(f"Due reminder now: {due[0].get('title')}.")
         if next_ev:
@@ -1247,8 +1535,18 @@ def build_splash_proactive_brief(lang: str = "es") -> dict:
         parts.append("Tell me to call, text, email, add, remind, or remove anything.")
     else:
         parts = [
-            f"Tienes {cnt['calendar']} eventos en calendario, {cnt['tasks']} tareas abiertas, {cnt['emails']} correos registrados y {cnt['sparks']} seguimientos proactivos listos."
+            f"Tienes {cnt['calendar']} eventos en calendario, {cnt['tasks']} tareas abiertas, {cnt['emails']} correos registrados, {cnt['pending_calls']} llamadas por decidir y {cnt['sparks']} seguimientos proactivos listos."
         ]
+        if q.get("recent_staff_replies"):
+            rep0 = q["recent_staff_replies"][0]
+            rep_actor = str(rep0.get("actor") or "Equipo").strip()
+            rep_txt = str(rep0.get("title") or rep0.get("detail") or "")
+            rep_txt = re.sub(r"Tarea=[^·]+·\s*", "", rep_txt)
+            rep_txt = re.sub(r"Item=[^·]+·\s*", "", rep_txt).strip()
+            if rep_txt.lower().startswith(rep_actor.lower() + ":"):
+                parts.append(f"Última respuesta del equipo: {rep_txt[:110]}.")
+            else:
+                parts.append(f"Última respuesta del equipo: {rep_actor} — {rep_txt[:100]}.")
         if due:
             parts.append(f"Recordatorio vencido ahora: {due[0].get('title')}.")
         if next_ev:

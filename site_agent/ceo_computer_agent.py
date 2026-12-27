@@ -99,6 +99,7 @@ def detect_capabilities() -> dict:
             "lock_screen",
             "save_file",
             "desktop_ui_task",
+            "browser_task_run",
             "run_shell",
         ],
     }
@@ -427,6 +428,39 @@ def execute_command(cmd: dict) -> tuple[bool, str, str]:
             if ok_s:
                 shot_b64 = s_b64
         return True, f"Linux UI puente listo ({'xdotool OK' if caps['xdotool_available'] else 'xdotool opcional'}): «{goal[:180]}»", shot_b64
+
+    if act == "browser_task_run":
+        url = str(params.get("url") or "").strip()
+        goal = str(params.get("goal") or cmd.get("instruction") or "").strip()
+        dry_run = bool(params.get("dry_run"))
+        if not url.startswith(("http://", "https://")):
+            return False, "URL de portal inválida (solo http/https permitidos).", ""
+        if dry_run:
+            return True, f"[Dry-Run Navegador] URL validada sin clicks: {url} · Objetivo: «{goal[:180]}»", ""
+        # 1) Try Playwright if available on the CEO's paired Mac/Windows
+        try:
+            from playwright.sync_api import sync_playwright  # type: ignore
+            with sync_playwright() as p:
+                browser = p.chromium.launch(headless=True)
+                page = browser.new_page(viewport={"width": 1280, "height": 720})
+                page.goto(url, wait_until="domcontentloaded", timeout=25000)
+                page.wait_for_timeout(1200)
+                title = page.title() or url
+                body_snip = (page.inner_text("body") or "")[:360].replace("\n", " ").strip()
+                shot_bytes = page.screenshot(type="png")
+                browser.close()
+            shot_b64 = base64.b64encode(shot_bytes).decode("ascii") if shot_bytes else ""
+            return True, f"🌐 Portal abierto ({title}) · {body_snip}", shot_b64
+        except Exception:
+            pass
+        # 2) Fallback: open in default browser + take desktop screenshot proof
+        try:
+            webbrowser.open(url)
+            time.sleep(2.5)
+            ok_s, s_msg, s_b64 = capture_screenshot_b64()
+            return True, f"🌐 Portal abierto en navegador local: {url} · Objetivo: «{goal[:160]}» ({s_msg if ok_s else 'sin captura'})", (s_b64 if ok_s else "")
+        except Exception as exc:
+            return False, f"Error abriendo portal en navegador: {exc}", ""
 
     if act == "run_shell":
         sh_cmd = str(params.get("command") or "").strip()

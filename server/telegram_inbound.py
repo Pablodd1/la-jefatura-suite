@@ -115,17 +115,38 @@ def process_telegram_update(
     sender_display = f"{group_title} ({from_name})" if is_group and group_title else f"{from_name} (Telegram)"
     reply_text = f"Recibido en La Jefatura: {text}"
     action_name = "logged"
+    staff_reply_match: dict[str, Any] = {"matched": False}
 
+    # First: check if this inbound message is a staff reply to a delegated task / follow-up
     try:
         try:
-            import voice_commands
+            import spark_followup_engine
         except ImportError:
-            from server import voice_commands
-        cmd_res = voice_commands.execute(text, lang="es", samples_dir=str(ROOT / "data" / "samples"))
-        reply_text = cmd_res.get("reply") or reply_text
-        action_name = cmd_res.get("action") or action_name
+            from server import spark_followup_engine
+        staff_reply_match = spark_followup_engine.record_staff_reply(
+            sender=from_name,
+            contact_id=f"tg:{sender_chat_id}",
+            message_text=text,
+            channel="telegram",
+        )
+        if staff_reply_match.get("matched"):
+            fids = ", ".join(staff_reply_match.get("matched_followups") or []) or "Nota Amarilla"
+            reply_text = f"✅ Recibido, {from_name}. Registré tu respuesta en la tarea de Juan ({fids}) y detuve los recordatorios automáticos: «{text[:140]}»."
+            action_name = "staff_reply_logged"
     except Exception:
         pass
+
+    if not staff_reply_match.get("matched"):
+        try:
+            try:
+                import voice_commands
+            except ImportError:
+                from server import voice_commands
+            cmd_res = voice_commands.execute(text, lang="es", samples_dir=str(ROOT / "data" / "samples"))
+            reply_text = cmd_res.get("reply") or reply_text
+            action_name = cmd_res.get("action") or action_name
+        except Exception:
+            pass
 
     try:
         try:
@@ -164,6 +185,7 @@ def process_telegram_update(
         "voice_transcribed": bool(voice_transcript),
         "reply": reply_text,
         "action": action_name,
+        "staff_reply_match": staff_reply_match,
     }
 
 
