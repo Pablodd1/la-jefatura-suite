@@ -984,6 +984,9 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                 self._send(404, {"error": "asset not found"})
         elif path == "/favicon.ico":
             self._send(204, b"", "image/x-icon")
+        elif path.rstrip("/") == "/widgets/auth-gate.js":
+            with open(os.path.join(ROOT, "widgets", "auth-gate.js"), "rb") as _jf:
+                self._send(200, _jf.read(), "application/javascript; charset=utf-8")
         elif path.rstrip("/") == "/widgets/lajefatura-widget.js":
             js = open(os.path.join(ROOT, "widgets", "lajefatura-widget.js"), "rb").read()
             self._send(200, js, "application/javascript; charset=utf-8")
