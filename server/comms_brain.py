@@ -33,11 +33,13 @@ import sys, time; hasattr(sys.stdout, "reconfigure") and sys.stdout.reconfigure(
 
 _PROD_DIR = "/root/.openclaw/workspace/mission-control"; DB = os.environ.get("MC_DB_PATH") or (os.path.join(_PROD_DIR, "mc.db") if os.path.isdir(_PROD_DIR) else os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "mc.db"))
 HERE = os.path.dirname(os.path.abspath(__file__))
-GOOGLE_CREDS = "/root/.openclaw/workspace/google_credentials/tokens_live.json"
-GMAIL_SENDER = "jasmelacosta@gmail.com"
+GOOGLE_CREDS = os.environ.get("GOOGLE_CREDS_PATH", "/root/.openclaw/workspace/google_credentials/tokens_live.json")
+GMAIL_SENDER = os.environ.get("GMAIL_USER_EMAIL", "").strip()
 BREVO_API_KEY = os.environ.get("BREVO_API_KEY", "")
-# BREVO_API_KEY loaded from env above
-BREVO_SENDER = ("jasmel@medicalbillingmb.com", "Jasmel Acosta")
+BREVO_SENDER = (
+    os.environ.get("BREVO_SENDER_EMAIL", "").strip(),
+    os.environ.get("BREVO_SENDER_NAME", "El Jefesito").strip(),
+)
 
 SCHEMA_V1 = """
 CREATE TABLE IF NOT EXISTS comms_log(

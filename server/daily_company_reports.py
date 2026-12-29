@@ -1126,15 +1126,18 @@ def start_daily_company_scheduler():
         last_sent_slot_key = ""
         while True:
             try:
-                discover_juan_telegram_chat_id()
-                lt = time.localtime()
-                day_str = time.strftime("%Y-%m-%d", lt)
+                # NOTE: Do NOT call discover_juan_telegram_chat_id() here — calling getUpdates
+                # concurrently with telegram_inbound.py causes Telegram 409 Conflict drops.
+                from datetime import datetime as _dt_tz
+                from zoneinfo import ZoneInfo as _ZI
+                _now_ny = _dt_tz.now(_ZI("America/New_York"))
+                day_str = _now_ny.strftime("%Y-%m-%d")
                 cfg = load_recipients_config()
                 morning_h = int(cfg.get("daily_send_hour_est", 8))
                 evening_h = int(cfg.get("evening_send_hour_est", 18))
                 target_m = int(cfg.get("daily_send_minute_est", 0))
-                if lt.tm_hour in (morning_h, evening_h) and lt.tm_min == target_m:
-                    slot_key = f"{day_str}-{lt.tm_hour:02d}"
+                if _now_ny.hour in (morning_h, evening_h) and _now_ny.minute == target_m:
+                    slot_key = f"{day_str}-{_now_ny.hour:02d}"
                     if slot_key != last_sent_slot_key:
                         try:
                             import alerts_pause

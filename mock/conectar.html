@@ -117,6 +117,7 @@
     input, select { font-size: 16px !important; }
   }
 </style>
+<script src="/widgets/auth-gate.js?v=20261229a"></script>
 </head>
 <body>
 <div class="wrap">
@@ -466,6 +467,14 @@
 <div class="toast" id="toast"></div>
 
 <script>
+function esc(v) {
+  return String(v == null ? '' : v)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 function showToast(msg, ok=true) {
   const el = document.getElementById('toast');
   el.textContent = msg;
@@ -657,7 +666,7 @@ async function loadWhatsAppBridge() {
         </div>`;
     } else if (md.last_error || md.error || d.bridge_log_tail) {
       pBox.style.display = 'block';
-      pBox.innerHTML = `⚠️ <b>Detalle del puente WhatsApp:</b> <code>${md.last_error || md.error || d.bridge_log_tail}</code>`;
+      pBox.innerHTML = `⚠️ <b>Detalle del puente WhatsApp:</b> <code>${esc(md.last_error || md.error || d.bridge_log_tail)}</code>`;
     } else {
       pBox.style.display = 'none';
     }
@@ -992,7 +1001,7 @@ async function loadWellnessBaselines() {
     const rems = (d && d.reminders) || [];
     if (listEl) {
       listEl.innerHTML = rems.length
-        ? rems.map(x => `<div style="margin-top:4px">• <b>${x.title}</b> (${x.kind}${x.time_hhmm ? ' · ' + x.time_hhmm : ''})</div>`).join('')
+        ? rems.map(x => `<div style="margin-top:4px">• <b>${esc(x.title)}</b> (${esc(x.kind)}${x.time_hhmm ? ' · ' + esc(x.time_hhmm) : ''})</div>`).join('')
         : 'Sin recordatorios personales registrados todavía.';
     }
   } catch (e) {}
@@ -1051,8 +1060,8 @@ async function runPortalSmokeTest() {
   const sm = await r.json();
   const box = document.getElementById('deviceConnectOut');
   box.style.display = 'block';
-  box.innerHTML = `<b>🧪 Smoke Test: <span class="lj-hi">${sm.passed}/${sm.total} PASS</span> (${sm.duration_ms} ms)</b>` +
-    (sm.checks || []).map(c => `<div style="margin-top:6px">• <b>${c.platform}</b> (<code>${c.check}</code>): ${c.detail}</div>`).join('') +
+  box.innerHTML = `<b>🧪 Smoke Test: <span class="lj-hi">${esc(sm.passed)}/${esc(sm.total)} PASS</span> (${esc(sm.duration_ms)} ms)</b>` +
+    (sm.checks || []).map(c => `<div style="margin-top:6px">• <b>${esc(c.platform)}</b> (<code>${esc(c.check)}</code>): ${esc(c.detail)}</div>`).join('') +
     `<div style="margin-top:8px"><b>Mac Freefall Setup (1-Línea):</b> <code>${(sm.recommended_cli_commands||{}).mac_freefall_setup||''}</code></div>` +
     `<div style="margin-top:6px"><b>Mac Smoke Test:</b> <code>${(sm.recommended_cli_commands||{}).mac_smoke_test||''}</code></div>`;
   showToast(sm.ok ? '✅ Smoke Test 100% PASS!' : '⚠️ Revisar resultado del Smoke Test', !!sm.ok);
@@ -1065,8 +1074,8 @@ async function pairIphoneQuick() {
   const d = await r.json();
   const box = document.getElementById('deviceConnectOut');
   box.style.display = 'block';
-  box.innerHTML = `<b>📱 Apple iPhone Registrado: <span class="lj-hi">${d.machine_id}</span></b><br>` +
-    `<b>Webhook URL:</b> <code>${d.webhook_url}</code><br>` +
+  box.innerHTML = `<b>📱 Apple iPhone Registrado: <span class="lj-hi">${esc(d.machine_id)}</span></b><br>` +
+    `<b>Webhook URL:</b> <code>${esc(d.webhook_url)}</code><br>` +
     `<b>Payload JSON:</b> <code>${JSON.stringify(d.sample_payload)}</code>`;
   await loadDeviceSummary();
   showToast('✅ iPhone listo para Atajos Apple / Siri');

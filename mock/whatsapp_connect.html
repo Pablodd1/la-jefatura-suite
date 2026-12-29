@@ -165,6 +165,7 @@
     margin-bottom: 8px;
   }
 </style>
+<script src="/widgets/auth-gate.js?v=20261229a"></script>
 </head>
 <body>
   <div class="shell">
@@ -172,7 +173,7 @@
       <div>
         <div class="badge" id="statusBadge">CONECTADO EN VIVO</div>
         <h1 style="font-size:22px;font-weight:800;margin-top:8px;color:#111111">WhatsApp Business · Puente Seguro (6 Grupos)</h1>
-        <p style="font-size:13px;color:#27272a;margin-top:3px">0% Riesgo de Baneo · Solo lee tus 6 Grupos Empresariales · Ignora chats privados</p>
+        <p style="font-size:13px;color:#27272a;margin-top:3px">Conector Multi-Device (No Oficial / Beta) · Solo lee grupos seleccionados · Para SLA comercial usa WhatsApp Business Cloud API oficial</p>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button class="btn ghost" onclick="refreshGroups()">Actualizar Grupos</button>
@@ -191,10 +192,10 @@
       </div>
 
       <div class="steps-card">
-        <h2 style="font-size:16px;font-weight:800;color:#111111">Protección Anti-Baneo Activa:</h2>
+        <h2 style="font-size:16px;font-weight:800;color:#111111">Aviso de Seguridad y Límites de Uso:</h2>
         <div class="step-box">
-          <strong>1. Cuenta Conectada: Aidynamic (+1 786-970-8366)</strong>
-          <span>Tu sesión oficial de Dispositivo Vinculado está activa. Se descubrieron <b>339 grupos</b> en tu teléfono.</span>
+          <strong>1. Cuenta Conectada (Beta No Oficial)</strong>
+          <span>Sesión de Dispositivo Vinculado (<code>@whiskeysockets/baileys</code>). Nota: los conectores no oficiales pueden violar los Términos de Meta; para clientes comerciales usa la API oficial de WhatsApp Cloud.</span>
         </div>
         <div class="step-box">
           <strong>2. Límite Estricto de 6 Grupos Empresariales</strong>
@@ -235,6 +236,15 @@
 let cachedDiscovered = [];
 let cachedWhitelist = [];
 
+function esc(v) {
+  return String(v == null ? '' : v)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 async function pollStatus() {
   try {
     const r = await fetch('/api/whatsapp/watchlist');
@@ -251,11 +261,11 @@ async function pollStatus() {
     if (md.connection === 'connected') {
       const user = (md.connected_user && (md.connected_user.name || md.connected_user.id)) || md.target_phone || 'Activo';
       badge.textContent = `CONECTADO EN VIVO: ${user}`;
-      qrBox.innerHTML = `<div style="padding:18px;color:#111111;font-weight:800;font-size:16px">WhatsApp Business Vinculado<div style="font-size:13px;color:#27272a;margin-top:8px;font-weight:600">Cuenta: <b>${user}</b><br>Número: <b>+1 (786) 970-8366</b><br>Grupos detectados: <b>${cachedDiscovered.length}</b></div></div>`;
+      qrBox.innerHTML = `<div style="padding:18px;color:#111111;font-weight:800;font-size:16px">WhatsApp Vinculado<div style="font-size:13px;color:#27272a;margin-top:8px;font-weight:600">Cuenta: <b>${esc(user)}</b><br>Grupos detectados: <b>${cachedDiscovered.length}</b></div></div>`;
     } else {
       badge.textContent = 'ESPERANDO VINCULACIÓN';
-      if (md.qr_data_url) {
-        qrBox.innerHTML = `<img src="${md.qr_data_url}" alt="Código QR WhatsApp">`;
+      if (md.qr_data_url && /^data:image\/(png|jpeg|webp);base64,/i.test(String(md.qr_data_url))) {
+        qrBox.innerHTML = `<img src="${esc(md.qr_data_url)}" alt="Código QR WhatsApp">`;
       } else {
         qrBox.innerHTML = `<div style="padding:20px;font-weight:700;color:#111111">Generando QR…</div>`;
       }
@@ -270,10 +280,10 @@ async function pollStatus() {
     wlBox.innerHTML = cachedWhitelist.map(w => `
       <div class="group-row">
         <div>
-          <strong style="font-size:13px;color:#111111">${w.label}</strong>
-          <div style="font-size:11.5px;color:#27272a">Empresa: <b>${(w.company || 'aidyn').toUpperCase()}</b> · <code>${w.identifier}</code></div>
+          <strong style="font-size:13px;color:#111111">${esc(w.label)}</strong>
+          <div style="font-size:11.5px;color:#27272a">Empresa: <b>${esc((w.company || 'all').toUpperCase())}</b> · <code>${esc(w.identifier)}</code></div>
         </div>
-        <button class="btn ghost" style="padding:5px 10px;font-size:11px" onclick="removeGroup(${w.id})">Quitar</button>
+        <button class="btn ghost" style="padding:5px 10px;font-size:11px" data-rm-id="${esc(w.id)}" onclick="removeGroup(this.dataset.rmId)">Quitar</button>
       </div>
     `).join('');
 
@@ -299,12 +309,12 @@ function renderDiscovered() {
     return `
       <div class="group-row">
         <div>
-          <strong style="font-size:13px;color:#111111">${g.name}</strong>
-          <div style="font-size:11.5px;color:#27272a">${typeof g.participants_count === "number" ? (g.participants_count + " miembros") : g.participants_count}</div>
+          <strong style="font-size:13px;color:#111111">${esc(g.name)}</strong>
+          <div style="font-size:11.5px;color:#27272a">${esc(typeof g.participants_count === "number" ? (g.participants_count + " miembros") : g.participants_count)}</div>
         </div>
         ${inWl
-          ? `<span style="font-size:11px;font-weight:800;color:#111111">ACTIVO EN TUS 6</span>`
-          : `<button class="btn" style="padding:5px 11px;font-size:11px" onclick="addGroup('${(g.chat_id||'').replace(/'/g,'')}', '${(g.name||'').replace(/'/g,'')}')">+ Elegir</button>`
+          ? `<span style="font-size:11px;font-weight:800;color:#111111">ACTIVO</span>`
+          : `<button class="btn" style="padding:5px 11px;font-size:11px" data-gid="${esc(g.chat_id)}" data-gname="${esc(g.name)}" onclick="addGroup(this.dataset.gid, this.dataset.gname)">+ Elegir</button>`
         }
       </div>
     `;

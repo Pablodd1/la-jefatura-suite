@@ -27,3 +27,6 @@ data/wa_bridge_config.json
 data/wa_bridge.pid
 data/ga4_cache.json
 data/daily_report_recipients.json
+data/hikconnect_auth_cooldown.json
+data/telegram_offset.json
+data/cloudflared-named-tunnel.yml

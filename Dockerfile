@@ -8,15 +8,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     gnupg \
     git \
+    tzdata \
     && curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
     && apt-get install -y --no-install-recommends nodejs \
     && rm -rf /var/lib/apt/lists/*
 
 COPY package.json package-lock.json* ./
-RUN npm install --omit=dev --no-audit --no-fund
+RUN if [ -f package-lock.json ]; then npm ci --omit=dev --no-audit --no-fund; else npm install --omit=dev --no-audit --no-fund; fi
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt opencv-python-headless
+RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
@@ -30,5 +31,8 @@ ENV PYTHONIOENCODING=utf-8
 ENV FIREBASE_SA_PATH=/app/data/chatbot-bi-front-desk-sa.json
 
 EXPOSE 8931
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD curl -fsS http://127.0.0.1:${PORT}/api/health >/dev/null || exit 1
 
 CMD ["python", "scripts/start_cloud.py"]

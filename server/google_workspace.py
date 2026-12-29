@@ -425,9 +425,18 @@ def sync_gmail_and_calendar(limit: int = 25, include_sent: bool = True, timeout:
     if ical_url:
         try:
             from datetime import datetime, timedelta
-            req = urllib.request.Request(ical_url, headers={"User-Agent": "LaJefatura-CalendarSync/2.0"})
-            with urllib.request.urlopen(req, timeout=15) as r:
-                ics_text = r.read().decode("utf-8", errors="replace")
+            try:
+                import ssrf_guard
+            except ImportError:
+                from server import ssrf_guard
+            ics_bytes, _, _ = ssrf_guard.safe_fetch_bytes(
+                ical_url,
+                headers={"User-Agent": "LaJefatura-CalendarSync/2.0"},
+                timeout=15,
+                max_bytes=5 * 1024 * 1024,
+                allowed_schemes=("https",),
+            )
+            ics_text = ics_bytes.decode("utf-8", errors="replace")
             today = datetime.now().date()
             win_start = (today - timedelta(days=7)).strftime("%Y-%m-%d")
             win_end = (today + timedelta(days=60)).strftime("%Y-%m-%d")
@@ -516,10 +525,12 @@ def send_provider_smtp(provider: str, to_addr: str, subject: str, body: str, man
     smtp_port = int(cfg.get("smtp_port") or defaults["smtp_port"])
     m = re.search(r"([a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+)", to_addr or "")
     rcpt = m.group(1) if m else to_addr
+    clean_subj = re.sub(r"[\r\n]+", " ", str(subject or "")).strip()
+    clean_rcpt = re.sub(r"[\r\n]+", "", str(rcpt or "")).strip()
     msg = MIMEText(body, "plain", "utf-8")
-    msg["Subject"] = subject
+    msg["Subject"] = clean_subj
     msg["From"] = addr
-    msg["To"] = rcpt
+    msg["To"] = clean_rcpt
     ctx = ssl.create_default_context()
     if smtp_port == 587:
         with smtplib.SMTP(smtp_host, smtp_port, timeout=20) as s:
@@ -549,10 +560,12 @@ def send_gmail_smtp(to_addr: str, subject: str, body: str, manual_override: bool
         return None
     m = re.search(r"([a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+)", to_addr or "")
     rcpt = m.group(1) if m else to_addr
+    clean_subj = re.sub(r"[\r\n]+", " ", str(subject or "")).strip()
+    clean_rcpt = re.sub(r"[\r\n]+", "", str(rcpt or "")).strip()
     msg = MIMEText(body, "plain", "utf-8")
-    msg["Subject"] = subject
-    msg["From"] = f"{cfg.get('account_owner', 'Juan')} <{addr}>"
-    msg["To"] = rcpt
+    msg["Subject"] = clean_subj
+    msg["From"] = f"{re.sub(r'[\r\n]+', ' ', str(cfg.get('account_owner', 'Owner'))).strip()} <{addr}>"
+    msg["To"] = clean_rcpt
     ctx = ssl.create_default_context()
     with smtplib.SMTP_SSL("smtp.gmail.com", 465, context=ctx, timeout=20) as s:
         s.login(addr, app_pw)

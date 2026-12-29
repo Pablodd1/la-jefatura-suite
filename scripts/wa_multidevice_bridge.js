@@ -82,15 +82,20 @@ function saveState(patch = {}) {
 
 function forwardToMissionControl(payload) {
   const data = Buffer.from(JSON.stringify(payload), 'utf8');
+  const bridgeSecret = (process.env.META_WA_BRIDGE_SECRET || process.env.META_WA_VERIFY_TOKEN || '').trim();
+  const headers = {
+    'Content-Type': 'application/json',
+    'Content-Length': data.length
+  };
+  if (bridgeSecret) {
+    headers['X-Bridge-Secret'] = bridgeSecret;
+  }
   const req = http.request({
     hostname: '127.0.0.1',
     port: MC_PORT,
     path: '/api/whatsapp/webhook',
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Content-Length': data.length
-    }
+    headers
   }, (res) => { res.resume(); });
   req.on('error', () => {});
   req.write(data);

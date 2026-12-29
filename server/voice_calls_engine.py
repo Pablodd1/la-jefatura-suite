@@ -36,8 +36,17 @@ from typing import Any, Dict, List, Optional
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
-DB_PATH = DATA_DIR / "mc.db"
-CEO_DIRECT_PHONE = os.environ.get("CEO_DIRECT_PHONE", "+17866575441").strip()
+DB_PATH = Path(os.environ.get("MC_DB_PATH") or (DATA_DIR / "mc.db"))
+CEO_DIRECT_PHONE = os.environ.get("CEO_DIRECT_PHONE", "").strip()
+
+RECORDING_DISCLOSURE_ES = (
+    "Aviso importante: esta llamada es asistida por inteligencia artificial y puede ser grabada y transcrita para seguimiento. "
+    "Si no desea ser grabado, puede finalizar la llamada en cualquier momento."
+)
+RECORDING_DISCLOSURE_EN = (
+    "Notice: this call is assisted by artificial intelligence and may be recorded and transcribed for follow-up. "
+    "If you do not wish to be recorded, you may hang up at any time."
+)
 
 GITHUB_VOICE_ARCHITECTURES = [
     {
@@ -681,6 +690,7 @@ def _try_twilio_outbound_call(to_phone: str, objective: str, contact_name: str, 
         f"<Gather input='speech' language='es-CO' speechTimeout='auto' action='{cb_esc}' method='POST'>"
         f"<Say voice='Polly.Mia-Neural' language='es-MX'>"
         f"Hola {safe_contact}, te habla El Jefecito, asistente de inteligencia artificial de {safe_exec}. "
+        f"{_xml_esc(RECORDING_DISCLOSURE_ES)} "
         f"{safe_obj} Por favor dime tu respuesta para confirmarle de inmediato."
         f"</Say>"
         f"</Gather>"
@@ -702,8 +712,8 @@ def _try_twilio_outbound_call(to_phone: str, objective: str, contact_name: str, 
                 "AIAssistantId": ai_assistant_id,
                 "AIAssistantDynamicVariables": {
                     "contact_name": contact_name,
-                    "objective": objective,
-                    "script_prompt": (script_prompt or objective)[:1200],
+                    "objective": f"{RECORDING_DISCLOSURE_ES} {objective}",
+                    "script_prompt": f"REGLA OBLIGATORIA: al iniciar la llamada informa brevemente: '{RECORDING_DISCLOSURE_ES}'\n{(script_prompt or objective)[:1100]}",
                     "screening_reason": (objective.split(".")[0] or objective)[:140].strip(),
                     "executive_name": executive_label,
                 },
@@ -1934,9 +1944,8 @@ def generate_twilio_inbound_twiml(
         "<Response>"
         "<Gather input='speech' language='es-CO' speechTimeout='auto' action='/api/calls/twilio_inbound_webhook' method='POST'>"
         "<Say voice='Polly.Mia-Neural' language='es-MX'>"
-        "Bienvenido al despacho ejecutivo del CEO en La Jefatura. Habla su Recepcionista de Inteligencia Artificial. "
-        "Por favor indique su nombre, empresa y el motivo de su llamada para transcribirlo y reportarlo al CEO de inmediato, "
-        "pasar su llamada o agendarla."
+        f"Bienvenido al despacho ejecutivo. Habla su asistente de inteligencia artificial. {_xml_esc(RECORDING_DISCLOSURE_ES)} "
+        "Por favor indique su nombre, empresa y el motivo de su llamada para reportarlo de inmediato."
         "</Say>"
         "</Gather>"
         "</Response>"
@@ -2496,16 +2505,25 @@ def ingest_outbound_call_feedback(
                 "whatsapp_notified": False,
                 "suppressed_by_pause": True,
             }
-        # Cache remote Telnyx S3 presigned MP3 locally so playback never expires after 600s
+        # Cache remote Telnyx/Twilio recording locally with strict SSRF & host allowlist
         if final_rec_url.startswith("http"):
             try:
+                try:
+                    import ssrf_guard
+                except ImportError:
+                    from server import ssrf_guard
                 rec_dir = DATA_DIR / "call_recordings"
                 rec_dir.mkdir(parents=True, exist_ok=True)
                 ext = "wav" if ".wav" in final_rec_url.lower() else "mp3"
                 local_rec = rec_dir / f"call_{cid}.{ext}"
-                dl_req = urllib.request.Request(final_rec_url, headers={"User-Agent": "LaJefatura-Recorder/1.0"})
-                with urllib.request.urlopen(dl_req, timeout=20) as resp:
-                    mp3_bytes = resp.read()
+                mp3_bytes, _, _ = ssrf_guard.safe_fetch_bytes(
+                    final_rec_url,
+                    headers={"User-Agent": "LaJefatura-Recorder/1.0"},
+                    timeout=20,
+                    max_bytes=25 * 1024 * 1024,
+                    allowed_schemes=("https",),
+                    allowed_host_suffixes=("telnyx.com", "amazonaws.com", "twilio.com", "signalwire.com"),
+                )
                 if mp3_bytes and len(mp3_bytes) > 512:
                     local_rec.write_bytes(mp3_bytes)
                     final_rec_url = f"/api/calls/recording/call_{cid}.{ext}"

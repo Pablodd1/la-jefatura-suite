@@ -242,6 +242,9 @@ def ensure_seeded():
     global _SEED_DONE
     if _SEED_DONE:
         return
+    if os.environ.get("SEED_DEMO_DATA", "").strip().lower() not in ("1", "true", "yes"):
+        _SEED_DONE = True
+        return
     c = _db()
     row = c.execute("SELECT profile_json FROM ceo_profile WHERE owner='juan_david'").fetchone()
     if not row:

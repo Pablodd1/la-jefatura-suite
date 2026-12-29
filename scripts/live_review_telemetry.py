@@ -39,6 +39,15 @@ SENSITIVE_SUBSTRINGS = (
     "ical",
     "authorization",
     "cookie",
+    "pair_code",
+    "oauth",
+    "raw_text",
+    "transcript",
+    "body",
+    "hrv",
+    "sleep",
+    "email_address",
+    "app_password",
 )
 
 

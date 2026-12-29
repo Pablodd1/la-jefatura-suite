@@ -545,14 +545,17 @@ def _record_sms_receipt(conn, provider_msg_id: str, text_id: int, status: str, r
 
 
 def verify_telnyx_webhook_signature(raw_body: bytes, headers: Any) -> tuple[bool, str]:
-    """Verify Telnyx Ed25519 signature + timestamp freshness (fail-closed if REQUIRE_TELNYX_WEBHOOK_SIG=1)."""
+    """Verify Telnyx Ed25519 signature + timestamp freshness (FAIL-CLOSED by default).
+
+    Set ``ALLOW_UNSIGNED_TELNYX_WEBHOOKS=1`` ONLY in isolated local dev/tests.
+    """
     env = _load_env_map()
     pub_b64 = (env.get("TELNYX_PUBLIC_KEY") or os.environ.get("TELNYX_PUBLIC_KEY") or "").strip()
-    require_sig = (env.get("REQUIRE_TELNYX_WEBHOOK_SIG") or os.environ.get("REQUIRE_TELNYX_WEBHOOK_SIG") or "").strip().lower() in ("1", "true", "yes")
+    allow_unsigned = (env.get("ALLOW_UNSIGNED_TELNYX_WEBHOOKS") or os.environ.get("ALLOW_UNSIGNED_TELNYX_WEBHOOKS") or "").strip().lower() in ("1", "true", "yes")
     if not pub_b64:
-        if require_sig:
-            return False, "missing_telnyx_public_key"
-        return True, "signature_verification_not_configured"
+        if allow_unsigned:
+            return True, "unsigned_allowed_dev_only"
+        return False, "missing_telnyx_public_key"
     sig_b64 = (headers.get("Telnyx-Signature-Ed25519") or headers.get("telnyx-signature-ed25519") or "").strip()
     ts_str = (headers.get("Telnyx-Timestamp") or headers.get("telnyx-timestamp") or "").strip()
     if not (sig_b64 and ts_str):
@@ -601,7 +604,14 @@ def _dispatch_via_telnyx_sms(to_phone: str, message: str) -> dict[str, Any]:
                 "error": f"Bloqueo CEO (+1) activo: SMS a {digits} bloqueado por indicativo internacional.",
             }
     except Exception:
-        pass
+        # Fail closed on +1 guard check errors so international SMS cannot leak accidentally
+        if not re.match(r"^\+1\d{10}$", digits):
+            return {
+                "provider": "telnyx_sms_v2",
+                "delivered": False,
+                "blocked_non_us": True,
+                "error": f"Bloqueo de seguridad (+1): no se pudo verificar política internacional para {digits}.",
+            }
     payload = json.dumps({"from": from_num, "to": digits, "text": message[:1500]}).encode("utf-8")
     req = urllib.request.Request(
         "https://api.telnyx.com/v2/messages",

@@ -567,73 +567,9 @@ Format in clean markdown with bullet points. No corporate fluff. Speak directly 
 # ─────────────────────────────────────────────────────────────────────────────
 # 9. ENTITY RESOLUTION, TEMPORAL PARSER & MULTI-INTENT COMPOUND COMMAND ENGINE
 # ─────────────────────────────────────────────────────────────────────────────
+# NOTE: Commercial multi-tenant builds resolve contacts strictly from the tenant DB (`ceo_contacts`).
+# Unrelated portfolio client contacts (MBMB / CEDEXX / AI Dynamics) have been removed for privacy.
 _CONTACT_DIRECTORY = {
-    "molina": {
-        "name": "Dr. Molina",
-        "email": "dr.molina@doralurgent.com",
-        "phone": "+13055550194",
-        "company": "mbmb",
-    },
-    "khalil": {
-        "name": "Dr. Omar Khalil",
-        "email": "okhalil@sunshinedental.com",
-        "phone": "+18135550148",
-        "company": "mbmb",
-    },
-    "luisa": {
-        "name": "Luisa (Clínica Del Mar)",
-        "email": "facturas@clinicadelmar.co",
-        "phone": "+573005550188",
-        "company": "cedexx",
-    },
-    "jorge": {
-        "name": "Jorge Ramírez",
-        "email": "jorge@farmacialaesperanza.mx",
-        "phone": "+525541908821",
-        "company": "cedexx",
-    },
-    "juan perez": {
-        "name": "Juan Perez",
-        "email": "juan.perez@lajefatura.com",
-        "phone": "+17866432099",
-        "company": "mbmb",
-    },
-    "carlos": {
-        "name": "Carlos Dev",
-        "email": "carlos.dev@aidynamics.pro",
-        "phone": "+17866432099",
-        "company": "aidyn",
-    },
-    "contador": {
-        "name": "CPA / Contador Fiscal",
-        "email": "cpa@miamitaxadvisors.com",
-        "phone": "+13055550112",
-        "company": "personal",
-    },
-    "accountant": {
-        "name": "CPA / Tax Advisor",
-        "email": "cpa@miamitaxadvisors.com",
-        "phone": "+13055550112",
-        "company": "personal",
-    },
-    "abogado": {
-        "name": "Legal Counsel (Brickell Ortho)",
-        "email": "legal@brickellortho.com",
-        "phone": "+13055550177",
-        "company": "mbmb",
-    },
-    "attorney": {
-        "name": "Legal Counsel (Brickell Ortho)",
-        "email": "legal@brickellortho.com",
-        "phone": "+13055550177",
-        "company": "mbmb",
-    },
-    "lawyer": {
-        "name": "Legal Counsel (Brickell Ortho)",
-        "email": "legal@brickellortho.com",
-        "phone": "+13055550177",
-        "company": "mbmb",
-    },
     "roberto": {
         "name": "Roberto Silva (Miami Design District — UNITEC USA)",
         "email": "roberto.silva@unitecusa.com",

@@ -42,11 +42,7 @@ NEW_NEXUS_FIRESTORE_DB = os.environ.get(
     "NEXUS_FIRESTORE_DB",
     "ai-studio-2taskmanagersell-5a8c1bad-2c9d-47c1-ba8d-c26cb9582d25",
 )
-# Published Firebase Web Client API key from Pablodd1/Task-Nexus-manager-upgraded/firebase-applet-config.json
-NEW_NEXUS_WEB_API_KEY = os.environ.get(
-    "NEXUS_FIREBASE_API_KEY",
-    "AIzaSyBI97-vP0oBbHwtFRM_zZNVeC82mVeNQGk",
-)
+NEW_NEXUS_WEB_API_KEY = os.environ.get("NEXUS_FIREBASE_API_KEY", "").strip()
 NEXUS_SA_CANDIDATES = [
     os.environ.get("NEXUS_FIREBASE_SA_PATH", ""),
     os.path.join(ROOT_DIR, "data", "nexus-firebase-sa.json"),

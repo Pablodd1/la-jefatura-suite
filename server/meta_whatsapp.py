@@ -264,9 +264,15 @@ def delete_watchlist(chat_id: str) -> dict:
 
 
 def verify_webhook(qs: dict) -> tuple[int, str]:
-    """Compatibility health/challenge responder for GET /api/whatsapp/webhook."""
-    challenge = (qs.get("hub.challenge") or ["ok"])[0]
-    return 200, str(challenge)
+    """Verify Meta/WhatsApp webhook challenge using configured META_WA_VERIFY_TOKEN (fail-closed)."""
+    import hmac as _hmac_wh
+    expected = (os.environ.get("META_WA_VERIFY_TOKEN") or "").strip()
+    mode = (qs.get("hub.mode") or [""])[0]
+    token = (qs.get("hub.verify_token") or [""])[0]
+    challenge = (qs.get("hub.challenge") or [""])[0]
+    if expected and mode == "subscribe" and token and _hmac_wh.compare_digest(token, expected):
+        return 200, str(challenge)
+    return 403, "forbidden"
 
 
 def _match_watched_chat(chat_id: str, sender_name: str = "") -> dict | None:

@@ -1309,13 +1309,10 @@ def _ensure_learned_facts_table(con: sqlite3.Connection) -> None:
         )
     """)
     cnt = con.execute("SELECT COUNT(*) FROM company_learned_facts").fetchone()[0]
-    if cnt == 0:
+    if cnt == 0 and os.environ.get("SEED_DEMO_DATA", "").strip().lower() in ("1", "true", "yes"):
         now = time.time()
         seeds = [
-            ("LF-seed01", "all", "staff", "CEO: Juan David García Montoya (+1 786 657 5441, juangerenciagarcia@gmail.com, ceo@espaciosimportados.com.co). CTO / Desarrollador: Jasmel Acosta (jasmelacosta@gmail.com).", "system_audit", now),
-            ("LF-seed02", "unitec", "operations", "UNITEC USA Design opera en Miami (NVR GC5348382 8/8 cámaras) y usa el Recepcionista IA en Firestore (chatbot-bi-front-desk) con alertas a Telegram @Pegantebot (chat 8897658040).", "system_audit", now),
-            ("LF-seed03", "building", "product", "Building Innovation opera buildingapp.us sobre Firebase (building-app-1212e) con motores Gemini 2.5 Pro y Gemini 3.1 Flash, y propiedad GA4 #543661675.", "system_audit", now),
-            ("LF-seed04", "espacios", "logistics", "Espacios Importados opera en Medellín, Colombia con 45 cámaras en vivo (Muelles 1–4, Despachos y Planta Pick-In) y 2 cámaras Wi-Fi en sede IDEO.", "system_audit", now),
+            ("LF-seed01", "all", "staff", "Demo CEO placeholder (+1 000 000 0000, ceo@example.com).", "system_seed", now),
         ]
         for s in seeds:
             con.execute("INSERT OR IGNORE INTO company_learned_facts VALUES(?,?,?,?,?,?)", s)

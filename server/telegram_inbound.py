@@ -54,9 +54,10 @@ def download_and_transcribe_telegram_audio(
         with urllib.request.urlopen(urllib.request.Request(info_url), timeout=12) as r:
             info = json.loads(r.read().decode("utf-8", "ignore"))
         file_path = ((info.get("result") or {}).get("file_path") or "").strip()
-        if not file_path:
-            return {"ok": False, "transcript": "", "error": "telegram_file_path_missing"}
-        dl_url = f"https://api.telegram.org/file/bot{bot_token}/{file_path}"
+        import re as _re_tg
+        if not file_path or ".." in file_path or not _re_tg.match(r"^[A-Za-z0-9_./-]+$", file_path):
+            return {"ok": False, "transcript": "", "error": "telegram_file_path_invalid"}
+        dl_url = f"https://api.telegram.org/file/bot{bot_token}/{file_path.lstrip('/')}"
         with urllib.request.urlopen(urllib.request.Request(dl_url), timeout=20) as dr:
             audio_bytes = dr.read()
         try:
@@ -83,12 +84,25 @@ def process_telegram_update(
     is_group = chat_type_raw in ("group", "supergroup", "channel")
     group_title = (chat_obj.get("title") or "").strip()
     from_obj = msg.get("from") or {}
+    from_user_id = str(from_obj.get("id", "")).strip()
     from_name = (
         " ".join(filter(None, [from_obj.get("first_name"), from_obj.get("last_name")])).strip()
         or from_obj.get("username")
         or "Contacto Telegram"
     )
     sender_chat_id = str(chat_obj.get("id", ""))
+
+    # Strict sender allowlist for command execution (staff replies still match open follow-ups)
+    env_tg = _load_env()
+    allowed_ids: set[str] = set()
+    for ek in ("TG_CHAT_ID", "TG_OWNER_CHAT_ID", "TG_CEO_CHAT_ID", "TG_ALLOWED_IDS"):
+        for part in str(env_tg.get(ek) or "").split(","):
+            pid = part.strip()
+            if pid:
+                allowed_ids.add(pid)
+    if ceo_chat_id:
+        allowed_ids.add(str(ceo_chat_id).strip())
+    is_authorized_ceo = bool(allowed_ids) and (from_user_id in allowed_ids or sender_chat_id in allowed_ids)
 
     text = (msg.get("text") or msg.get("caption") or "").strip()
     voice_transcript = ""
@@ -137,16 +151,20 @@ def process_telegram_update(
         pass
 
     if not staff_reply_match.get("matched"):
-        try:
+        if is_authorized_ceo:
             try:
-                import voice_commands
-            except ImportError:
-                from server import voice_commands
-            cmd_res = voice_commands.execute(text, lang="es", samples_dir=str(ROOT / "data" / "samples"))
-            reply_text = cmd_res.get("reply") or reply_text
-            action_name = cmd_res.get("action") or action_name
-        except Exception:
-            pass
+                try:
+                    import voice_commands
+                except ImportError:
+                    from server import voice_commands
+                cmd_res = voice_commands.execute(text, lang="es", samples_dir=str(ROOT / "data" / "samples"))
+                reply_text = cmd_res.get("reply") or reply_text
+                action_name = cmd_res.get("action") or action_name
+            except Exception:
+                pass
+        else:
+            action_name = "unauthorized_sender_ignored"
+            reply_text = "Mensaje registrado. Solo el titular autorizado puede ejecutar órdenes ejecutivas."
 
     try:
         try:

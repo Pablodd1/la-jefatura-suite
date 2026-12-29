@@ -1636,27 +1636,19 @@ def sync_training_ical(
             "error": "Pega tu enlace Calendar Sync (webcal:// o https://) de TrainingPeaks o Garmin Connect.",
         }
     norm_url = re.sub(r"^webcals?://", "https://", raw_url, flags=re.I)
-    parsed = urllib.parse.urlparse(norm_url)
-    if parsed.scheme not in ("https", "http") or not parsed.hostname:
-        return {"ok": False, "error": "URL iCal inválida (debe iniciar con webcal:// o https://)."}
-    host_low = parsed.hostname.lower()
-    if host_low in ("localhost", "0.0.0.0") or host_low.endswith(".local"):
-        return {"ok": False, "error": "Host local no permitido por seguridad."}
     try:
-        for info in socket.getaddrinfo(parsed.hostname, None):
-            ip_obj = ipaddress.ip_address(info[4][0])
-            if ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local:
-                return {"ok": False, "error": "IP privada bloqueada por seguridad."}
-    except Exception as exc:
-        return {"ok": False, "error": f"No se pudo resolver el servidor del calendario: {exc}"}
-
-    req = urllib.request.Request(
-        norm_url,
-        headers={"User-Agent": "LaJefatura-ElJefesito-TrainingSync/2.0", "Accept": "text/calendar,text/plain,*/*"},
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            ics_raw = resp.read().decode("utf-8", errors="replace")
+        try:
+            import ssrf_guard
+        except ImportError:
+            from server import ssrf_guard
+        raw_ics, _, _ = ssrf_guard.safe_fetch_bytes(
+            norm_url,
+            headers={"User-Agent": "LaJefatura-ElJefesito-TrainingSync/2.0", "Accept": "text/calendar,text/plain,*/*"},
+            timeout=15,
+            max_bytes=5 * 1024 * 1024,
+            allowed_schemes=("https",),
+        )
+        ics_raw = raw_ics.decode("utf-8", errors="replace")
     except Exception as exc:
         return {"ok": False, "error": f"No se pudo descargar el calendario iCal de {prov.title()}: {exc}"}
 

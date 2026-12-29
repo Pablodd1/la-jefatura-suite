@@ -409,25 +409,32 @@ def _match_or_register_entity(
 
 
 def _decode_image_input(image_input: Any) -> np.ndarray | None:
+    """Decode validated in-memory image bytes / ndarray / base64 data URI only.
+
+    Arbitrary local filesystem reads and unvalidated remote URL fetches are
+    intentionally blocked (CWE-22 / CWE-918).
+    """
     if isinstance(image_input, np.ndarray):
         return image_input
     if isinstance(image_input, (bytes, bytearray)):
+        if len(image_input) > 10 * 1024 * 1024:
+            return None
         arr = np.frombuffer(image_input, dtype=np.uint8)
         return cv2.imdecode(arr, cv2.IMREAD_COLOR)
     if isinstance(image_input, str):
         s = image_input.strip()
-        if not s:
+        if not s or len(s) > 14 * 1024 * 1024:
             return None
-        if os.path.isfile(s):
-            return cv2.imread(s)
-        if s.startswith(("http://", "https://")):
-            req = urllib.request.Request(s, headers={"User-Agent": "LaJefatura-CV/1.0"})
-            with urllib.request.urlopen(req, timeout=15) as r:
-                arr = np.frombuffer(r.read(), dtype=np.uint8)
-                return cv2.imdecode(arr, cv2.IMREAD_COLOR)
+        if s.startswith(("http://", "https://", "file://", "/", "\\")) or (len(s) > 2 and s[1] == ":"):
+            return None
         if s.startswith("data:") and "," in s:
             s = s.split(",", 1)[1]
-        raw = base64.b64decode(s)
+        try:
+            raw = base64.b64decode(s, validate=True)
+        except Exception:
+            return None
+        if len(raw) > 10 * 1024 * 1024:
+            return None
         arr = np.frombuffer(raw, dtype=np.uint8)
         return cv2.imdecode(arr, cv2.IMREAD_COLOR)
     return None

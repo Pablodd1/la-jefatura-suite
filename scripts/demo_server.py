@@ -438,16 +438,49 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
-    def _send(self, code, body, ctype="application/json; charset=utf-8"):
+    timeout = 30
+    MAX_BODY_BYTES = 10 * 1024 * 1024
+
+    def _allowed_cors_origin(self):
+        orig = (self.headers.get("Origin") or "").strip()
+        if not orig:
+            return ""
+        allowed = {
+            "https://la-jefatura-portal.vercel.app",
+            "http://localhost:8931",
+            "http://127.0.0.1:8931",
+        }
+        extra = os.environ.get("ALLOWED_ORIGINS", "")
+        for item in extra.split(","):
+            s = item.strip().rstrip("/")
+            if s:
+                allowed.add(s)
+        host = (self.headers.get("Host") or "").strip()
+        if host and (orig == f"https://{host}" or orig == f"http://{host}"):
+            return orig
+        return orig if orig.rstrip("/") in allowed else ""
+
+    def _send(self, code, body, ctype="application/json; charset=utf-8", extra_headers=None):
         data = body if isinstance(body, bytes) else json.dumps(
             body, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
         self.send_header("Pragma", "no-cache")
-        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Permissions-Policy", "camera=(), geolocation=(), payment=()")
+        cors_orig = self._allowed_cors_origin()
+        if cors_orig:
+            self.send_header("Access-Control-Allow-Origin", cors_orig)
+            self.send_header("Access-Control-Allow-Credentials", "true")
+            self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Bridge, X-MC-Token")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Bridge, X-Bridge-Secret, X-MC-Token")
+        if extra_headers:
+            for hk, hv in extra_headers.items():
+                self.send_header(hk, hv)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
@@ -478,36 +511,26 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
         self._send(200, {"ok": True})
 
     def _gate(self, path, qs=None) -> bool:
-        """Anything under /api/ that arrives through the public tunnel needs X-MC-Token,
-        unless it originates from the Mission Control UI hosted on the same tunnel host."""
-        if path.startswith("/api/calls/recording/"):
-            return True
+        """Fail-closed auth gate for all /api/* routes.
+
+        Public allowlist is strictly limited to health/version, login/logout,
+        cryptographically verified webhooks, and machine-token-authenticated agent polls.
+        Zero Host/Origin/Referer bypasses and zero query-string token auth.
+        """
         if path in (
-            "/api/calendar.ics",
-            "/api/daily.pdf",
-            "/api/cameras/report.pdf",
-            "/api/cameras/sam3",
-            "/api/cameras/sam3/logs",
-            "/api/cameras/people_breaks",
-            "/api/cameras/people_breaks/identify",
-            "/api/cameras/people_breaks/log",
-            "/api/cameras/jev/decide",
-            "/api/cameras/jev",
+            "/api/health",
+            "/api/version",
+            "/api/auth/login",
+            "/api/auth/logout",
+            "/api/auth/status",
             "/api/whatsapp/webhook",
             "/api/calls/twilio_inbound_webhook",
             "/api/calls/sip_inbound_webhook",
             "/api/calls/outbound_webhook",
             "/api/calls/telnyx_ai_webhook",
             "/api/sms/telnyx_webhook",
-            "/api/ceo/live_onboarding_status",
-            "/api/ceo/live_onboarding_save",
-            "/api/reports/company_daily/html",
-            "/api/telemetry/beacon",
-            "/api/health",
-            "/api/version",
             "/api/computer/agent.py",
             "/api/computer/mac_freefall_setup.sh",
-            "/api/computer/smoke_test",
             "/api/computer/claim_pair",
             "/api/computer/heartbeat",
             "/api/computer/result",
@@ -515,21 +538,13 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             "/api/computer/iphone_webhook",
         ):
             return True
-        if path.startswith("/api/") and mc_auth.is_remote(self.headers):
-            q_tok = ((qs or {}).get("token") or [""])[0] if qs else ""
-            hdr_tok = self.headers.get("X-MC-Token", "") or q_tok
-            if mc_auth.token_ok(hdr_tok):
+        if path.startswith("/api/"):
+            if mc_auth.request_authenticated(self.headers):
                 return True
-            host = (self.headers.get("Host") or "").strip().lower()
-            ref = (self.headers.get("Referer") or "").strip().lower()
-            orig = (self.headers.get("Origin") or "").strip().lower()
-            if host and ((ref and f"://{host}" in ref) or (orig and orig.endswith(f"://{host}"))):
+            if not mc_auth.is_remote(self.headers) and not mc_auth.get_token():
+                # Localhost dev without a configured token stays usable.
                 return True
-            if "://la-jefatura-portal.vercel.app" in ref or orig == "https://la-jefatura-portal.vercel.app":
-                return True
-            if ".up.railway.app" in host and (not ref or "://la-jefatura-portal.vercel.app" in ref or ".up.railway.app" in ref):
-                return True
-            self._send(401, {"error": "unauthorized: X-MC-Token required for remote access"})
+            self._send(401, {"ok": False, "error": "unauthorized: authentication required"})
             return False
         return True
 
@@ -574,11 +589,26 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
         if path == "/api/jefesito/profile":
             self._send(200, jefesito.profile())
             return
+        if path == "/api/auth/status":
+            authed = mc_auth.request_authenticated(self.headers)
+            self._send(200, {"ok": True, "authenticated": bool(authed), "auth_configured": bool(mc_auth.get_token())})
+            return
         if path == "/api/daily.pdf":
-            out = os.path.join(tempfile.gettempdir(), "_jefesito_daily.pdf")
+            import uuid as _uuid_pdf
+            out = os.path.join(tempfile.gettempdir(), f"_jefesito_daily_{_uuid_pdf.uuid4().hex}.pdf")
             built = daily_pdf.build(out, lang=lang_q)
-            ctype = "application/pdf" if built.endswith(".pdf") else "text/markdown; charset=utf-8"
-            self._send(200, open(built, "rb").read(), ctype)
+            try:
+                with open(built, "rb") as _pf:
+                    pdf_bytes = _pf.read()
+                ctype = "application/pdf" if built.endswith(".pdf") else "text/markdown; charset=utf-8"
+                self._send(200, pdf_bytes, ctype)
+            finally:
+                for p_rm in (out, built):
+                    try:
+                        if p_rm and os.path.isfile(p_rm):
+                            os.remove(p_rm)
+                    except OSError:
+                        pass
             return
         if path == "/api/ask":
             q = (qs.get("q") or [""])[0]
@@ -1131,21 +1161,25 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             rep = daily_company_reports.build_company_report(company_slug=co, lang=lang_q)
             self._send(200, rep["html_preview_es"].encode("utf-8"), "text/html; charset=utf-8")
         elif path == "/api/google/auth_url":
+            env_redir = os.environ.get("GOOGLE_REDIRECT_URI", "").strip()
             host = self.headers.get("Host", f"localhost:{PORT}")
-            proto = self.headers.get("X-Forwarded-Proto", "http")
-            redir = (qs.get("redirect_uri") or [f"{proto}://{host}/api/google/oauth2callback"])[0]
+            proto = "https" if (self.headers.get("X-Forwarded-Proto", "").lower() == "https") else "http"
+            redir = env_redir or f"{proto}://{host}/api/google/oauth2callback"
             self._send(200, google_workspace.get_oauth_url(redir))
         elif path == "/api/google/oauth2callback":
+            import html as _html
             code_q = (qs.get("code") or [""])[0]
+            env_redir = os.environ.get("GOOGLE_REDIRECT_URI", "").strip()
             host = self.headers.get("Host", f"localhost:{PORT}")
-            proto = self.headers.get("X-Forwarded-Proto", "http")
-            redir = f"{proto}://{host}/api/google/oauth2callback"
+            proto = "https" if (self.headers.get("X-Forwarded-Proto", "").lower() == "https") else "http"
+            redir = env_redir or f"{proto}://{host}/api/google/oauth2callback"
             res = google_workspace.exchange_oauth_code(code_q, redir)
+            safe_detail = _html.escape(str(res.get("email") or res.get("error", "")), quote=True)
             html_msg = (
                 "<html><body style='font-family:sans-serif;background:#070B14;color:#F8FAFC;padding:40px;text-align:center'>"
-                f"<h2>{'Conectado: Cuenta Google de Juan' if res.get('ok') else 'Error de OAuth'}</h2>"
-                f"<p>{res.get('email') or res.get('error', '')}</p>"
-                "<p><a href='/' style='color:#10B981'>Volver a La Jefatura Mission Control</a></p></body></html>"
+                f"<h2>{'Conectado: Cuenta Google' if res.get('ok') else 'Error de OAuth'}</h2>"
+                f"<p>{safe_detail}</p>"
+                "<p><a href='/' style='color:#10B981'>Volver a Mission Control</a></p></body></html>"
             )
             self._send(200 if res.get("ok") else 400, html_msg.encode("utf-8"), "text/html; charset=utf-8")
         elif path == "/api/behavior/state":
@@ -1217,12 +1251,22 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
         elif path == "/api/health":
             import alerts_pause
             import computer_control_bridge
-            live_flag = (qs.get("live") or ["0"])[0] == "1"
+            # Never trigger billed live LLM calls from an unauthenticated health probe
+            live_flag = ((qs.get("live") or ["0"])[0] == "1") and mc_auth.request_authenticated(self.headers)
             try:
                 ov = computer_control_bridge.get_overview(limit_commands=1, include_screenshots=False)
                 dev_sum = ov.get("counts") or {}
             except Exception:
                 dev_sum = {}
+            db_ok = False
+            try:
+                import sqlite3 as _sq_h
+                _hp = os.environ.get("MC_DB_PATH") or os.path.join(ROOT, "data", "mc.db")
+                with _sq_h.connect(_hp, timeout=3.0) as _hc:
+                    _hc.execute("SELECT 1").fetchone()
+                db_ok = True
+            except Exception:
+                db_ok = False
             commit_sha = (os.environ.get("RAILWAY_GIT_COMMIT_SHA") or "")[:7]
             if not commit_sha:
                 try:
@@ -1230,14 +1274,14 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                     commit_sha = _sp.check_output(["git", "-C", ROOT, "rev-parse", "--short", "HEAD"], stderr=_sp.DEVNULL, timeout=2).decode().strip()
                 except Exception:
                     commit_sha = "unknown"
-            self._send(200, {
-                "ok": True,
+            self._send(200 if db_ok else 503, {
+                "ok": bool(db_ok),
+                "db_ok": db_ok,
                 "service": "la-jefatura-suite",
-                "version": "20261221c",
+                "version": "20261229a",
                 "commit_sha": commit_sha,
                 "deployment_id": os.environ.get("RAILWAY_DEPLOYMENT_ID", ""),
                 "port": PORT,
-                "ceo_name": (jefesito.get_prefs() or {}).get("ceo_name", "Juan David"),
                 "alerts_pause": alerts_pause.get_pause_status(),
                 "devices_summary": dev_sum,
                 "llm": llm_router.health_probe(live_call=live_flag),
@@ -1338,13 +1382,23 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
         elif path == "/api/onboarding/state":
             self._send(200, _get_onboarding())
         elif path == "/api/report.pdf":
+            import uuid as _uuid_pdf2
             company = (qs.get("company") or ["Building Innovation"])[0]
             lang = (qs.get("lang") or ["es"])[0]
-            out = os.path.join(tempfile.gettempdir(), "_demo_report.pdf")
+            out = os.path.join(tempfile.gettempdir(), f"_demo_report_{_uuid_pdf2.uuid4().hex}.pdf")
             built_path = reports_pdf.build_report(company, SAMPLES, out, lang=lang)
-            pdf = open(built_path, "rb").read()
-            ctype = "application/pdf" if built_path.endswith(".pdf") else "text/markdown; charset=utf-8"
-            self._send(200, pdf, ctype)
+            try:
+                with open(built_path, "rb") as _pf:
+                    pdf = _pf.read()
+                ctype = "application/pdf" if built_path.endswith(".pdf") else "text/markdown; charset=utf-8"
+                self._send(200, pdf, ctype)
+            finally:
+                for p_rm in (out, built_path):
+                    try:
+                        if p_rm and os.path.isfile(p_rm):
+                            os.remove(p_rm)
+                    except OSError:
+                        pass
         else:
             self._send(404, {"error": "not found"})
 
@@ -1356,7 +1410,14 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
         qs = urllib.parse.parse_qs(parsed.query)
         if not self._gate(path, qs):
             return
-        n = int(self.headers.get("Content-Length", 0))
+        try:
+            n = int(self.headers.get("Content-Length", 0))
+        except (TypeError, ValueError):
+            self._send(400, {"ok": False, "error": "invalid Content-Length"})
+            return
+        if n < 0 or n > self.MAX_BODY_BYTES:
+            self._send(413, {"ok": False, "error": f"payload too large (max {self.MAX_BODY_BYTES} bytes)"})
+            return
         raw_body = self.rfile.read(n) if n > 0 else b""
         ctype_in = (self.headers.get("Content-Type") or "").lower()
         if "application/x-www-form-urlencoded" in ctype_in:
@@ -1372,6 +1433,40 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             self._send(400, {"ok": False, "error": "JSON body must be an object"})
             return
         self._req_body_parsed = body
+
+        if path == "/api/auth/login":
+            self._skip_http_telemetry = True
+            client_ip = (
+                (self.headers.get("Cf-Connecting-Ip") or "").strip()
+                or (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+                or (self.client_address[0] if self.client_address else "unknown")
+            )
+            allowed, retry_after = mc_auth.check_login_rate_limit(client_ip)
+            if not allowed:
+                self._send(429, {"ok": False, "error": "too_many_attempts", "retry_after_sec": retry_after}, extra_headers={"Retry-After": str(retry_after)})
+                return
+            supplied = str(body.get("token") or body.get("password") or "").strip()
+            if mc_auth.token_ok(supplied):
+                mc_auth.clear_login_failures(client_ip)
+                is_https = (self.headers.get("X-Forwarded-Proto", "").lower() == "https")
+                cookie_val = mc_auth.create_session_cookie_value(actor="owner", tenant="default")
+                self._send(
+                    200,
+                    {"ok": True, "authenticated": True},
+                    extra_headers={"Set-Cookie": mc_auth.build_set_cookie_header(cookie_val, secure=is_https)},
+                )
+            else:
+                mc_auth.record_login_failure(client_ip)
+                self._send(401, {"ok": False, "error": "invalid_credentials"})
+            return
+        if path == "/api/auth/logout":
+            is_https = (self.headers.get("X-Forwarded-Proto", "").lower() == "https")
+            self._send(
+                200,
+                {"ok": True, "authenticated": False},
+                extra_headers={"Set-Cookie": mc_auth.build_clear_cookie_header(secure=is_https)},
+            )
+            return
 
         if path == "/api/telemetry/beacon":
             self._skip_http_telemetry = True
@@ -1734,6 +1829,18 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             rev_status = 200 if rev_out.get("ok") else (409 if rev_out.get("conflict") or rev_out.get("error") == "version_conflict" or "immutable" in str(rev_out.get("error") or "") else 400)
             self._send(rev_status, rev_out)
         elif path == "/api/whatsapp/webhook":
+            # Require loopback or shared bridge secret header for Baileys/Meta webhooks
+            wa_secret = (os.environ.get("META_WA_BRIDGE_SECRET") or os.environ.get("META_WA_VERIFY_TOKEN") or "").strip()
+            hdr_sec = (self.headers.get("X-Bridge-Secret") or self.headers.get("X-Hub-Signature-256") or "").strip()
+            is_local = (self.client_address[0] in ("127.0.0.1", "::1") if self.client_address else False) and not mc_auth.is_remote(self.headers)
+            if not is_local:
+                import hmac as _hmac_wa
+                if not (wa_secret and hdr_sec and _hmac_wa.compare_digest(hdr_sec, wa_secret)):
+                    self._send(401, {"ok": False, "error": "unauthorized_whatsapp_webhook"})
+                    return
+            # Never allow untrusted inbound payloads to force-monitor arbitrary chats
+            if isinstance(body, dict) and "force_monitor" in body:
+                body = {k: v for k, v in body.items() if k != "force_monitor"}
             self._send(200, meta_whatsapp.handle_webhook_payload(body))
         elif path == "/api/whatsapp/watchlist":
             self._send(200, meta_whatsapp.upsert_watchlist(body))
@@ -1777,13 +1884,25 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
         elif path == "/api/google/config":
             self._send(200, google_workspace.save_config(body))
         elif path == "/api/emails/providers/save":
+            # Allowlist IMAP/SMTP hosts to prevent credential exfiltration via arbitrary host override
+            _allowed_mail_hosts = {
+                "imap.gmail.com", "smtp.gmail.com",
+                "outlook.office365.com", "smtp.office365.com",
+                "imap.hostinger.com", "smtp.hostinger.com",
+                "imap.mail.yahoo.com", "smtp.mail.yahoo.com",
+            }
+            req_imap = str(body.get("imap_host") or "").strip().lower()
+            req_smtp = str(body.get("smtp_host") or "").strip().lower()
+            if (req_imap and req_imap not in _allowed_mail_hosts) or (req_smtp and req_smtp not in _allowed_mail_hosts):
+                self._send(400, {"ok": False, "error": "disallowed_mail_host"})
+                return
             fwd_val = body.get("forwarding_to_gmail") if "forwarding_to_gmail" in body else None
             res = google_workspace.save_provider_account(
                 provider=body.get("provider", "gmail"),
                 email_address=body.get("email_address") or body.get("email") or "",
                 password=body.get("password") or body.get("app_password") or "",
-                imap_host=body.get("imap_host", ""),
-                smtp_host=body.get("smtp_host", ""),
+                imap_host=req_imap,
+                smtp_host=req_smtp,
                 calendar_ical_url=body.get("calendar_ical_url", ""),
                 forwarding_to_gmail=bool(fwd_val) if fwd_val is not None else None,
             )
@@ -2366,9 +2485,9 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             os.makedirs(os.path.dirname(sec_p), exist_ok=True)
             with open(sec_p, "w", encoding="utf-8") as f:
                 json.dump(cur_hc, f, indent=2, ensure_ascii=False)
-            os.environ["HIK_PASSWORD"] = hc_pass
+            os.environ["HIKCONNECT_PASSWORD"] = hc_pass
             if hc_user:
-                os.environ["HIK_ACCOUNT"] = hc_user
+                os.environ["HIKCONNECT_ACCOUNT"] = hc_user
             cd_p = os.path.join(ROOT, "data", "hikconnect_auth_cooldown.json")
             if os.path.isfile(cd_p):
                 try:
@@ -3173,6 +3292,16 @@ if __name__ == "__main__":
     http_server_mod.ThreadingHTTPServer.allow_reuse_address = True
     srv = http_server_mod.ThreadingHTTPServer(
         ("0.0.0.0", PORT), Handler)
+    import signal as _sig
+
+    def _graceful_stop(_signum, _frame):
+        print("[server] SIGTERM received, shutting down gracefully...", flush=True)
+        threading.Thread(target=srv.shutdown, daemon=True).start()
+
+    try:
+        _sig.signal(_sig.SIGTERM, _graceful_stop)
+    except Exception:
+        pass
     print(f"La Jefatura demo -> http://localhost:{PORT}  (Ctrl-C to stop)", flush=True)
     try:
         srv.serve_forever()

@@ -89,8 +89,9 @@ EOF
   systemctl restart caddy
   echo "=============================================================================="
   echo "✅ LA JEFATURA SUITE DEPLOYED SUCCESSFULLY!"
-  echo "   Public HTTPS URL: https://${DOMAIN}/?key=mc-demo-2026-x9f4"
-  echo "   Website Deck URL: https://${DOMAIN}/website?key=mc-demo-2026-x9f4"
+  echo "   Public HTTPS URL: https://${DOMAIN}/"
+  echo "   Website Deck URL: https://${DOMAIN}/website"
+  echo "   Set MC_EXPORT_TOKEN in ${APP_DIR}/.env before exposing publicly!"
   echo "   Meta Webhook URL: https://${DOMAIN}/api/whatsapp/webhook"
   echo "   Edit variables  : nano ${APP_DIR}/.env && systemctl restart lajefatura"
   echo "=============================================================================="

@@ -91,14 +91,33 @@ def supervise_whatsapp_bridge():
 
 
 if __name__ == "__main__":
+    import signal
+
     os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
     os.environ.setdefault("OMP_NUM_THREADS", "1")
     os.environ.setdefault("PYTHONIOENCODING", "utf-8")
     os.environ.setdefault("FIREBASE_SA_PATH", os.path.join(DATA_DIR, "chatbot-bi-front-desk-sa.json"))
 
     materialize_secrets_bundle()
+    # Keep supervisor thread alive inside start_cloud.py instead of killing it via os.execv()
     t = threading.Thread(target=supervise_whatsapp_bridge, daemon=True)
     t.start()
 
     server_py = os.path.join(ROOT, "scripts", "demo_server.py")
-    os.execv(sys.executable, [sys.executable, server_py, PORT])
+    srv_proc = subprocess.Popen([sys.executable, server_py, PORT], cwd=ROOT)
+
+    def _forward_stop(signum, _frame):
+        try:
+            srv_proc.send_signal(signum)
+        except Exception:
+            pass
+
+    for _sig_name in ("SIGTERM", "SIGINT"):
+        _s = getattr(signal, _sig_name, None)
+        if _s is not None:
+            try:
+                signal.signal(_s, _forward_stop)
+            except Exception:
+                pass
+
+    sys.exit(srv_proc.wait())

@@ -39,7 +39,7 @@ SAM3_METADATA = {
     "model_name": "Meta SAM 3.1 (Segment Anything Model 3.1 — Object Multiplex)",
     "github_repo": "https://github.com/facebookresearch/sam3",
     "huggingface_id": "facebook/sam3.1",
-    "license": "Apache-2.0 / Meta Open Source (100% Free & Self-Hostable)",
+    "license": "Custom Meta SAM License (NOT Apache-2.0 — review restricted/sensitive-use terms before commercial deployment)",
     "architecture": "Unified Detector-Tracker + Promptable Concept Segmentation (PCS) + Presence Token + Object Multiplex (7x Multi-Object Speedup)",
     "paired_decision_engine": "JEV AI (autotrust/jev-27b-vl · /v1/decide)",
     "default_concepts_monitored": [
@@ -199,23 +199,14 @@ def init_sam3_db(db_path: Optional[Path] = None) -> None:
 
 
 def _seed_initial_sam3_traces(db_path: Path = DB_PATH) -> None:
+    if os.environ.get("SEED_DEMO_DATA", "").strip().lower() not in ("1", "true", "yes"):
+        return
     day = _now_day()
     now_ts = time.time()
     now_str = _now_iso()
     with sqlite3.connect(db_path) as conn:
         cnt = conn.execute("SELECT COUNT(*) FROM sam3_object_traces").fetchone()[0]
         if cnt > 0:
-            placeholders = ",".join("?" for _ in _SEEDED_TRACE_CODES)
-            conn.execute(
-                f"UPDATE sam3_object_traces SET day = ? WHERE trace_code IN ({placeholders}) AND day != ?",
-                (day, *_SEEDED_TRACE_CODES, day),
-            )
-            conn.execute(
-                f"UPDATE sam3_audit_log SET day = ? WHERE trace_code IN ({placeholders}) "
-                f"AND event_type IN ('SAM3_TRACE_LOGGED','SAM3_ANOMALY_TRIGGER') AND day != ?",
-                (day, *_SEEDED_TRACE_CODES, day),
-            )
-            conn.commit()
             return
 
         initial_traces = [
@@ -383,22 +374,16 @@ def _seed_initial_sam3_traces(db_path: Path = DB_PATH) -> None:
 
 
 def _seed_person_roster_and_breaks(db_path: Path = DB_PATH) -> None:
+    # Privacy/legal guard: never seed employee bathroom/locker break tracking in commercial builds
+    if os.environ.get("SEED_DEMO_DATA", "").strip().lower() not in ("1", "true", "yes"):
+        return
+    if os.environ.get("ALLOW_WORKPLACE_BREAK_TRACKING", "").strip().lower() not in ("1", "true", "yes"):
+        return
     day = _now_day()
     now_ts = time.time()
     with sqlite3.connect(db_path) as conn:
         cnt = conn.execute("SELECT COUNT(*) FROM sam3_person_roster").fetchone()[0]
         if cnt > 0:
-            conn.execute(
-                "UPDATE sam3_person_break_events SET day = ? WHERE data_source = 'simulated_seeded' AND day != ?",
-                (day, day),
-            )
-            conn.execute(
-                "UPDATE sam3_person_roster SET bathroom_count = 2, bathroom_minutes = 42 WHERE person_code = 'PER-003' AND data_source = 'simulated_seeded'"
-            )
-            conn.execute(
-                "UPDATE sam3_person_roster SET bathroom_count = 2, bathroom_minutes = 26 WHERE person_code = 'PER-006' AND data_source = 'simulated_seeded'"
-            )
-            conn.commit()
             return
 
         roster = [

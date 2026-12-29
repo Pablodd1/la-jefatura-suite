@@ -170,15 +170,17 @@ def capture_screenshot_b64() -> tuple[bool, str, str]:
         except Exception:
             sys_name = platform.system().lower()
             if sys_name == "windows":
+                ps_env = os.environ.copy()
+                ps_env["LJ_SHOT_PATH"] = tmp_png
                 ps_script = (
                     "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; "
                     "$b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; "
                     "$bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height; "
                     "$g = [System.Drawing.Graphics]::FromImage($bmp); "
                     "$g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); "
-                    f"$bmp.Save('{tmp_png}', [System.Drawing.Imaging.ImageFormat]::Png);"
+                    "$bmp.Save($env:LJ_SHOT_PATH, [System.Drawing.Imaging.ImageFormat]::Png);"
                 )
-                subprocess.run(["powershell", "-NoProfile", "-Command", ps_script], check=True, timeout=12)
+                subprocess.run(["powershell", "-NoProfile", "-Command", ps_script], env=ps_env, check=True, timeout=12)
             elif sys_name == "darwin":
                 subprocess.run(["screencapture", "-x", tmp_png], check=True, timeout=10)
             else:
@@ -463,6 +465,9 @@ def execute_command(cmd: dict) -> tuple[bool, str, str]:
             return False, f"Error abriendo portal en navegador: {exc}", ""
 
     if act == "run_shell":
+        # Commercial safety default: disabled unless explicitly opted in on local host
+        if os.environ.get("ENABLE_REMOTE_SHELL", "").strip().lower() not in ("1", "true", "yes"):
+            return False, "run_shell deshabilitado por seguridad (requiere ENABLE_REMOTE_SHELL=1 en el equipo local).", ""
         sh_cmd = str(params.get("command") or "").strip()
         if not sh_cmd:
             return False, "Comando vacío.", ""
