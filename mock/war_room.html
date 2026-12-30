@@ -1,0 +1,554 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Executive War Room — El Jefesito · Nota Amarilla + Pizarra + Llamadas</title>
+  <meta name="robots" content="noindex, nofollow" />
+  <style>
+    :root {
+      --bg: #0b1120;
+      --panel: #111827;
+      --panel-2: #1f2937;
+      --border: rgba(255, 255, 255, 0.12);
+      --text: #f9fafb;
+      --muted: #9ca3af;
+      --accent: #14b8a6;
+      --accent-dark: #0f766e;
+      --paper: #fef9c3;
+      --paper-hdr: #fde047;
+      --paper-line: rgba(161, 98, 7, 0.22);
+      --paper-ink: #1c1917;
+      --ok: #16a34a;
+      --warn: #d97706;
+      --danger: #dc2626;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+      height: 100%;
+    }
+    button, input, select, textarea { font-family: inherit; }
+    .wr-shell {
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+    }
+    .wr-topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 10px 16px;
+      background: #0f172a;
+      border-bottom: 1px solid var(--border);
+    }
+    .wr-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .wr-brand h1 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 800;
+      letter-spacing: -0.01em;
+    }
+    .wr-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      background: rgba(20, 184, 166, 0.16);
+      color: #5eead4;
+      border: 1px solid rgba(20, 184, 166, 0.35);
+    }
+    .wr-badge.staff {
+      background: rgba(59, 130, 246, 0.16);
+      color: #93c5fd;
+      border-color: rgba(59, 130, 246, 0.35);
+    }
+    .wr-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .wr-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 12px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: var(--text);
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .wr-btn:hover { background: #374151; }
+    .wr-btn.primary { background: var(--accent); color: #042f2e; border-color: var(--accent); }
+    .wr-btn.primary:hover { background: #2dd4bf; }
+    .wr-btn.danger { background: #991b1b; color: #fef2f2; border-color: #dc2626; }
+    .wr-btn.ok { background: #15803d; color: #f0fdf4; border-color: #16a34a; }
+    .wr-btn.sm { padding: 4px 9px; font-size: 11.5px; border-radius: 7px; }
+    .wr-select, .wr-input, .wr-textarea {
+      background: #0b1120;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 10px;
+      font-size: 12.5px;
+    }
+    .wr-muse-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 8px 16px;
+      background: linear-gradient(90deg, #064e3b 0%, #0f172a 100%);
+      border-bottom: 1px solid rgba(45, 212, 191, 0.25);
+      font-size: 12.5px;
+    }
+    .wr-muse-stats {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .wr-stat {
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
+      font-size: 11.5px;
+      font-weight: 700;
+    }
+    .wr-stat.ready { background: #16a34a; color: #f0fdf4; }
+    .wr-stat.blk { background: #b91c1c; color: #fef2f2; }
+    .wr-split {
+      flex: 1;
+      display: grid;
+      grid-template-columns: minmax(340px, 42%) 1fr;
+      min-height: 0;
+    }
+    /* LEFT HALF — YELLOW STICKY NOTE */
+    .wr-left {
+      display: flex;
+      flex-direction: column;
+      background:
+        linear-gradient(90deg, transparent 28px, rgba(220, 38, 38, 0.24) 28px, rgba(220, 38, 38, 0.24) 30px, transparent 30px),
+        repeating-linear-gradient(180deg, var(--paper) 0px, var(--paper) 29px, var(--paper-line) 30px);
+      background-color: var(--paper);
+      color: var(--paper-ink);
+      border-right: 2px solid #eab308;
+      overflow-y: auto;
+    }
+    .wr-paper-hdr {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 14px 10px 38px;
+      background: var(--paper-hdr);
+      border-bottom: 2px solid #ca8a04;
+      font-weight: 800;
+      font-size: 13px;
+      color: #422006;
+    }
+    .wr-paper-body {
+      padding: 12px 14px 18px 38px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .wr-add-row {
+      display: grid;
+      grid-template-columns: 1fr 120px 105px auto;
+      gap: 6px;
+      background: rgba(255, 255, 255, 0.72);
+      padding: 8px;
+      border-radius: 10px;
+      border: 1px solid rgba(161, 98, 7, 0.35);
+    }
+    .wr-paper-in {
+      background: #fffefb;
+      color: #1c1917;
+      border: 1px solid rgba(161, 98, 7, 0.4);
+      border-radius: 7px;
+      padding: 7px 9px;
+      font-size: 12.5px;
+    }
+    .wr-task-card {
+      background: rgba(255, 255, 255, 0.86);
+      border: 1px solid rgba(161, 98, 7, 0.35);
+      border-left: 5px solid #ca8a04;
+      border-radius: 10px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .wr-task-card.ready { border-left-color: #16a34a; background: #f0fdf4; }
+    .wr-task-card.blocked { border-left-color: #dc2626; background: #fef2f2; }
+    .wr-task-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 8px;
+    }
+    .wr-task-title { font-weight: 800; font-size: 13.5px; color: #1c1917; line-height: 1.35; }
+    .wr-task-meta { display: flex; gap: 6px; flex-wrap: wrap; font-size: 11px; font-weight: 700; color: #44403c; }
+    .wr-light { padding: 2px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 800; }
+    .wr-light.not_sent { background: #fee2e2; color: #991b1b; }
+    .wr-light.sent { background: #fef3c7; color: #92400e; }
+    .wr-light.replied, .wr-light.ready_to_close { background: #dcfce7; color: #166534; }
+    .wr-light.blocked { background: #fecaca; color: #991b1b; }
+    .wr-reply-box {
+      display: flex;
+      gap: 6px;
+    }
+    .wr-last-reply {
+      font-size: 12px;
+      padding: 6px 8px;
+      border-radius: 7px;
+      background: rgba(22, 163, 74, 0.1);
+      color: #14532d;
+      border: 1px solid rgba(22, 163, 74, 0.25);
+    }
+    /* RIGHT HALF — MIRO BOARD + CHAT + CALL */
+    .wr-right {
+      display: flex;
+      flex-direction: column;
+      background: #0f172a;
+      min-width: 0;
+    }
+    .wr-right-tabs {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 14px;
+      background: #111827;
+      border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+    .wr-tab-group { display: flex; gap: 6px; }
+    .wr-tab {
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .wr-tab.active { background: var(--accent-dark); color: #f0fdfa; border-color: var(--accent); }
+    .wr-call-stage {
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+      padding: 10px 14px;
+      background: #020617;
+      border-bottom: 1px solid var(--border);
+    }
+    .wr-call-stage.open { display: flex; }
+    .wr-videos {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 8px;
+    }
+    .wr-videos video {
+      width: 100%;
+      max-height: 200px;
+      background: #111827;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      object-fit: cover;
+    }
+    .wr-canvas-wrap {
+      position: relative;
+      flex: 1;
+      min-height: 440px;
+      overflow: auto;
+      background-color: #131c31;
+      background-image: radial-gradient(rgba(255, 255, 255, 0.12) 1px, transparent 1px);
+      background-size: 22px 22px;
+    }
+    .wr-canvas {
+      position: relative;
+      width: 1600px;
+      height: 1000px;
+    }
+    .wr-sticky {
+      position: absolute;
+      width: 210px;
+      min-height: 120px;
+      padding: 10px 10px 8px;
+      border-radius: 4px 4px 12px 4px;
+      color: #1c1917;
+      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35);
+      cursor: grab;
+      user-select: none;
+      touch-action: none;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 8px;
+      border: 1px solid rgba(0, 0, 0, 0.18);
+    }
+    .wr-sticky:active { cursor: grabbing; z-index: 20; }
+    .wr-sticky-kind { font-size: 10px; font-weight: 800; text-transform: uppercase; opacity: 0.72; }
+    .wr-sticky-txt { font-size: 13px; font-weight: 700; line-height: 1.35; word-break: break-word; }
+    .wr-sticky-foot { display: flex; align-items: center; justify-content: space-between; gap: 4px; flex-wrap: wrap; font-size: 10.5px; font-weight: 700; }
+    .wr-sticky-btn {
+      border: 1px solid rgba(0, 0, 0, 0.2);
+      background: rgba(255, 255, 255, 0.65);
+      color: #1c1917;
+      border-radius: 6px;
+      padding: 2px 6px;
+      font-size: 10.5px;
+      font-weight: 800;
+      cursor: pointer;
+    }
+    .wr-chat-panel {
+      display: none;
+      flex: 1;
+      flex-direction: column;
+      min-height: 440px;
+    }
+    .wr-chat-panel.open { display: flex; }
+    .wr-chat-log {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .wr-msg {
+      max-width: 85%;
+      padding: 8px 11px;
+      border-radius: 10px;
+      background: #1e293b;
+      border: 1px solid var(--border);
+      font-size: 13px;
+      line-height: 1.4;
+    }
+    .wr-msg.ceo { align-self: flex-end; background: #0f766e; border-color: #14b8a6; }
+    .wr-msg-meta { font-size: 10.5px; color: #cbd5e1; font-weight: 700; margin-bottom: 2px; }
+    .wr-chat-form {
+      display: flex;
+      gap: 8px;
+      padding: 10px 14px;
+      border-top: 1px solid var(--border);
+      background: #111827;
+    }
+    .wr-modal-back {
+      position: fixed;
+      inset: 0;
+      background: rgba(2, 6, 23, 0.8);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 9999;
+      padding: 16px;
+    }
+    .wr-modal-back.open { display: flex; }
+    .wr-modal {
+      width: 100%;
+      max-width: 560px;
+      max-height: 90vh;
+      overflow-y: auto;
+      background: #111827;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .wr-modal h3 { margin: 0; font-size: 16px; }
+    .wr-consent-box {
+      background: rgba(217, 119, 6, 0.14);
+      border: 1px solid rgba(217, 119, 6, 0.5);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 12.5px;
+      line-height: 1.45;
+      color: #fef3c7;
+    }
+    @media (max-width: 960px) {
+      .wr-split { grid-template-columns: 1fr; }
+      .wr-left { border-right: none; border-bottom: 2px solid #eab308; max-height: 55vh; }
+      .wr-add-row { grid-template-columns: 1fr 1fr; }
+    }
+  </style>
+  <script src="/widgets/war-room-ui.js?v=20261230a" defer></script>
+</head>
+<body>
+  <div class="wr-shell">
+    <header class="wr-topbar">
+      <div class="wr-brand">
+        <a href="/" class="wr-btn sm" id="wrBackLink">← Mission Control</a>
+        <h1 id="wrTitle">Executive War Room</h1>
+        <span class="wr-badge" id="wrRoleBadge">CEO</span>
+        <select class="wr-select" id="wrRoomSelect" style="max-width:220px"></select>
+        <button class="wr-btn sm primary ceo-only" id="wrNewRoomBtn">+ Nueva Sala</button>
+      </div>
+      <div class="wr-actions">
+        <label class="wr-btn sm ceo-only" title="Auto-marcar ✓ y memorizar cuando el equipo confirme 'listo/hecho/enviado'">
+          <input type="checkbox" id="wrAutoCheckToggle" /> Auto-Check ✓
+        </label>
+        <button class="wr-btn sm ceo-only" id="wrInviteBtn">🔗 Invitar Staff</button>
+        <button class="wr-btn sm primary" id="wrAudioCallBtn">🎙️ Audio</button>
+        <button class="wr-btn sm primary" id="wrVideoCallBtn">📹 Video</button>
+        <button class="wr-btn sm danger" id="wrRecordBtn" style="display:none">⏺️ Grabar</button>
+        <button class="wr-btn sm ceo-only" id="wrReviewCallBtn" style="display:none">🧠 Revisar Llamada IA</button>
+      </div>
+    </header>
+
+    <section class="wr-muse-bar" id="wrMuseBar">
+      <div><strong>🧠 Muse Radar:</strong> <span id="wrMuseDirective">Cargando estado ejecutivo…</span></div>
+      <div class="wr-muse-stats" id="wrMuseStats"></div>
+    </section>
+
+    <main class="wr-split">
+      <!-- LEFT HALF: CEO YELLOW STICKY NOTE -->
+      <section class="wr-left">
+        <div class="wr-paper-hdr">
+          <span>📌 NOTA AMARILLA · TAREAS Y SEGUIMIENTO</span>
+          <span id="wrTaskCountLbl" style="font-size:11px;font-weight:700">0 abiertas</span>
+        </div>
+        <div class="wr-paper-body">
+          <div class="wr-add-row ceo-only" id="wrAddTaskRow">
+            <input class="wr-paper-in" id="wrNewTaskText" placeholder="Nueva tarea delegada…" />
+            <input class="wr-paper-in" id="wrNewTaskWho" placeholder="Asignar a…" />
+            <select class="wr-paper-in" id="wrNewTaskCh">
+              <option value="war_room">Sala</option>
+              <option value="telegram">Telegram</option>
+              <option value="sms">SMS (+1)</option>
+              <option value="whatsapp">WhatsApp</option>
+              <option value="call">Llamada IA</option>
+            </select>
+            <button class="wr-btn sm ok" id="wrAddTaskBtn">+ Asignar</button>
+          </div>
+          <div id="wrTaskList" style="display:flex;flex-direction:column;gap:8px"></div>
+        </div>
+      </section>
+
+      <!-- RIGHT HALF: MIRO BOARD + CHAT + CALL -->
+      <section class="wr-right">
+        <div class="wr-right-tabs">
+          <div class="wr-tab-group">
+            <button class="wr-tab active" data-tab="board" id="wrTabBoard">🧩 Pizarra Miro</button>
+            <button class="wr-tab" data-tab="chat" id="wrTabChat">💬 Chat en Vivo</button>
+          </div>
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+            <select class="wr-select" id="wrStickyKind">
+              <option value="idea">💡 Idea</option>
+              <option value="decision">✅ Decisión</option>
+              <option value="blocker">🚧 Bloqueo</option>
+              <option value="question">❓ Pregunta</option>
+              <option value="action">🎯 Acción</option>
+            </select>
+            <input class="wr-input" id="wrStickyText" placeholder="Agregar post-it al tablero…" style="width:200px" />
+            <button class="wr-btn sm primary" id="wrAddStickyBtn">+ Post-it</button>
+          </div>
+        </div>
+
+        <div class="wr-call-stage" id="wrCallStage">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <span id="wrCallStatus" style="font-size:12px;font-weight:700;color:#5eead4">Llamada lista</span>
+            <div style="display:flex;gap:6px">
+              <button class="wr-btn sm" id="wrMuteBtn">Mute</button>
+              <button class="wr-btn sm" id="wrCamToggleBtn">Cámara</button>
+              <button class="wr-btn sm danger" id="wrHangupBtn">Colgar</button>
+            </div>
+          </div>
+          <div class="wr-videos" id="wrVideosGrid">
+            <video id="wrLocalVideo" autoplay muted playsinline></video>
+          </div>
+        </div>
+
+        <div class="wr-canvas-wrap" id="wrBoardPanel">
+          <div class="wr-canvas" id="wrCanvas"></div>
+        </div>
+
+        <div class="wr-chat-panel" id="wrChatPanel">
+          <div class="wr-chat-log" id="wrChatLog"></div>
+          <form class="wr-chat-form" id="wrChatForm">
+            <input class="wr-input" id="wrChatInput" placeholder="Escribe en la sala o responde a una tarea…" style="flex:1" />
+            <button class="wr-btn primary" type="submit">Enviar</button>
+          </form>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- INVITE STAFF MODAL (CEO ONLY) -->
+  <div class="wr-modal-back" id="wrInviteModal">
+    <div class="wr-modal">
+      <h3>🔗 Invitar Staff a esta Sala (Acceso Limitado)</h3>
+      <p style="margin:0;font-size:12px;color:var(--muted)">El invitado solo podrá ver esta pizarra, chatear, unirse a la llamada y responder sus tareas asignadas. No verá correos, cámaras ni otras empresas.</p>
+      <input class="wr-input" id="wrInvName" placeholder="Nombre del empleado (ej. Carlos Méndez)" />
+      <input class="wr-input" id="wrInvEmail" placeholder="Correo (opcional)" />
+      <input class="wr-input" id="wrInvPhone" placeholder="Teléfono +1... (opcional)" />
+      <button class="wr-btn primary" id="wrInvCreateBtn">Generar Enlace Seguro</button>
+      <div id="wrInvResult" style="font-size:12px;word-break:break-all"></div>
+      <div id="wrInvList" style="display:flex;flex-direction:column;gap:6px"></div>
+      <button class="wr-btn sm" id="wrInvCloseBtn">Cerrar</button>
+    </div>
+  </div>
+
+  <!-- CONSENT MODAL (BEFORE AUDIO/VIDEO RECORDING) -->
+  <div class="wr-modal-back" id="wrConsentModal">
+    <div class="wr-modal">
+      <h3>⚖️ Aviso de Grabación y Transcripción IA</h3>
+      <div class="wr-consent-box" id="wrConsentText">
+        Aviso legal: esta llamada de equipo es asistida por inteligencia artificial y puede ser grabada y transcrita para generar resumen, delegar tareas y dar seguimiento. Al continuar, aceptas la grabación.
+      </div>
+      <div style="display:flex;gap:8px;justify-content:flex-end">
+        <button class="wr-btn" id="wrConsentCancelBtn">Cancelar</button>
+        <button class="wr-btn primary" id="wrConsentAcceptBtn">Acepto y Entrar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- POST-CALL AI REVIEW & 1-CLICK DISPATCH (MODE C) -->
+  <div class="wr-modal-back" id="wrReviewModal">
+    <div class="wr-modal" style="max-width:660px">
+      <h3>🧠 Revisión IA Post-Llamada (Aprobación 1-Clic)</h3>
+      <textarea class="wr-textarea" id="wrManualTranscript" rows="4" placeholder="Transcripción automática (o pega una transcripción / notas de reunión para extraer tareas y borrador de correo)…"></textarea>
+      <button class="wr-btn primary sm" id="wrProcessTranscriptBtn">Extraer Resumen, Tareas y Correo</button>
+      <div id="wrReviewBody" style="display:flex;flex-direction:column;gap:8px;font-size:12.5px"></div>
+      <input class="wr-input" id="wrDispatchEmails" placeholder="Correos destino separados por coma (ej. carlos@empresa.com)" />
+      <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">
+        <button class="wr-btn" id="wrReviewCloseBtn">Cerrar</button>
+        <button class="wr-btn ok" id="wrDispatchAllBtn">✅ Aprobar y Enviar Todo → Memoria</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- CEO AUTH FALLBACK MODAL (ONLY SHOWN IF NO INVITE & 401) -->
+  <div class="wr-modal-back" id="wrAuthModal">
+    <form class="wr-modal" id="wrAuthForm" style="max-width:380px">
+      <h3>🔒 Acceso Ejecutivo</h3>
+      <p style="margin:0;font-size:12.5px;color:var(--muted)">Ingresa tu clave de acceso de Mission Control para administrar salas.</p>
+      <input class="wr-input" id="wrAuthPass" type="password" placeholder="Clave / Token" required />
+      <div id="wrAuthErr" style="font-size:12px;color:#f87171;min-height:16px"></div>
+      <button class="wr-btn primary" type="submit">Entrar</button>
+    </form>
+  </div>
+</body>
+</html>

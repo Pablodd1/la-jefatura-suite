@@ -80,6 +80,7 @@ import llm_router  # noqa: E402
 import llm_observability  # noqa: E402
 import csuite_intelligence  # noqa: E402
 import twenty_crm_sync  # noqa: E402
+import war_room_engine  # noqa: E402
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else int(os.environ.get("PORT", "8931"))
 SAMPLES = os.path.join(ROOT, "data", "samples")
@@ -510,19 +511,46 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
     def do_OPTIONS(self):
         self._send(200, {"ok": True})
 
+    _STAFF_ALLOWED_ROOM_GET = {"state", "muse_pulse", "call_config", "signals"}
+    _STAFF_ALLOWED_ROOM_POST = {"stickies", "stickies/move", "stickies/vote", "chat", "task_reply", "signal"}
+
+    def _parse_room_api(self, path: str):
+        """Return (room_id, subpath) for /api/rooms/<room_id>/<subpath>, else (None, None)."""
+        if not path.startswith("/api/rooms/"):
+            return None, None
+        rest = path[len("/api/rooms/"):]
+        parts = [p for p in rest.split("/") if p]
+        if len(parts) < 2:
+            return None, None
+        return parts[0], "/".join(parts[1:])
+
+    def _staff_subroute_allowed(self, method: str, sub: str) -> bool:
+        if method == "GET" and sub in self._STAFF_ALLOWED_ROOM_GET:
+            return True
+        if method == "POST":
+            if sub in self._STAFF_ALLOWED_ROOM_POST:
+                return True
+            if re.match(r"^sessions/[A-Za-z0-9_-]+/consent$", sub):
+                return True
+        return False
+
     def _gate(self, path, qs=None) -> bool:
         """Fail-closed auth gate for all /api/* routes.
 
         Public allowlist is strictly limited to health/version, login/logout,
-        cryptographically verified webhooks, and machine-token-authenticated agent polls.
-        Zero Host/Origin/Referer bypasses and zero query-string token auth.
+        room invite redemption, cryptographically verified webhooks, and
+        machine-token-authenticated agent polls.
+        Staff `lj_room_session` cookies are strictly scoped to their single room
+        and allowed sub-routes ONLY (403 on all CEO routes & other rooms).
         """
+        self._room_actor = {"role": "anonymous", "name": "", "room_id": ""}
         if path in (
             "/api/health",
             "/api/version",
             "/api/auth/login",
             "/api/auth/logout",
             "/api/auth/status",
+            "/api/rooms/invite/redeem",
             "/api/whatsapp/webhook",
             "/api/calls/twilio_inbound_webhook",
             "/api/calls/sip_inbound_webhook",
@@ -540,10 +568,28 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
             return True
         if path.startswith("/api/"):
             if mc_auth.request_authenticated(self.headers):
+                self._room_actor = {"role": "ceo", "name": "CEO", "room_id": ""}
                 return True
             if not mc_auth.is_remote(self.headers) and not mc_auth.get_token():
                 # Localhost dev without a configured token stays usable.
+                self._room_actor = {"role": "ceo", "name": "CEO", "room_id": ""}
                 return True
+            # Check room-scoped staff RBAC session strictly on /api/rooms/<id>/*
+            r_sess = mc_auth.get_room_session(self.headers)
+            if r_sess:
+                rid, sub = self._parse_room_api(path)
+                if rid and sub and r_sess.get("rid") == rid:
+                    if war_room_engine.verify_invite_active(rid, str(r_sess.get("iid") or "")):
+                        if self._staff_subroute_allowed(getattr(self, "command", "GET"), sub):
+                            self._room_actor = {
+                                "role": str(r_sess.get("role") or "staff"),
+                                "name": str(r_sess.get("sub") or "Staff"),
+                                "room_id": rid,
+                                "invite_id": str(r_sess.get("iid") or ""),
+                            }
+                            return True
+                self._send(403, {"ok": False, "error": "forbidden: room-scoped staff access denied"})
+                return False
             self._send(401, {"ok": False, "error": "unauthorized: authentication required"})
             return False
         return True
@@ -984,9 +1030,49 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                 self._send(404, {"error": "asset not found"})
         elif path == "/favicon.ico":
             self._send(204, b"", "image/x-icon")
-        elif path.rstrip("/") == "/widgets/auth-gate.js":
+        elif path == "/widgets/auth-gate.js":
             with open(os.path.join(ROOT, "widgets", "auth-gate.js"), "rb") as _jf:
                 self._send(200, _jf.read(), "application/javascript; charset=utf-8")
+        elif path.rstrip("/") == "/widgets/war-room-ui.js":
+            with open(os.path.join(ROOT, "widgets", "war-room-ui.js"), "rb") as _jf:
+                self._send(200, _jf.read(), "application/javascript; charset=utf-8")
+        elif path.rstrip("/") == "/room" or path.startswith("/room/"):
+            with open(os.path.join(ROOT, "mock", "war_room.html"), "rb") as _hf:
+                self._send(200, _hf.read(), "text/html; charset=utf-8")
+        elif path.rstrip("/") == "/api/rooms":
+            self._send(200, war_room_engine.list_rooms())
+        elif path.startswith("/api/rooms/"):
+            rid, sub = self._parse_room_api(path)
+            actor = getattr(self, "_room_actor", {"role": "ceo", "name": "CEO"})
+            if not rid or not sub:
+                self._send(404, {"ok": False, "error": "not_found"})
+            elif sub == "state":
+                since_q = int((qs.get("since_seq") or ["0"])[0] or 0)
+                res = war_room_engine.get_room_state(rid, since_seq=since_q, viewer_role=actor["role"], viewer_name=actor["name"])
+                self._send(200 if res.get("ok") else 404, res)
+            elif sub == "muse_pulse":
+                res = war_room_engine.build_muse_pulse(rid)
+                self._send(200 if res.get("ok") else 404, res)
+            elif sub == "call_config":
+                self._send(200, war_room_engine.get_call_config(rid, participant_name=actor["name"] or "Guest", role=actor["role"]))
+            elif sub == "signals":
+                peer = (qs.get("peer_id") or [""])[0]
+                after_i = int((qs.get("after_id") or ["0"])[0] or 0)
+                self._send(200, war_room_engine.poll_webrtc_signals(rid, peer, after_id=after_i))
+            elif sub.startswith("recordings/"):
+                fname = os.path.basename(urllib.parse.unquote(sub.split("/", 1)[1]))
+                safe_rid = re.sub(r"[^A-Za-z0-9_-]", "", rid)
+                room_dir = os.path.realpath(os.path.join(ROOT, "data", "room_recordings", safe_rid))
+                target = os.path.realpath(os.path.join(room_dir, fname))
+                if target.startswith(room_dir + os.sep) and os.path.isfile(target):
+                    ext = os.path.splitext(fname)[1].lower()
+                    mime = {".webm": "video/webm", ".m4a": "audio/mp4", ".mp4": "video/mp4", ".mp3": "audio/mpeg", ".ogg": "audio/ogg", ".wav": "audio/wav"}.get(ext, "application/octet-stream")
+                    with open(target, "rb") as _rf:
+                        self._send(200, _rf.read(), mime)
+                else:
+                    self._send(404, {"ok": False, "error": "recording_not_found"})
+            else:
+                self._send(404, {"ok": False, "error": "not_found"})
         elif path.rstrip("/") == "/widgets/lajefatura-widget.js":
             js = open(os.path.join(ROOT, "widgets", "lajefatura-widget.js"), "rb").read()
             self._send(200, js, "application/javascript; charset=utf-8")
@@ -1418,11 +1504,19 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
         except (TypeError, ValueError):
             self._send(400, {"ok": False, "error": "invalid Content-Length"})
             return
-        if n < 0 or n > self.MAX_BODY_BYTES:
-            self._send(413, {"ok": False, "error": f"payload too large (max {self.MAX_BODY_BYTES} bytes)"})
+        is_rec_upload = bool(re.match(r"^/api/rooms/[A-Za-z0-9_-]+/sessions/[A-Za-z0-9_-]+/upload_recording$", path))
+        max_bytes = (26 * 1024 * 1024) if is_rec_upload else self.MAX_BODY_BYTES
+        if n < 0 or n > max_bytes:
+            self._send(413, {"ok": False, "error": f"payload too large (max {max_bytes} bytes)"})
             return
         raw_body = self.rfile.read(n) if n > 0 else b""
         ctype_in = (self.headers.get("Content-Type") or "").lower()
+        if is_rec_upload and not ctype_in.startswith("application/json"):
+            m_up = re.match(r"^/api/rooms/([A-Za-z0-9_-]+)/sessions/([A-Za-z0-9_-]+)/upload_recording$", path)
+            dur_q = int((qs.get("duration_sec") or ["0"])[0] or 0)
+            res = war_room_engine.save_recording_upload(m_up.group(1), m_up.group(2), raw_body, mime_type=ctype_in or "audio/webm", duration_sec=dur_q)
+            self._send(200 if res.get("ok") else 400, res)
+            return
         if "application/x-www-form-urlencoded" in ctype_in:
             parsed_form = urllib.parse.parse_qs(raw_body.decode("utf-8", errors="replace"))
             body = {k: (v[0] if v else "") for k, v in parsed_form.items()}
@@ -1469,6 +1563,196 @@ class Handler(__import__("http.server").server.BaseHTTPRequestHandler):
                 {"ok": True, "authenticated": False},
                 extra_headers={"Set-Cookie": mc_auth.build_clear_cookie_header(secure=is_https)},
             )
+            return
+        if path == "/api/rooms/invite/redeem":
+            self._skip_http_telemetry = True
+            rid = str(body.get("room_id") or "").strip()
+            tok = str(body.get("invite") or body.get("token") or "").strip()
+            res = war_room_engine.redeem_invite(rid, tok)
+            if not res.get("ok"):
+                self._send(403, res)
+                return
+            is_https = (self.headers.get("X-Forwarded-Proto", "").lower() == "https")
+            rc = mc_auth.create_room_session_cookie_value(res["room_id"], res["invite_id"], res["staff_name"], res["role"])
+            self._send(
+                200,
+                {"ok": True, "room_id": res["room_id"], "staff_name": res["staff_name"], "role": res["role"]},
+                extra_headers={"Set-Cookie": mc_auth.build_room_set_cookie_header(rc, secure=is_https)},
+            )
+            return
+        if path.rstrip("/") == "/api/rooms":
+            res = war_room_engine.create_room(
+                title=str(body.get("title") or "War Room Ejecutivo"),
+                company=str(body.get("company") or "all"),
+                linked_task_id=str(body.get("linked_task_id") or ""),
+                auto_checkmark=bool(body.get("auto_checkmark")),
+                created_by=str(body.get("created_by") or "CEO"),
+            )
+            self._send(200 if res.get("ok") else 400, res)
+            return
+        if path.startswith("/api/rooms/"):
+            rid, sub = self._parse_room_api(path)
+            actor = getattr(self, "_room_actor", {"role": "ceo", "name": "CEO"})
+            a_name = str(actor.get("name") or "CEO")
+            a_role = str(actor.get("role") or "ceo")
+            if not rid or not sub:
+                self._send(404, {"ok": False, "error": "not_found"})
+                return
+            if sub == "settings":
+                res = war_room_engine.update_room_settings(rid, auto_checkmark=body.get("auto_checkmark"), title=body.get("title"))
+                self._send(200 if res.get("ok") else 400, res)
+                return
+            if sub == "invites":
+                host = self.headers.get("Host", f"localhost:{PORT}")
+                proto = "https" if (self.headers.get("X-Forwarded-Proto", "").lower() == "https") else "http"
+                portal = os.environ.get("PUBLIC_PORTAL_URL", "").strip() or f"{proto}://{host}"
+                res = war_room_engine.create_invite(
+                    rid,
+                    staff_name=str(body.get("staff_name") or ""),
+                    staff_email=str(body.get("staff_email") or ""),
+                    staff_phone=str(body.get("staff_phone") or ""),
+                    role=str(body.get("role") or "staff"),
+                    ttl_hours=int(body.get("ttl_hours") or 168),
+                    portal_url=portal,
+                )
+                self._send(200 if res.get("ok") else 400, res)
+                return
+            if sub == "invites/revoke":
+                res = war_room_engine.revoke_invite(rid, str(body.get("invite_id") or ""))
+                self._send(200 if res.get("ok") else 400, res)
+                return
+            if sub == "stickies":
+                res = war_room_engine.upsert_sticky(
+                    rid,
+                    text=str(body.get("text") or ""),
+                    kind=str(body.get("kind") or "idea"),
+                    color=str(body.get("color") or ""),
+                    pos_x=int(body.get("pos_x") if body.get("pos_x") is not None else 40),
+                    pos_y=int(body.get("pos_y") if body.get("pos_y") is not None else 40),
+                    author_name=a_name,
+                    author_role=a_role,
+                    sticky_id=str(body.get("sticky_id") or ""),
+                )
+                self._send(200 if res.get("ok") else 400, res)
+                return
+            if sub == "stickies/move":
+                res = war_room_engine.move_sticky(rid, str(body.get("sticky_id") or ""), int(body.get("pos_x") or 0), int(body.get("pos_y") or 0))
+                self._send(200 if res.get("ok") else 400, res)
+                return
+            if sub == "stickies/vote":
+                res = war_room_engine.vote_sticky(rid, str(body.get("sticky_id") or ""), a_name)
+                self._send(200 if res.get("ok") else 400, res)
+                return
+            if sub == "stickies/archive":
+                res = war_room_engine.archive_sticky(rid, str(body.get("sticky_id") or ""))
+                self._send(200 if res.get("ok") else 400, res)
+                return
+            if sub == "stickies/promote":
+                res = war_room_engine.promote_sticky_to_task(
+                    rid,
+                    sticky_id=str(body.get("sticky_id") or ""),
+                    assigned_to=str(body.get("assigned_to") or ""),
+                    contact=str(body.get("contact") or ""),
+                    channel=str(body.get("channel") or "war_room"),
+                    is_urgent=bool(body.get("is_urgent")),
+                    due_hours=float(body.get("due_hours") or 2.0),
+                    actor=a_name,
+                )
+                self._send(200 if res.get("ok") else 400, res)
+                return
+            if sub == "chat":
+                res = war_room_engine.post_chat_message(
+                    rid,
+                    sender_name=a_name,
+                    sender_role=a_role,
+                    text=str(body.get("text") or ""),
+                    reply_to_sticky_id=str(body.get("reply_to_sticky_id") or ""),
+                    reply_to_item_id=str(body.get("reply_to_item_id") or ""),
+                )
+                self._send(200 if res.get("ok") else 400, res)
+                return
+            if sub == "task_reply":
+                res = war_room_engine.evaluate_and_record_staff_answer(
+                    rid,
+                    item_id=str(body.get("item_id") or ""),
+                    sender_name=a_name if a_role != "ceo" else str(body.get("sender") or "Equipo"),
+                    answer_text=str(body.get("message") or body.get("text") or ""),
+                    channel=str(body.get("channel") or "war_room"),
+                )
+                self._send(200 if res.get("ok") else 400, res)
+                return
+            if sub == "tasks/add":
+                import yellow_note_checklist as ync
+                room_st = war_room_engine.get_room_state(rid, viewer_role="ceo")
+                if not room_st.get("ok"):
+                    self._send(404, room_st)
+                    return
+                tid = room_st["room"]["linked_task_id"]
+                assigned = str(body.get("assigned_to") or "").strip()
+                contact = str(body.get("contact") or assigned).strip()
+                ch = str(body.get("channel") or "war_room").strip()
+                is_urg = bool(body.get("is_urgent"))
+                yn_r = ync.add_checklist_item(tid, str(body.get("text") or ""), channel_tag="urgent" if is_urg else ("whatsapp" if ch == "whatsapp" else ("call" if ch == "call" else "todo")), contact=assigned, pin_on_screen=True)
+                iid = str(yn_r.get("added_item_id") or "")
+                if iid:
+                    try:
+                        ync.update_item_assignment_meta(iid, assigned_to=assigned, contact=contact, is_urgent=is_urg)
+                    except Exception:
+                        pass
+                    war_room_engine._arm_followup_safe(assigned or "Equipo", str(body.get("text") or ""), room_st["room"]["company"], ch, contact, iid, due_hours=float(body.get("due_hours") or 2.0))
+                self._send(200 if yn_r.get("ok") else 400, {**yn_r, "muse_pulse": war_room_engine.build_muse_pulse(rid)})
+                return
+            if sub == "tasks/approve_close":
+                import yellow_note_checklist as ync
+                res = ync.approve_and_close_item(str(body.get("item_id") or ""), actor=a_name, note=str(body.get("note") or ""))
+                self._send(200 if res.get("ok") else 400, {**res, "muse_pulse": war_room_engine.build_muse_pulse(rid)})
+                return
+            if sub == "sessions/start":
+                res = war_room_engine.start_call_session(rid, mode=str(body.get("mode") or "video"), started_by=a_name, consent_accepted=bool(body.get("consent_accepted")))
+                self._send(200 if res.get("ok") else 400, res)
+                return
+            m_con = re.match(r"^sessions/([A-Za-z0-9_-]+)/consent$", sub)
+            if m_con:
+                res = war_room_engine.record_participant_consent(rid, m_con.group(1), a_name, role=a_role)
+                self._send(200 if res.get("ok") else 400, res)
+                return
+            m_up = re.match(r"^sessions/([A-Za-z0-9_-]+)/upload_recording$", sub)
+            if m_up:
+                raw_b64 = str(body.get("recording_b64") or "")
+                try:
+                    raw_bytes = base64.b64decode(raw_b64) if raw_b64 else b""
+                except Exception:
+                    raw_bytes = b""
+                res = war_room_engine.save_recording_upload(rid, m_up.group(1), raw_bytes, mime_type=str(body.get("mime_type") or "audio/webm"), duration_sec=int(body.get("duration_sec") or 0))
+                self._send(200 if res.get("ok") else 400, res)
+                return
+            m_pr = re.match(r"^sessions/([A-Za-z0-9_-]+)/process$", sub)
+            if m_pr:
+                res = war_room_engine.process_session_recording(rid, m_pr.group(1), transcript_override=str(body.get("transcript") or ""))
+                self._send(200 if res.get("ok") else 400, res)
+                return
+            m_di = re.match(r"^sessions/([A-Za-z0-9_-]+)/dispatch$", sub)
+            if m_di:
+                rcpts = body.get("recipient_emails") if isinstance(body.get("recipient_emails"), list) else []
+                tasks_ov = body.get("tasks") if isinstance(body.get("tasks"), list) else None
+                res = war_room_engine.approve_and_dispatch_session(
+                    rid,
+                    m_di.group(1),
+                    approved_tasks=tasks_ov,
+                    send_email=bool(body.get("send_email", True)),
+                    send_texts=bool(body.get("send_texts", True)),
+                    recipient_emails=rcpts,
+                    email_subject=str(body.get("email_subject") or ""),
+                    email_body=str(body.get("email_body") or ""),
+                    actor=a_name,
+                )
+                self._send(200 if res.get("ok") else 400, res)
+                return
+            if sub == "signal":
+                res = war_room_engine.post_webrtc_signal(rid, str(body.get("from_peer") or ""), str(body.get("to_peer") or ""), str(body.get("sig_type") or ""), body.get("payload") if isinstance(body.get("payload"), dict) else {})
+                self._send(200 if res.get("ok") else 400, res)
+                return
+            self._send(404, {"ok": False, "error": "not_found"})
             return
 
         if path == "/api/telemetry/beacon":

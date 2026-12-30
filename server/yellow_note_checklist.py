@@ -891,8 +891,23 @@ def approve_and_close_item(
         return {"ok": False, "error": f"atomic_close_failed:{exc}"}
     finally:
         conn.close()
+    memorized = False
+    try:
+        import unified_life_os
+        mem_txt = f"Tarea completada y aprobada: {txt}" + (f" · Resultado: {note[:400]}" if note else "")
+        mem_res = unified_life_os.remember(
+            content=mem_txt,
+            space="business",
+            category="completed_task",
+            subject=str(row["assigned_to"] or tid)[:80],
+            provenance="verified",
+            db_path=_db_path(db_path),
+        )
+        memorized = bool(mem_res.get("ok"))
+    except Exception:
+        memorized = False
     bundle = get_task_note_bundle(tid, db_path=db_path)
-    return {**bundle, "closed_item_id": iid, "audit_event_id": audit_eid}
+    return {**bundle, "closed_item_id": iid, "audit_event_id": audit_eid, "memorized": memorized}
 
 
 def approve_and_close_task(
@@ -968,8 +983,23 @@ def approve_and_close_task(
         return {"ok": False, "error": f"atomic_close_failed:{exc}"}
     finally:
         conn.close()
+    memorized = False
+    try:
+        import unified_life_os
+        mem_txt = f"Tarea completa aprobada y cerrada: {t_title} ({len(child_prev_states)} puntos)" + (f" · Nota: {note[:400]}" if note else "")
+        mem_res = unified_life_os.remember(
+            content=mem_txt,
+            space="business",
+            category="completed_task",
+            subject=tid,
+            provenance="verified",
+            db_path=_db_path(db_path),
+        )
+        memorized = bool(mem_res.get("ok"))
+    except Exception:
+        memorized = False
     all_notes = list_all_yellow_notes(db_path=db_path)
-    return {**all_notes, "closed_task_id": tid, "audit_event_id": audit_eid}
+    return {**all_notes, "closed_task_id": tid, "audit_event_id": audit_eid, "memorized": memorized}
 
 
 def update_sticky_state(

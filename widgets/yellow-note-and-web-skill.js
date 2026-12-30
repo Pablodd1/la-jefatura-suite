@@ -441,6 +441,9 @@
       <button type="button" class="lj-ydock-btn web" id="ljDockWebSkillBtn" title="Buscar en Google, Internet y Documentación en Vivo (Open-Source Cloud)">
         <span>🌐 Internet &amp; Docs</span>
       </button>
+      <a class="lj-ydock-btn web" href="/room" id="ljDockWarRoomLink" style="text-decoration:none;border-color:#0f766e;color:#115e59;background:#ccfbf1" title="Abrir Executive War Room (Nota Amarilla + Pizarra Miro + Llamadas con Staff)">
+        <span>🤝 War Room</span>
+      </a>
     `;
     document.body.appendChild(dock);
 
@@ -453,6 +456,7 @@
           <span class="lj-yn-save-pill" id="ljYnSaveBadge">✓ Guardado</span>
         </div>
         <div class="lj-yn-hdr-btns">
+          <button type="button" class="lj-yn-ibtn" id="ljYnOpenWarRoomBtn" style="background:#ccfbf1;color:#115e59;border-color:#0f766e" title="Abrir esta Nota Amarilla en el War Room colaborativo (Miro + Video/Voz + Staff)">🤝 War Room</button>
           <button type="button" class="lj-yn-ibtn" id="ljYnOpenAuditBtn" title="Ver Auditoría Total de transacciones, enviados, lecturas y aprobados">📋 Auditoría</button>
           <button type="button" class="lj-yn-ibtn" id="ljYnSizeBtn" title="Alternar tamaño Grande / Compacto">🔍 Grande</button>
           <button type="button" class="lj-yn-ibtn" id="ljYnMinBtn" title="Minimizar en esquina">_ Minimizar</button>
@@ -1182,6 +1186,14 @@
       STATE.expandedItemId = "";
       openForTask(ev.target.value);
     };
+
+    const wrBtn = document.getElementById("ljYnOpenWarRoomBtn");
+    if (wrBtn) {
+      wrBtn.onclick = () => {
+        const tid = STATE.activeTaskId ? `?task_id=${encodeURIComponent(STATE.activeTaskId)}` : "";
+        window.open(`/room${tid}`, "_blank", "noopener");
+      };
+    }
 
     const auditBtn = document.getElementById("ljYnOpenAuditBtn");
     if (auditBtn) {

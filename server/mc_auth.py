@@ -24,6 +24,8 @@ ROOT = os.path.dirname(HERE)
 TOKEN_FILE = os.path.join(ROOT, "data", "mc_token.secret")
 SESSION_COOKIE_NAME = "lj_session"
 SESSION_TTL_SEC = 7 * 24 * 3600
+ROOM_COOKIE_NAME = "lj_room_session"
+ROOM_SESSION_TTL_SEC = 7 * 24 * 3600
 
 _BOOT_SECRET = secrets.token_bytes(32)
 _LOGIN_LOCK = threading.Lock()
@@ -139,6 +141,76 @@ def build_set_cookie_header(value: str, secure: bool = True, max_age: int = SESS
 
 def build_clear_cookie_header(secure: bool = True) -> str:
     return build_set_cookie_header("", secure=secure, max_age=0)
+
+
+def create_room_session_cookie_value(
+    room_id: str,
+    invite_id: str,
+    staff_name: str,
+    role: str = "staff",
+    ttl_sec: int = ROOM_SESSION_TTL_SEC,
+) -> str:
+    """Mint an HMAC-SHA256 signed session cookie scoped strictly to a single War Room."""
+    exp = int(time.time()) + max(60, int(ttl_sec))
+    payload = json.dumps(
+        {
+            "sub": str(staff_name or "Staff")[:80],
+            "role": str(role or "staff")[:20],
+            "rid": str(room_id or "")[:64],
+            "iid": str(invite_id or "")[:64],
+            "exp": exp,
+        },
+        separators=(",", ":"),
+    ).encode("utf-8")
+    p_b64 = base64.urlsafe_b64encode(payload).rstrip(b"=").decode("ascii")
+    sig = hmac.new(_session_key(), ("room:" + p_b64).encode("ascii"), hashlib.sha256).digest()
+    s_b64 = base64.urlsafe_b64encode(sig).rstrip(b"=").decode("ascii")
+    return f"{p_b64}.{s_b64}"
+
+
+def verify_room_session_cookie_value(raw_val: str) -> dict[str, Any] | None:
+    if not raw_val or "." not in raw_val:
+        return None
+    try:
+        p_b64, s_b64 = raw_val.strip().split(".", 1)
+        expected_sig = hmac.new(_session_key(), ("room:" + p_b64).encode("ascii"), hashlib.sha256).digest()
+        expected_b64 = base64.urlsafe_b64encode(expected_sig).rstrip(b"=").decode("ascii")
+        if not hmac.compare_digest(s_b64, expected_b64):
+            return None
+        pad = "=" * ((4 - len(p_b64) % 4) % 4)
+        data = json.loads(base64.urlsafe_b64decode(p_b64 + pad).decode("utf-8"))
+        if int(data.get("exp") or 0) < int(time.time()):
+            return None
+        if not data.get("rid") or not data.get("iid"):
+            return None
+        return data
+    except Exception:
+        return None
+
+
+def get_room_session(headers: Any) -> dict[str, Any] | None:
+    """Return verified room-scoped staff session dict if present and valid."""
+    raw = extract_cookie(headers, ROOM_COOKIE_NAME)
+    if not raw:
+        return None
+    return verify_room_session_cookie_value(raw)
+
+
+def build_room_set_cookie_header(value: str, secure: bool = True, max_age: int = ROOM_SESSION_TTL_SEC) -> str:
+    parts = [
+        f"{ROOM_COOKIE_NAME}={value}",
+        "Path=/",
+        "HttpOnly",
+        "SameSite=Lax",
+        f"Max-Age={int(max_age)}",
+    ]
+    if secure:
+        parts.append("Secure")
+    return "; ".join(parts)
+
+
+def build_room_clear_cookie_header(secure: bool = True) -> str:
+    return build_room_set_cookie_header("", secure=secure, max_age=0)
 
 
 def check_login_rate_limit(client_ip: str) -> tuple[bool, int]:
